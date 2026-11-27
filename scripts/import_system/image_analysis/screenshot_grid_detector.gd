@@ -15,7 +15,7 @@ const SPACING_REFINEMENT_STEPS: int = 25
 const SPACING_REFINEMENT_STEP: float = 0.1
 const PHASE_REFINEMENT_STEP: float = 0.5
 const MIN_PERIOD_EVIDENCE: float = 0.02
-const MIN_HALF_PERIOD_EVIDENCE_RATIO: float = 0.75
+const MIN_DIVISOR_PERIOD_EVIDENCE_RATIO: float = 0.75
 const MIN_LINE_CONTRAST_RATIO: float = 2.2
 
 
@@ -229,63 +229,71 @@ func _normalize_profile(profile: PackedFloat32Array) -> PackedFloat32Array:
 
 #region Grid Period Estimation
 
-## Estimates one cell spacing from the shared periodicity of both grid directions.
+## Estimates the fundamental cell spacing from shared grid periodicity.
 func _estimate_shared_spacing(x_profile: PackedFloat32Array, y_profile: PackedFloat32Array) -> int:
 	var max_lag: int = mini(
 		MAX_GRID_SPACING, floori(float(mini(x_profile.size(), y_profile.size())) / 3.0)
 	)
 	if max_lag < MIN_GRID_SPACING:
 		return 0
-	
+
+	# Calculate repeating-pattern evidence for both grid directions.
 	var x_scores: PackedFloat32Array = _calculate_period_scores(x_profile, max_lag)
 	var y_scores: PackedFloat32Array = _calculate_period_scores(y_profile, max_lag)
 	var max_x: float = 0.0
 	var max_y: float = 0.0
+
 	for lag in range(MIN_GRID_SPACING, max_lag + 1):
 		max_x = maxf(max_x, x_scores[lag])
 		max_y = maxf(max_y, y_scores[lag])
-	
+
 	if max_x < MIN_PERIOD_EVIDENCE or max_y < MIN_PERIOD_EVIDENCE:
 		return 0
 	
 	# Find the strongest repeating interval supported by both grid directions.
 	var strongest_lag: int = 0
 	var strongest_score: float = -1.0
+
 	for lag in range(MIN_GRID_SPACING, max_lag + 1):
-		var shared_score: float = (x_scores[lag] / max_x + y_scores[lag] / max_y) * 0.5
+		var shared_score: float = (
+			x_scores[lag] / max_x
+			+ y_scores[lag] / max_y
+		) * 0.5
+
 		if shared_score > strongest_score:
 			strongest_lag = lag
 			strongest_score = shared_score
-	
-	# Check whether the strongest interval represents every second grid line.
-	var half_spacing_center: int = roundi(float(strongest_lag) * 0.5)
-	if half_spacing_center >= MIN_GRID_SPACING:
-		var shorter_lag: int = 0
-		var shorter_score: float = -1.0
-		
-		# Check nearby integer intervals to account for fractional cell spacing.
+
+	# Examine integer divisors to identify a smaller fundamental grid period.
+	var max_divisor: int = floori(float(strongest_lag) / float(MIN_GRID_SPACING))
+
+	for divisor in range(max_divisor, 1, -1):
+		var candidate_center: int = roundi(float(strongest_lag) / float(divisor))
+		var candidate_lag: int = 0
+		var candidate_score: float = -1.0
+
+		# Allow small deviations caused by fractional spacing and pixel rounding.
 		for lag in range(
-			maxi(MIN_GRID_SPACING, half_spacing_center - 1),
-			mini(max_lag, half_spacing_center + 1) + 1
+			maxi(MIN_GRID_SPACING, candidate_center - 1),
+			mini(max_lag, candidate_center + 1) + 1
 		):
 			var x_ratio: float = x_scores[lag] / max_x
 			var y_ratio: float = y_scores[lag] / max_y
-			
-			# Require strong evidence on both axes before accepting a shorter period.
-			if minf(x_ratio, y_ratio) < MIN_HALF_PERIOD_EVIDENCE_RATIO:
+
+			# Reject smaller periods without sufficient evidence on both axes.
+			if minf(x_ratio, y_ratio) < MIN_DIVISOR_PERIOD_EVIDENCE_RATIO:
 				continue
-			
+
 			var shared_score: float = (x_ratio + y_ratio) * 0.5
-			if shared_score < strongest_score * MIN_HALF_PERIOD_EVIDENCE_RATIO:
-				continue
-			
-			if shared_score > shorter_score:
-				shorter_lag = lag
-				shorter_score = shared_score
-		
-		if shorter_lag > 0:
-			return shorter_lag
-	
+
+			# Retain the strongest supported candidate near the expected divisor.
+			if shared_score > candidate_score:
+				candidate_lag = lag
+				candidate_score = shared_score
+
+		if candidate_lag > 0:
+			return candidate_lag
+
 	return strongest_lag
 
 

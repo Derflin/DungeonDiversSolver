@@ -2,24 +2,385 @@ class_name ScreenshotGridDetector
 extends Node
 
 
+signal progress_changed(stage: String, completed: int, total: int)
+
+
+const ANALYSIS_MAX_SIDE: int = 1280
+const PROFILE_SAMPLE_STEP: int = 3
+const PROFILE_PROBE_RADIUS: int = 2
+const PROCESS_BATCH_SIZE: int = 12
+const MIN_GRID_SPACING: int = 14
+const MAX_GRID_SPACING: int = 96
+const SPACING_REFINEMENT_STEPS: int = 25
+const SPACING_REFINEMENT_STEP: float = 0.1
+const PHASE_REFINEMENT_STEP: float = 0.5
+const MIN_PERIOD_EVIDENCE: float = 0.02
+const MIN_HALF_PERIOD_EVIDENCE_RATIO: float = 0.75
+const MIN_LINE_CONTRAST_RATIO: float = 2.2
+
+
+var _cancel_requested: bool = false
+
+
 #region Grid Analysis
 
-## Creates an image-space analysis result without modifying the source screenshot.
+## Estimates repeating grid spacing and alignment in original screenshot coordinates.
 func analyze(image: Image) -> ScreenshotGridResult:
 	var result := ScreenshotGridResult.new()
+	_cancel_requested = false
 	
-	# Record the image dimensions used by all subsequent grid measurements.
+	# Reject invalid images before creating temporary analysis data.
 	if image == null or image.is_empty():
 		result.status_message = "No screenshot image is available for grid analysis."
 		return result
 	
 	result.source_size = image.get_size()
 	
-	# Yield once so the existing progress display can update before analysis completes.
+	# Prepare a bounded-resolution copy to reduce image scanning work.
+	progress_changed.emit("Preparing grid analysis image", 0, 0)
 	await get_tree().process_frame
+	if _cancel_requested:
+		return null
 	
-	# Grid geometry and playable boundaries will be populated in later stages.
-	result.status_message = "Grid diagnostics initialized; no grid has been detected yet."
+	var sample: Image = image.duplicate() as Image
+	var original_size: Vector2i = result.source_size
+	var longest_side: int = maxi(original_size.x, original_size.y)
+	if longest_side > ANALYSIS_MAX_SIDE:
+		var scale_factor: float = float(ANALYSIS_MAX_SIDE) / float(longest_side)
+		var scaled_size := Vector2i(
+			maxi(1, roundi(float(original_size.x) * scale_factor)),
+			maxi(1, roundi(float(original_size.y) * scale_factor)),
+		)
+		sample.resize(scaled_size.x, scaled_size.y, Image.INTERPOLATE_BILINEAR)
+	
+	sample.convert(Image.FORMAT_RGBA8)
+	var sample_size: Vector2i = sample.get_size()
+	if sample_size.x < MIN_GRID_SPACING * 4 or sample_size.y < MIN_GRID_SPACING * 4:
+		return _unresolved_result(result, "The screenshot is too small to establish a repeating grid.")
+	
+	# Extract luminance in batches so the progress display remains responsive.
+	var luminance: PackedFloat32Array = await _build_luminance(sample)
+	if _cancel_requested:
+		return null
+	
+	# Measure thin bright-line evidence along both image axes.
+	var x_profile: PackedFloat32Array = await _build_axis_profile(
+		luminance, sample_size, true
+	)
+	if _cancel_requested:
+		return null
+	
+	var y_profile: PackedFloat32Array = await _build_axis_profile(
+		luminance, sample_size, false
+	)
+	if _cancel_requested:
+		return null
+	
+	# Select a shared grid period and refine its spacing and phase independently.
+	progress_changed.emit("Estimating grid spacing and alignment", 0, 0)
+	await get_tree().process_frame
+	if _cancel_requested:
+		return null
+	
+	var coarse_spacing: int = _estimate_shared_spacing(x_profile, y_profile)
+	if coarse_spacing <= 0:
+		return _unresolved_result(result, "No sufficiently repeated grid-line pattern was found.")
+	
+	var x_fit: Dictionary = _fit_axis_phase(x_profile, coarse_spacing)
+	var y_fit: Dictionary = _fit_axis_phase(y_profile, coarse_spacing)
+	if x_fit.is_empty() or y_fit.is_empty():
+		return _unresolved_result(result, "The candidate grid could not be aligned on both axes.")
+	
+	# Require evidence in both directions before reporting resolved geometry.
+	var x_ratio: float = float(x_fit["line_strength_ratio"])
+	var y_ratio: float = float(y_fit["line_strength_ratio"])
+	if minf(x_ratio, y_ratio) < MIN_LINE_CONTRAST_RATIO:
+		return _unresolved_result(result, "Grid-line evidence is too weak for reliable alignment.")
+	
+	var source_scale_x: float = float(original_size.x) / float(sample_size.x)
+	var source_scale_y: float = float(original_size.y) / float(sample_size.y)
+	var x_spacing: float = float(x_fit["spacing"])
+	var y_spacing: float = float(y_fit["spacing"])
+	var x_phase: float = float(x_fit["phase"])
+	var y_phase: float = float(y_fit["phase"])
+	
+	# Store every measurement in full-resolution screenshot pixel coordinates.
+	result.has_grid_geometry = true
+	result.grid_spacing_px = Vector2(x_spacing * source_scale_x, y_spacing * source_scale_y)
+	result.grid_line_phase_px = Vector2(x_phase * source_scale_x, y_phase * source_scale_y)
+	result.vertical_lines_px = _make_grid_lines(x_phase, x_spacing, sample_size.x, source_scale_x)
+	result.horizontal_lines_px = _make_grid_lines(y_phase, y_spacing, sample_size.y, source_scale_y)
+	result.grid_confidence = clampf((minf(x_ratio, y_ratio) - 1.0) / 4.0, 0.0, 1.0)
+	
+	# Report diagnostic geometry without claiming to know the playable map boundary.
+	result.status_message = "Grid spacing: %.1f × %.1f px (confidence: %.0f%%). Playable map boundaries are not detected yet." % [
+		result.grid_spacing_px.x,
+		result.grid_spacing_px.y,
+		result.grid_confidence * 100.0,
+	]
+	if result.grid_confidence < 0.55:
+		result.warnings.append("Grid alignment has limited evidence; verify the blue line overlay.")
+	
+	return result
+
+
+## Requests cancellation at the next image-scanning checkpoint.
+func request_cancel() -> void:
+	_cancel_requested = true
+
+#endregion
+
+
+#region Image Sampling
+
+## Builds a luminance buffer from an RGBA8 analysis image without altering the source.
+func _build_luminance(image: Image) -> PackedFloat32Array:
+	var width: int = image.get_width()
+	var height: int = image.get_height()
+	var rgba: PackedByteArray = image.get_data()
+	var luminance := PackedFloat32Array()
+	luminance.resize(width * height)
+	
+	# Process each scanline separately to bound uninterrupted main-thread work.
+	for y in range(height):
+		var row_start: int = y * width
+		for x in range(width):
+			var offset: int = (row_start + x) * 4
+			luminance[row_start + x] = (
+				float(rgba[offset]) * 0.6
+				+ float(rgba[offset + 1]) * 0.3
+				+ float(rgba[offset + 2]) * 0.1
+			)
+		
+		if (y + 1) % PROCESS_BATCH_SIZE == 0 or y == height - 1:
+			progress_changed.emit("Sampling screenshot brightness", y + 1, height)
+			await get_tree().process_frame
+			if _cancel_requested:
+				return PackedFloat32Array()
+	
+	return luminance
+
+
+## Measures long-axis line evidence using localized brightness contrast.
+func _build_axis_profile(
+	luminance: PackedFloat32Array,
+	image_size: Vector2i,
+	vertical_lines: bool
+) -> PackedFloat32Array:
+	var width: int = image_size.x
+	var axis_length: int = width if vertical_lines else image_size.y
+	var cross_length: int = image_size.y if vertical_lines else width
+	var neighbor_stride: int = PROFILE_PROBE_RADIUS if vertical_lines else PROFILE_PROBE_RADIUS * width
+	var stage: String = "Scanning vertical grid evidence" if vertical_lines else "Scanning horizontal grid evidence"
+	var profile := PackedFloat32Array()
+	profile.resize(axis_length)
+	
+	# Accumulate consistent thin-line contrast across widely spaced cross-axis samples.
+	for axis_position in range(PROFILE_PROBE_RADIUS, axis_length - PROFILE_PROBE_RADIUS):
+		var contrast_sum: float = 0.0
+		var sample_count: int = 0
+		for cross_position in range(PROFILE_PROBE_RADIUS, cross_length - PROFILE_PROBE_RADIUS, PROFILE_SAMPLE_STEP):
+			var pixel_index: int = (
+				cross_position * width + axis_position
+				if vertical_lines
+				else axis_position * width + cross_position
+			)
+			var neighbor_mean: float = (
+				luminance[pixel_index - neighbor_stride]
+				+ luminance[pixel_index + neighbor_stride]
+			) * 0.5
+			contrast_sum += maxf(0.0, luminance[pixel_index] - neighbor_mean)
+			sample_count += 1
+		
+		if sample_count > 0:
+			profile[axis_position] = contrast_sum / float(sample_count)
+		
+		if (axis_position + 1) % PROCESS_BATCH_SIZE == 0 or axis_position == axis_length - PROFILE_PROBE_RADIUS - 1:
+			progress_changed.emit(stage, axis_position + 1, axis_length)
+			await get_tree().process_frame
+			if _cancel_requested:
+				return PackedFloat32Array()
+	
+	# Suppress isolated pixel noise and remove the typical profile background level.
+	return _normalize_profile(profile)
+
+
+## Smooths a contrast profile and removes its median baseline.
+func _normalize_profile(profile: PackedFloat32Array) -> PackedFloat32Array:
+	var smoothed := PackedFloat32Array()
+	smoothed.resize(profile.size())
+	for index in range(1, profile.size() - 1):
+		smoothed[index] = (
+			profile[index - 1] * 0.125
+			+ profile[index] * 0.75
+			+ profile[index + 1] * 0.125
+		)
+	
+	var sorted_values: PackedFloat32Array = smoothed.duplicate()
+	sorted_values.sort()
+	var baseline: float = sorted_values[floori(float(sorted_values.size()) / 2.0)]
+	for index in range(smoothed.size()):
+		smoothed[index] = maxf(0.0, smoothed[index] - baseline)
+	
+	return smoothed
+
+#endregion
+
+
+#region Grid Period Estimation
+
+## Estimates one cell spacing from the shared periodicity of both grid directions.
+func _estimate_shared_spacing(x_profile: PackedFloat32Array, y_profile: PackedFloat32Array) -> int:
+	var max_lag: int = mini(
+		MAX_GRID_SPACING, floori(float(mini(x_profile.size(), y_profile.size())) / 3.0)
+	)
+	if max_lag < MIN_GRID_SPACING:
+		return 0
+	
+	var x_scores: PackedFloat32Array = _calculate_period_scores(x_profile, max_lag)
+	var y_scores: PackedFloat32Array = _calculate_period_scores(y_profile, max_lag)
+	var max_x: float = 0.0
+	var max_y: float = 0.0
+	for lag in range(MIN_GRID_SPACING, max_lag + 1):
+		max_x = maxf(max_x, x_scores[lag])
+		max_y = maxf(max_y, y_scores[lag])
+	
+	if max_x < MIN_PERIOD_EVIDENCE or max_y < MIN_PERIOD_EVIDENCE:
+		return 0
+	
+	# Find the strongest repeating interval supported by both grid directions.
+	var strongest_lag: int = 0
+	var strongest_score: float = -1.0
+	for lag in range(MIN_GRID_SPACING, max_lag + 1):
+		var shared_score: float = (x_scores[lag] / max_x + y_scores[lag] / max_y) * 0.5
+		if shared_score > strongest_score:
+			strongest_lag = lag
+			strongest_score = shared_score
+	
+	# Check whether the strongest interval represents every second grid line.
+	var half_spacing_center: int = roundi(float(strongest_lag) * 0.5)
+	if half_spacing_center >= MIN_GRID_SPACING:
+		var shorter_lag: int = 0
+		var shorter_score: float = -1.0
+		
+		# Check nearby integer intervals to account for fractional cell spacing.
+		for lag in range(
+			maxi(MIN_GRID_SPACING, half_spacing_center - 1),
+			mini(max_lag, half_spacing_center + 1) + 1
+		):
+			var x_ratio: float = x_scores[lag] / max_x
+			var y_ratio: float = y_scores[lag] / max_y
+			
+			# Require strong evidence on both axes before accepting a shorter period.
+			if minf(x_ratio, y_ratio) < MIN_HALF_PERIOD_EVIDENCE_RATIO:
+				continue
+			
+			var shared_score: float = (x_ratio + y_ratio) * 0.5
+			if shared_score < strongest_score * MIN_HALF_PERIOD_EVIDENCE_RATIO:
+				continue
+			
+			if shared_score > shorter_score:
+				shorter_lag = lag
+				shorter_score = shared_score
+		
+		if shorter_lag > 0:
+			return shorter_lag
+	
+	return strongest_lag
+
+
+## Scores candidate spacings by their repeated contrast-profile evidence.
+func _calculate_period_scores(profile: PackedFloat32Array, max_lag: int) -> PackedFloat32Array:
+	var scores := PackedFloat32Array()
+	scores.resize(max_lag + 1)
+	for lag in range(MIN_GRID_SPACING, max_lag + 1):
+		var evidence: float = 0.0
+		for position in range(profile.size() - lag):
+			evidence += profile[position] * profile[position + lag]
+		scores[lag] = evidence / float(profile.size())
+	
+	return scores
+
+#endregion
+
+
+#region Grid Phase Fitting
+
+## Refines the line spacing and fractional alignment of one grid direction.
+func _fit_axis_phase(profile: PackedFloat32Array, coarse_spacing: int) -> Dictionary:
+	var baseline_strength: float = _profile_mean(profile)
+	if baseline_strength <= 0.0:
+		return {}
+	
+	var best_strength: float = -1.0
+	var best_spacing: float = 0.0
+	var best_phase: float = 0.0
+	
+	# Find the periodic line pattern that concentrates the most evidence on its lines.
+	for spacing_step in range(SPACING_REFINEMENT_STEPS):
+		var spacing: float = (
+			float(coarse_spacing) - 1.2
+			+ float(spacing_step) * SPACING_REFINEMENT_STEP
+		)
+		if spacing < float(MIN_GRID_SPACING):
+			continue
+		
+		for phase_step in range(ceili(spacing / PHASE_REFINEMENT_STEP)):
+			var phase: float = float(phase_step) * PHASE_REFINEMENT_STEP
+			var evidence_sum: float = 0.0
+			var line_count: int = 0
+			var position: float = phase
+			while position < float(profile.size() - 2):
+				if position >= 2.0:
+					var first_index: int = floori(position)
+					var fraction: float = position - float(first_index)
+					evidence_sum += lerpf(profile[first_index], profile[first_index + 1], fraction)
+					line_count += 1
+				position += spacing
+			
+			if line_count < 4:
+				continue
+			var strength: float = evidence_sum / float(line_count)
+			if strength > best_strength:
+				best_strength = strength
+				best_spacing = spacing
+				best_phase = phase
+	
+	if best_spacing <= 0.0:
+		return {}
+	return {
+		"spacing": best_spacing,
+		"phase": best_phase,
+		"line_strength_ratio": best_strength / baseline_strength,
+	}
+
+
+## Returns the mean contrast evidence across an axis profile.
+func _profile_mean(profile: PackedFloat32Array) -> float:
+	var total: float = 0.0
+	for value in profile:
+		total += value
+	return total / float(maxi(1, profile.size()))
+
+
+## Generates source-image positions for the fitted grid-line candidates.
+func _make_grid_lines(phase: float, spacing: float, sample_length: int, source_scale: float) -> PackedFloat32Array:
+	var lines := PackedFloat32Array()
+	var position: float = phase
+	while position < float(sample_length):
+		lines.append(position * source_scale)
+		position += spacing
+	return lines
+
+#endregion
+
+
+#region Unresolved Results
+
+## Reports insufficient grid evidence without inventing spacing or map boundaries.
+func _unresolved_result(result: ScreenshotGridResult, reason: String) -> ScreenshotGridResult:
+	result.status_message = "Grid geometry unresolved. " + reason
+	result.warnings.append("Check screenshot visibility, zoom, and overlapping interface elements.")
 	return result
 
 #endregion

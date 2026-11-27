@@ -24,12 +24,21 @@ var _cancel_requested: bool = false
 
 #region Initialization
 
-## Creates the screenshot grid detector used during image preparation.
+## Creates the screenshot grid detector and connects its progress reporting.
 func _ready() -> void:
 	# Keep the detector owned by the importer and available to the scene tree.
 	_grid_detector = ScreenshotGridDetector.new()
 	_grid_detector.name = "ScreenshotGridDetector"
 	add_child(_grid_detector)
+	
+	# Forward measured grid-scanning progress to the existing import interface.
+	_grid_detector.progress_changed.connect(_on_grid_detector_progress)
+
+
+## Forwards measured grid-analysis progress while screenshot preparation is active.
+func _on_grid_detector_progress(stage: String, completed: int, total: int) -> void:
+	if _is_processing:
+		progress_changed.emit(stage, completed, total, total <= 0)
 
 #endregion
 
@@ -43,8 +52,13 @@ func is_import_in_progress() -> bool:
 
 ## Requests cancellation at the next available processing checkpoint.
 func request_cancel() -> void:
-	if _is_processing:
-		_cancel_requested = true
+	if not _is_processing:
+		return
+	
+	# Stop both screenshot preparation and any active grid-scanning task.
+	_cancel_requested = true
+	if _grid_detector != null:
+		_grid_detector.request_cancel()
 
 
 ## Decodes a screenshot and prepares an image sample for subsequent analysis.

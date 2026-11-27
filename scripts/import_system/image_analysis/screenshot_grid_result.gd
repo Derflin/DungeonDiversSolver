@@ -12,10 +12,16 @@ var vertical_lines_px: PackedFloat32Array = PackedFloat32Array()
 var horizontal_lines_px: PackedFloat32Array = PackedFloat32Array()
 var grid_confidence: float = 0.0
 
-# Store classified cell centers for screenshot-space boundary diagnostics.
 # Each Vector4 stores (start_x, start_y, end_x, end_y) in source pixels.
 var warm_grid_segments_px: PackedVector4Array = PackedVector4Array()
 var red_grid_segments_px: PackedVector4Array = PackedVector4Array()
+
+# Retain fitted grid-line positions in source pixels for segment-index lookups.
+var evidence_vertical_lines_px: PackedFloat32Array = PackedFloat32Array()
+var evidence_horizontal_lines_px: PackedFloat32Array = PackedFloat32Array()
+
+# Each entry stores a segment's grid indices, classification, confidence, and endpoints.
+var segment_evidence: Array[Dictionary] = []
 
 var has_playable_bounds: bool = false
 var playable_bounds_px: Rect2 = Rect2()

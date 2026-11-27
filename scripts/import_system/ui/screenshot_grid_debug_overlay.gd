@@ -78,17 +78,22 @@ func _draw() -> void:
 			var end_point := _source_to_local(Vector2(source_size.x, y_px), image_rect, source_size)
 			draw_line(start_point, end_point, GRID_LINE_COLOR, 1.0)
 	
-	# Highlight classified grid-line segments without inventing evidence for obscured lines.
+	# Draw verified line colors with opacity proportional to their measured confidence.
 	if SHOW_LINE_EVIDENCE:
-		for segment in _result.warm_grid_segments_px:
+		for evidence in _result.segment_evidence:
+			var state: int = int(evidence["state"])
+			if state == 0:
+				continue
+			
+			var segment: Vector4 = evidence["source_segment"]
 			var start_point := _source_to_local(Vector2(segment.x, segment.y), image_rect, source_size)
 			var end_point := _source_to_local(Vector2(segment.z, segment.w), image_rect, source_size)
-			draw_line(start_point, end_point, WARM_LINE_EVIDENCE_COLOR, 2.0)
-		
-		for segment in _result.red_grid_segments_px:
-			var start_point := _source_to_local(Vector2(segment.x, segment.y), image_rect, source_size)
-			var end_point := _source_to_local(Vector2(segment.z, segment.w), image_rect, source_size)
-			draw_line(start_point, end_point, RED_LINE_EVIDENCE_COLOR, 2.0)
+			var confidence: float = clampf(float(evidence["confidence"]), 0.0, 1.0)
+			var evidence_color: Color = (
+				WARM_LINE_EVIDENCE_COLOR if state > 0 else RED_LINE_EVIDENCE_COLOR
+			)
+			evidence_color.a = lerpf(0.35, 0.95, confidence)
+			draw_line(start_point, end_point, evidence_color, 2.0)
 	
 	# Outline playable map bounds only when the detector explicitly resolves them.
 	if _result.has_playable_bounds:

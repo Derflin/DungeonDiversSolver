@@ -19,6 +19,7 @@ func _ready() -> void:
 	# Forward analysis progress and completion to the import dialog.
 	screenshot_importer.progress_changed.connect(screenshot_import_dialog.set_stage)
 	screenshot_importer.screenshot_prepared.connect(_on_screenshot_prepared)
+	screenshot_importer.grid_diagnostics_ready.connect(_on_grid_diagnostics_ready)
 	screenshot_importer.import_failed.connect(_on_import_failed)
 	screenshot_importer.import_cancelled.connect(_on_import_cancelled)
 	
@@ -113,6 +114,12 @@ func _on_drop_hover_changed(is_hovering: bool) -> void:
 func _on_screenshot_prepared(image: Image, preview: Image, file_name: String) -> void:
 	if screenshot_import_dialog.visible:
 		screenshot_import_dialog.show_prepared(image, preview, file_name)
+
+
+## Displays grid diagnostics after the screenshot preview has been prepared.
+func _on_grid_diagnostics_ready(result: ScreenshotGridResult) -> void:
+	if screenshot_import_dialog.visible:
+		screenshot_import_dialog.show_grid_diagnostics(result)
 
 
 ## Displays a screenshot preparation error and restores input availability.

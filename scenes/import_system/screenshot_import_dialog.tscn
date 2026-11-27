@@ -1,6 +1,7 @@
 [gd_scene format=3 uid="uid://r148iost0ict"]
 
 [ext_resource type="Script" uid="uid://b4n3rffd078fn" path="res://scripts/import_system/screenshot_import_dialog.gd" id="1_6xyqd"]
+[ext_resource type="Script" uid="uid://u3nmnw2bnymh" path="res://scripts/import_system/ui/screenshot_grid_debug_overlay.gd" id="2_x40pi"]
 
 [node name="ScreenshotImportDialog" type="Control" unique_id=29875892 groups=["blocks_map_result_tooltips"]]
 visible = false
@@ -133,6 +134,17 @@ custom_minimum_size = Vector2(360, 200)
 layout_mode = 2
 expand_mode = 1
 stretch_mode = 5
+
+[node name="GridDebugOverlay" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/PreviewContainer/PreviewTexture" unique_id=922589973]
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("2_x40pi")
 
 [node name="CloseButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=734472599]
 layout_mode = 2

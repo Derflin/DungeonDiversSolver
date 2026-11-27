@@ -20,6 +20,7 @@ var _drop_hovered: bool = false
 @onready var message_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/MessageLabel
 @onready var preview_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/PreviewContainer
 @onready var preview_texture: TextureRect = $CenterContainer/PanelContainer/MarginContainer/Contents/PreviewContainer/PreviewTexture
+@onready var grid_debug_overlay: ScreenshotGridDebugOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/PreviewContainer/PreviewTexture/GridDebugOverlay
 @onready var close_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/CloseButton
 
 
@@ -52,6 +53,9 @@ func show_input() -> void:
 	message_label.visible = false
 	preview_container.visible = false
 	preview_texture.texture = null
+	
+	# Remove diagnostics belonging to an earlier screenshot.
+	grid_debug_overlay.clear_result()
 	
 	# Reset the drop-target visuals whenever the selection view is shown.
 	_drop_hovered = false
@@ -91,6 +95,8 @@ func begin() -> void:
 	progress_bar.value = 0.0
 	preview_container.visible = false
 	preview_texture.texture = null
+	# Keep the preview overlay hidden until new diagnostic data is ready.
+	grid_debug_overlay.clear_result()
 	close_button.text = "Cancel"
 	close_button.disabled = false
 
@@ -123,7 +129,7 @@ func show_prepared(image: Image, preview: Image, file_name: String) -> void:
 	_update_drop_target_state()
 	
 	stage_label.text = "Screenshot ready"
-	message_label.text = "%s — %d × %d pixels\nMap recognition is not implemented yet. The current map was not changed." % [file_name, image.get_width(), image.get_height()]
+	message_label.text = "%s — %d × %d pixels\nThe current map was not changed." % [file_name, image.get_width(), image.get_height()]
 	progress_bar.indeterminate = false
 	progress_bar.max_value = 1.0
 	progress_bar.value = 1.0
@@ -131,6 +137,20 @@ func show_prepared(image: Image, preview: Image, file_name: String) -> void:
 	preview_container.visible = true
 	close_button.text = "Close"
 	close_button.disabled = false
+
+
+## Displays screenshot grid diagnostics over the prepared image preview.
+func show_grid_diagnostics(result: ScreenshotGridResult) -> void:
+	if result == null or _processing or not preview_container.visible:
+		return
+	
+	# Attach image-space measurements to the overlay after the preview texture exists.
+	grid_debug_overlay.set_result(result)
+	message_label.text += "\n" + result.status_message
+	
+	# Report unresolved observations without treating them as confirmed map data.
+	if not result.warnings.is_empty():
+		message_label.text += "\nWarnings:\n" + "\n".join(result.warnings)
 
 
 ## Displays an error and keeps screenshot selection available for another attempt.
@@ -155,6 +175,9 @@ func _show_selection_message(title: String, message: String) -> void:
 	message_label.visible = true
 	preview_container.visible = false
 	preview_texture.texture = null
+	
+	# Remove measurements from the previous screenshot when returning to selection.
+	grid_debug_overlay.clear_result()
 	
 	# Reset the drop target and present the result message.
 	_drop_hovered = false

@@ -1,0 +1,92 @@
+class_name ScreenshotGridDebugOverlay
+extends Control
+
+
+const IMAGE_FRAME_COLOR: Color = Color(0.29, 0.87, 0.80, 0.95)
+const GRID_LINE_COLOR: Color = Color(0.33, 0.72, 1.0, 0.80)
+const PLAYABLE_BOUNDS_COLOR: Color = Color(1.0, 0.74, 0.30, 0.95)
+
+
+var _result: ScreenshotGridResult = null
+
+
+#region Initialization
+
+## Keeps the diagnostic overlay aligned with the screenshot when resized.
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	resized.connect(queue_redraw)
+	visible = false
+
+#endregion
+
+
+#region Result Display
+
+## Displays image-space diagnostic measurements over the screenshot preview.
+func set_result(result: ScreenshotGridResult) -> void:
+	_result = result
+	visible = _result != null and _result.has_valid_source()
+	queue_redraw()
+
+
+## Removes diagnostic measurements from the screenshot preview.
+func clear_result() -> void:
+	_result = null
+	visible = false
+	queue_redraw()
+
+#endregion
+
+
+#region Diagnostic Drawing
+
+## Draws the preview image boundary and any available grid analysis measurements.
+func _draw() -> void:
+	if _result == null or not _result.has_valid_source():
+		return
+	
+	# Match the centered, aspect-preserving stretch mode of the parent TextureRect.
+	var preview_texture: TextureRect = get_parent() as TextureRect
+	if preview_texture == null or preview_texture.texture == null:
+		return
+	
+	var texture_size: Vector2 = preview_texture.texture.get_size()
+	var source_size: Vector2 = Vector2(_result.source_size)
+	if texture_size.x <= 0.0 or texture_size.y <= 0.0 or size.x <= 0.0 or size.y <= 0.0:
+		return
+	
+	var display_scale: float = minf(size.x / texture_size.x, size.y / texture_size.y)
+	var displayed_size: Vector2 = texture_size * display_scale
+	var image_rect := Rect2((size - displayed_size) * 0.5, displayed_size)
+	
+	# Outline the displayed source image, not the playable map boundary.
+	draw_rect(image_rect.grow(-1.0), IMAGE_FRAME_COLOR, false, 1.5)
+	
+	# Draw candidate grid lines using positions measured in full-resolution pixels.
+	if _result.has_grid_geometry:
+		for x_px in _result.vertical_lines_px:
+			var start_point := _source_to_local(Vector2(x_px, 0.0), image_rect, source_size)
+			var end_point := _source_to_local(Vector2(x_px, source_size.y), image_rect, source_size)
+			draw_line(start_point, end_point, GRID_LINE_COLOR, 1.0)
+		
+		for y_px in _result.horizontal_lines_px:
+			var start_point := _source_to_local(Vector2(0.0, y_px), image_rect, source_size)
+			var end_point := _source_to_local(Vector2(source_size.x, y_px), image_rect, source_size)
+			draw_line(start_point, end_point, GRID_LINE_COLOR, 1.0)
+	
+	# Outline playable map bounds only when the detector explicitly resolves them.
+	if _result.has_playable_bounds:
+		var top_left := _source_to_local(_result.playable_bounds_px.position, image_rect, source_size)
+		var bottom_right := _source_to_local(_result.playable_bounds_px.end, image_rect, source_size)
+		draw_rect(Rect2(top_left, bottom_right - top_left), PLAYABLE_BOUNDS_COLOR, false, 2.0)
+
+
+## Converts full-resolution screenshot coordinates into preview Control coordinates.
+func _source_to_local(point: Vector2, image_rect: Rect2, source_size: Vector2) -> Vector2:
+	return image_rect.position + Vector2(
+		point.x / source_size.x * image_rect.size.x,
+		point.y / source_size.y * image_rect.size.y,
+	)
+
+#endregion

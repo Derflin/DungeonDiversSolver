@@ -4,6 +4,7 @@ extends Node
 
 signal progress_changed(stage: String, completed: int, total: int, indeterminate: bool)
 signal screenshot_prepared(source_image: Image, preview_image: Image, file_name: String)
+signal grid_diagnostics_ready(result: ScreenshotGridResult)
 signal import_failed(message: String)
 signal import_cancelled()
 
@@ -15,8 +16,22 @@ const PREVIEW_MAX_SIDE: int = 640
 
 var source_image: Image = null
 var preview_image: Image = null
+var grid_result: ScreenshotGridResult = null
+var _grid_detector: ScreenshotGridDetector = null
 var _is_processing: bool = false
 var _cancel_requested: bool = false
+
+
+#region Initialization
+
+## Creates the screenshot grid detector used during image preparation.
+func _ready() -> void:
+	# Keep the detector owned by the importer and available to the scene tree.
+	_grid_detector = ScreenshotGridDetector.new()
+	_grid_detector.name = "ScreenshotGridDetector"
+	add_child(_grid_detector)
+
+#endregion
 
 
 #region Preparation Lifecycle
@@ -42,6 +57,7 @@ func prepare_screenshot(buffer: PackedByteArray, file_name: String) -> void:
 	_cancel_requested = false
 	source_image = null
 	preview_image = null
+	grid_result = null
 	
 	# Validate the encoded file before attempting to decode it.
 	progress_changed.emit("Validating screenshot file", 0, 0, true)
@@ -104,12 +120,27 @@ func prepare_screenshot(buffer: PackedByteArray, file_name: String) -> void:
 	if _finish_if_cancelled():
 		return
 	
-	# Retain decoded images for the next analysis stage and report success.
+	# Initialize grid diagnostics using the full-resolution screenshot.
+	progress_changed.emit("initializing grid diagnostics", 0, 0, true)
+	await get_tree().process_frame
+	if _finish_if_cancelled():
+		return
+	
+	var analysis_result: ScreenshotGridResult = await _grid_detector.analyze(image)
+	if _finish_if_cancelled():
+		return
+	if analysis_result == null or not analysis_result.has_valid_source() or analysis_result.source_size != image_size:
+		_fail("Grid diagnostics could not be initialized for the screenshot.")
+		return
+	
+	# Retain the prepared images and diagnostic result without changing the active map.
 	source_image = image
 	preview_image = sample
+	grid_result = analysis_result
 	_is_processing = false
 	progress_changed.emit("Screenshot ready", 1, 1, false)
 	screenshot_prepared.emit(source_image, preview_image, file_name)
+	grid_diagnostics_ready.emit(grid_result)
 
 #endregion
 

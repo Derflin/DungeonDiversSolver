@@ -22,6 +22,7 @@ const MIN_LINE_CONTRAST_RATIO: float = 2.2
 var _cancel_requested: bool = false
 var _bounds_detector: ScreenshotPlayableBoundsDetector = null
 var _stripe_detector: ScreenshotStripedCellDetector = null
+var _square_fitter: ScreenshotPlayableSquareFitter = null
 
 
 #region Initialization
@@ -39,6 +40,17 @@ func _ready() -> void:
 	_stripe_detector.name = "ScreenshotStripedCellDetector"
 	add_child(_stripe_detector)
 	_stripe_detector.progress_changed.connect(_on_stripe_progress_changed)
+	
+	# Evaluate map boundaries independently from line-color classification.
+	_square_fitter = ScreenshotPlayableSquareFitter.new()
+	_square_fitter.name = "ScreenshotPlayableSquareFitter"
+	add_child(_square_fitter)
+	_square_fitter.progress_changed.connect(_on_square_progress_changed)
+
+
+## Forwards boundary-analysis progress to the existing screenshot import workflow.
+func _on_bounds_progress_changed(stage: String, completed: int, total: int) -> void:
+	progress_changed.emit(stage, completed, total)
 
 
 ## Forwards striped-cell analysis progress to the existing import workflow.
@@ -46,8 +58,8 @@ func _on_stripe_progress_changed(stage: String, completed: int, total: int) -> v
 	progress_changed.emit(stage, completed, total)
 
 
-## Forwards boundary-analysis progress to the existing screenshot import workflow.
-func _on_bounds_progress_changed(stage: String, completed: int, total: int) -> void:
+## Forwards square-fitting progress through the existing screenshot import workflow.
+func _on_square_progress_changed(stage: String, completed: int, total: int) -> void:
 	progress_changed.emit(stage, completed, total)
 
 #endregion
@@ -162,6 +174,11 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	if not bounds_completed or _cancel_requested:
 		return null
 	
+	# Fit the playable square from the measured segments without changing the current map.
+	var fitting_completed: bool = await _square_fitter.analyze(result)
+	if not fitting_completed or _cancel_requested:
+		return null
+	
 	return result
 
 
@@ -172,9 +189,10 @@ func request_cancel() -> void:
 	# Stop cell-color analysis when the import workflow is cancelled.
 	if _bounds_detector != null:
 		_bounds_detector.request_cancel()
-	
 	if _stripe_detector != null:
 		_stripe_detector.request_cancel()
+	if _square_fitter != null:
+		_square_fitter.request_cancel()
 
 #endregion
 

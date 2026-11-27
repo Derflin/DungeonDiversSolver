@@ -41,6 +41,14 @@ var playable_bounds_px: Rect2 = Rect2()
 var playable_grid_size: Vector2i = Vector2i.ZERO
 var bounds_confidence: float = 0.0
 
+# A candidate remains diagnostic-only until every acceptance check succeeds.
+var has_playable_candidate: bool = false
+var candidate_playable_bounds_px: Rect2 = Rect2()
+var candidate_playable_grid_size: Vector2i = Vector2i.ZERO
+var candidate_score: float = 0.0
+var candidate_captured_warm_ratio: float = 0.0
+var bounds_rejection_reason: String = ""
+
 var warnings: PackedStringArray = PackedStringArray()
 
 

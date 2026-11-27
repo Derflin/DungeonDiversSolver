@@ -4,7 +4,9 @@ extends Control
 
 const IMAGE_FRAME_COLOR: Color = Color(0.29, 0.87, 0.80, 0.95)
 const GRID_LINE_COLOR: Color = Color(0.33, 0.72, 1.0, 0.80)
-const PLAYABLE_BOUNDS_COLOR: Color = Color(1.0, 0.74, 0.30, 0.95)
+const PLAYABLE_BOUNDS_COLOR: Color = Color(0.30, 1.0, 0.60, 1.0)
+const CANDIDATE_BOUNDS_COLOR: Color = Color(1.0, 1.0, 1.0, 1.0)
+const BOUNDS_SHADOW_COLOR: Color = Color(0.07, 0.08, 0.12, 0.95)
 const WARM_LINE_EVIDENCE_COLOR: Color = Color(1.0, 0.85, 0.30, 0.95)
 const RED_LINE_EVIDENCE_COLOR: Color = Color(1.0, 0.28, 0.30, 0.90)
 const SHOW_LINE_EVIDENCE: bool = true
@@ -115,11 +117,38 @@ func _draw() -> void:
 		var cell_rect := Rect2(top_left, bottom_right - top_left).grow(-2.0)
 		draw_rect(cell_rect, SUSPECTED_STRIPED_CELL_OUTLINE_COLOR, false, 1.0)
 	
+	# Display unresolved candidate bounds as dashed lines, never as a confirmed rectangle.
+	if _result.has_playable_candidate and not _result.has_playable_bounds:
+		var candidate_rect: Rect2 = _result.candidate_playable_bounds_px
+		var top_left := _source_to_local(candidate_rect.position, image_rect, source_size)
+		var bottom_right := _source_to_local(candidate_rect.end, image_rect, source_size)
+		_draw_dashed_bounds(Rect2(top_left, bottom_right - top_left), CANDIDATE_BOUNDS_COLOR)
+	
 	# Outline playable map bounds only when the detector explicitly resolves them.
 	if _result.has_playable_bounds:
 		var top_left := _source_to_local(_result.playable_bounds_px.position, image_rect, source_size)
 		var bottom_right := _source_to_local(_result.playable_bounds_px.end, image_rect, source_size)
-		draw_rect(Rect2(top_left, bottom_right - top_left), PLAYABLE_BOUNDS_COLOR, false, 2.0)
+		var bounds_rect := Rect2(top_left, bottom_right - top_left)
+		draw_rect(bounds_rect, BOUNDS_SHADOW_COLOR, false, 6.0)
+		draw_rect(bounds_rect, PLAYABLE_BOUNDS_COLOR, false, 3.0)
+
+
+## Draws a high-contrast dashed outline for an unconfirmed playable-square candidate.
+func _draw_dashed_bounds(bounds: Rect2, color: Color) -> void:
+	var top_left: Vector2 = bounds.position
+	var top_right := Vector2(bounds.end.x, bounds.position.y)
+	var bottom_left := Vector2(bounds.position.x, bounds.end.y)
+	var bottom_right: Vector2 = bounds.end
+	var corners: PackedVector2Array = PackedVector2Array([
+		top_left, top_right, bottom_right, bottom_left
+	])
+	
+	# Dark backing separates the candidate from existing amber and blue grid lines.
+	for side in range(4):
+		var start_point: Vector2 = corners[side]
+		var end_point: Vector2 = corners[(side + 1) % 4]
+		draw_dashed_line(start_point, end_point, BOUNDS_SHADOW_COLOR, 6.0, 11.0)
+		draw_dashed_line(start_point, end_point, color, 3.0, 11.0)
 
 
 ## Converts full-resolution screenshot coordinates into preview Control coordinates.

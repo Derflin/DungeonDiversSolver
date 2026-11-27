@@ -17,6 +17,14 @@ const MAX_FLANK_LUMINANCE_DIFFERENCE: float = 38.0
 const WARM_GREEN_RED_RATIO: float = 0.74
 const RED_GREEN_RED_RATIO: float = 0.62
 const LINE_NEIGHBOR_SPACING_RATIO: float = 0.18
+const STRIPE_PROBE_NORMAL_OFFSETS = [0.12, 0.24]
+const STRIPE_PROBE_TANGENT_OFFSETS = [-0.13, -0.065, 0.0, 0.065, 0.13]
+const STRIPE_MIN_RED_PROBES: int = 2
+const STRIPE_MIN_DARK_PROBES: int = 2
+const STRIPE_MIN_CLASSIFIED_PROBES: int = 7
+const STRIPE_SUSPECTED_MIN_RED_PROBES: int = 3
+const STRIPE_SUSPECTED_MIN_DARK_PROBES: int = 3
+const STRIPE_SUSPECTED_MIN_CLASSIFIED_PROBES: int = 8
 
 
 var _cancel_requested: bool = false
@@ -61,6 +69,8 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 	var line_data: PackedByteArray = sample.get_data()
 	var total_rows: int = y_lines.size() - 1
 	var unknown_segments: int = 0
+	result.masked_red_segment_count = 0
+	result.masked_red_sample_count = 0
 	
 	# Examine both orientations between consecutive fitted grid intersections.
 	for row_index in range(total_rows):
@@ -72,16 +82,20 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 			var x: float = x_lines[column_index]
 			var start_point := Vector2(x, top)
 			var end_point := Vector2(x, bottom)
-			var measurement: Vector3 = _classify_segment(
+			var stripe_sides: Array[Dictionary] = _get_adjacent_stripe_evidence(
+				result, true, column_index, row_index
+			)
+			var measurement: Dictionary = _classify_segment(
 				line_data, sample_size, start_point, end_point, true,
-				float(result.grid_spacing_px.x) * scale_x
+				float(result.grid_spacing_px.x) * scale_x, stripe_sides
 			)
 			
-			# Red pixels along a marked cell cannot establish an outside-map boundary.
-			if measurement.x < 0.0 and _segment_touches_striped_cell(result, true, column_index, row_index):
+			# Count only red samples that overlap locally recognizable stripe colors.
+			var masked_samples: int = int(measurement["masked_samples"])
+			if masked_samples > 0:
 				result.masked_red_segment_count += 1
-				measurement = Vector3.ZERO
-			if is_zero_approx(measurement.x):
+				result.masked_red_sample_count += masked_samples
+			if int(measurement["state"]) == 0:
 				unknown_segments += 1
 			
 			_store_segment(
@@ -96,16 +110,20 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 			for column_index in range(x_lines.size() - 1):
 				var start_point := Vector2(x_lines[column_index], y)
 				var end_point := Vector2(x_lines[column_index + 1], y)
-				var measurement: Vector3 = _classify_segment(
+				var stripe_sides: Array[Dictionary] = _get_adjacent_stripe_evidence(
+					result, false, y_line_index, column_index
+				)
+				var measurement: Dictionary = _classify_segment(
 					line_data, sample_size, start_point, end_point, false,
-					float(result.grid_spacing_px.y) * scale_y
+					float(result.grid_spacing_px.y) * scale_y, stripe_sides
 				)
 				
-				# Mask red evidence on either side of a verified diagonal marking.
-				if measurement.x < 0.0 and _segment_touches_striped_cell(result, false, y_line_index, column_index):
+				# Preserve uncontaminated color votes even beside a striped cell.
+				var masked_samples: int = int(measurement["masked_samples"])
+				if masked_samples > 0:
 					result.masked_red_segment_count += 1
-					measurement = Vector3.ZERO
-				if is_zero_approx(measurement.x):
+					result.masked_red_sample_count += masked_samples
+				if int(measurement["state"]) == 0:
 					unknown_segments += 1
 				
 				_store_segment(
@@ -144,35 +162,44 @@ func _visible_lines(source_lines: PackedFloat32Array, scale: float, axis_length:
 	return lines
 
 
-## Returns whether a measured segment borders a verified red-striped grid cell.
-func _segment_touches_striped_cell(
+## Collects verified and suspected markings adjacent to a measured grid-line segment.
+func _get_adjacent_stripe_evidence(
 	result: ScreenshotGridResult, vertical: bool, line_index: int, band_index: int
-) -> bool:
-	if vertical:
-		return (
-			result.striped_cell_confidence.has(Vector2i(line_index - 1, band_index))
-			or result.striped_cell_confidence.has(Vector2i(line_index, band_index))
-		)
-	return (
-		result.striped_cell_confidence.has(Vector2i(band_index, line_index - 1))
-		or result.striped_cell_confidence.has(Vector2i(band_index, line_index))
-	)
+) -> Array[Dictionary]:
+	var neighbors: Array[Dictionary] = []
+	
+	# Negative is the left/top cell; positive is the right/bottom cell.
+	for side in [-1, 1]:
+		var cell: Vector2i = Vector2i.ZERO
+		if vertical:
+			cell = Vector2i(line_index - 1, band_index) if side < 0 else Vector2i(line_index, band_index)
+		else:
+			cell = Vector2i(band_index, line_index - 1) if side < 0 else Vector2i(band_index, line_index)
+
+		if result.striped_cell_confidence.has(cell):
+			neighbors.append({"side": side, "verified": true})
+		elif result.suspected_striped_cell_confidence.has(cell):
+			neighbors.append({"side": side, "verified": false})
+	
+	return neighbors
 
 
-## Returns (classification, confidence, color ratio) for a predicted grid-line segment.
+## Classifies a segment while excluding only red samples with local stripe interference.
 func _classify_segment(
 	rgba: PackedByteArray, image_size: Vector2i, start_point: Vector2,
-	end_point: Vector2, vertical: bool, cell_spacing: float
-) -> Vector3:
+	end_point: Vector2, vertical: bool, cell_spacing: float,
+	stripe_sides: Array[Dictionary]
+) -> Dictionary:
 	var warm_votes: int = 0
 	var red_votes: int = 0
 	var warm_strength_sum: float = 0.0
 	var red_strength_sum: float = 0.0
 	var warm_ratio_sum: float = 0.0
 	var red_ratio_sum: float = 0.0
+	var masked_samples: int = 0
 	var neighbor_distance: int = maxi(3, roundi(cell_spacing * LINE_NEIGHBOR_SPACING_RATIO))
 	
-	# Measure the same nine interior positions across every line segment.
+	# Check each visible line sample independently so a neighboring stripe does not erase a whole segment.
 	for sample_index in range(SEGMENT_SAMPLE_COUNT):
 		var fraction: float = float(sample_index + 1) / float(SEGMENT_SAMPLE_COUNT + 1)
 		var point: Vector2 = start_point.lerp(end_point, fraction)
@@ -182,11 +209,15 @@ func _classify_segment(
 			warm_strength_sum += evidence.y
 			warm_ratio_sum += evidence.z
 		elif evidence.x < 0.0:
+			# Require nearby alternating red/dark pixels before discounting a red sample.
+			if _has_local_stripe_interference(rgba, image_size, point, vertical, cell_spacing, stripe_sides):
+				masked_samples += 1
+				continue
 			red_votes += 1
 			red_strength_sum += evidence.y
 			red_ratio_sum += evidence.z
 	
-	# Require a substantial number of agreeing samples before assigning any color.
+	# Retain the original vote thresholds and segment-confidence formula.
 	var classified_votes: int = warm_votes + red_votes
 	var required_votes: int = maxi(
 		MIN_SEGMENT_VOTES, ceili(float(classified_votes) * MIN_DOMINANT_VOTE_SHARE)
@@ -206,9 +237,9 @@ func _classify_segment(
 		winning_strength_sum = red_strength_sum
 		winning_ratio_sum = red_ratio_sum
 	else:
-		return Vector3.ZERO
+		return {"state": 0, "confidence": 0.0, "color_ratio": 0.0, "masked_samples": masked_samples}
 	
-	# Confidence combines coverage, agreement, and strength of verified line samples.
+	# Score the fraction of original samples supporting the selected line color.
 	var coverage: float = float(winning_votes) / float(SEGMENT_SAMPLE_COUNT)
 	var agreement: float = float(winning_votes) / float(maxi(1, classified_votes))
 	var mean_strength: float = winning_strength_sum / float(winning_votes)
@@ -216,10 +247,54 @@ func _classify_segment(
 		0.55 * coverage + 0.25 * agreement + 0.20 * mean_strength, 0.0, 1.0
 	)
 	if confidence < MIN_SEGMENT_CONFIDENCE:
-		return Vector3.ZERO
+		return {"state": 0, "confidence": 0.0, "color_ratio": 0.0, "masked_samples": masked_samples}
 	
 	var color_ratio: float = winning_ratio_sum / float(winning_votes)
-	return Vector3(float(state), confidence, color_ratio)
+	return {"state": state, "confidence": confidence, "color_ratio": color_ratio, "masked_samples": masked_samples}
+
+
+## Checks for a red/dark stripe pattern near one sample and an adjacent marked cell.
+func _has_local_stripe_interference(
+	rgba: PackedByteArray, image_size: Vector2i, point: Vector2,
+	vertical: bool, cell_spacing: float, stripe_sides: Array[Dictionary]
+) -> bool:
+	if stripe_sides.is_empty():
+		return false
+	
+	# Inspect a small interior patch on each marked side of the predicted grid line.
+	for neighbor in stripe_sides:
+		var side: int = int(neighbor["side"])
+		var verified: bool = bool(neighbor["verified"])
+		var red_count: int = 0
+		var dark_count: int = 0
+		for normal_fraction in STRIPE_PROBE_NORMAL_OFFSETS:
+			for tangent_fraction in STRIPE_PROBE_TANGENT_OFFSETS:
+				var normal_offset: float = float(side) * cell_spacing * normal_fraction
+				var tangent_offset: float = cell_spacing * tangent_fraction
+				var probe_point: Vector2 = (
+					point + Vector2(normal_offset, tangent_offset)
+					if vertical else point + Vector2(tangent_offset, normal_offset)
+				)
+				var x: int = roundi(probe_point.x)
+				var y: int = roundi(probe_point.y)
+				var band_state: int = ScreenshotStripedCellDetector.classify_band_pixel(
+					rgba, image_size, x, y
+				)
+				if band_state > 0:
+					red_count += 1
+				elif band_state < 0:
+					dark_count += 1
+		
+		# Suspected cells require stronger nearby evidence than verified markings.
+		var min_red: int = STRIPE_MIN_RED_PROBES if verified else STRIPE_SUSPECTED_MIN_RED_PROBES
+		var min_dark: int = STRIPE_MIN_DARK_PROBES if verified else STRIPE_SUSPECTED_MIN_DARK_PROBES
+		var min_classified: int = (
+			STRIPE_MIN_CLASSIFIED_PROBES if verified else STRIPE_SUSPECTED_MIN_CLASSIFIED_PROBES
+		)
+		if red_count >= min_red and dark_count >= min_dark and red_count + dark_count >= min_classified:
+			return true
+	
+	return false
 
 
 ## Returns (color state, strength, raw green/red ratio) for a narrow bright ridge.
@@ -340,7 +415,7 @@ func _luminance_at(rgba: PackedByteArray, index: int) -> float:
 ## Stores a measured segment, including its confidence and position in the fitted grid.
 func _store_segment(
 	result: ScreenshotGridResult, start_point: Vector2, end_point: Vector2,
-	measurement: Vector3, vertical: bool, line_index: int, band_index: int,
+	measurement: Dictionary, vertical: bool, line_index: int, band_index: int,
 	source_scale_x: float, source_scale_y: float
 ) -> void:
 	var segment := Vector4(
@@ -349,7 +424,7 @@ func _store_segment(
 		end_point.x * source_scale_x,
 		end_point.y * source_scale_y
 	)
-	var state: int = roundi(measurement.x)
+	var state: int = int(measurement["state"])
 	
 	# Preserve all grid locations, including unknowns, for subsequent square fitting.
 	result.segment_evidence.append({
@@ -357,8 +432,9 @@ func _store_segment(
 		"line_index": line_index,
 		"band_index": band_index,
 		"state": state,
-		"confidence": measurement.y,
-		"color_ratio": measurement.z,
+		"confidence": float(measurement["confidence"]),
+		"color_ratio": float(measurement["color_ratio"]),
+		"masked_red_samples": int(measurement["masked_samples"]),
 		"source_segment": segment,
 	})
 	if state > 0:
@@ -381,7 +457,8 @@ func _set_evidence_status(result: ScreenshotGridResult, unknown_segments: int) -
 	var summary: String = (
 		"Grid-line evidence: %d warm, %d red, %d unknown segments "
 		+ "(mean classified confidence: %.0f%%). "
-		+ "Verified striped cells: %d; red segments masked: %d. "
+		+ "Verified striped cells: %d; suspected striped cells: %d. "
+		+ "Affected red segments: %d; ignored red samples: %d. "
 		+ "Amber = playable-style lines; red = outside-style lines. "
 		+ "Playable bounds are not resolved yet."
 	) % [
@@ -390,7 +467,9 @@ func _set_evidence_status(result: ScreenshotGridResult, unknown_segments: int) -
 		unknown_segments,
 		mean_confidence * 100.0,
 		result.striped_cell_evidence.size(),
+		result.suspected_striped_cell_evidence.size(),
 		result.masked_red_segment_count,
+		result.masked_red_sample_count,
 	]
 	result.status_message = result.status_message.replace(
 		"Playable map boundaries are not detected yet.", summary

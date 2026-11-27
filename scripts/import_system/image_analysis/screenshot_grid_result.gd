@@ -27,7 +27,14 @@ var segment_evidence: Array[Dictionary] = []
 # Evidence entries contain grid_cell, confidence, and source_rect for diagnostics.
 var striped_cell_evidence: Array[Dictionary] = []
 var striped_cell_confidence: Dictionary = {}
+
+# Suspected striped cells have partial evidence but do not satisfy verification criteria.
+var suspected_striped_cell_evidence: Array[Dictionary] = []
+var suspected_striped_cell_confidence: Dictionary = {}
+
+# Count segments affected by masking and individual red samples excluded from evidence.
 var masked_red_segment_count: int = 0
+var masked_red_sample_count: int = 0
 
 var has_playable_bounds: bool = false
 var playable_bounds_px: Rect2 = Rect2()

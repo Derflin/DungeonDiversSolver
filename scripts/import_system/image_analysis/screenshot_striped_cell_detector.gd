@@ -23,6 +23,9 @@ const MIN_PIXEL_RED: float = 65.0
 const MIN_RED_GREEN_GAP: float = 30.0
 const MIN_RED_BLUE_GAP: float = 24.0
 const MAX_DARK_LUMINANCE: float = 84.0
+const MIN_SUSPECTED_MATCHING_ROWS: int = 2
+const MIN_SUSPECTED_DIAGONAL_PAIRS: int = 1
+const MIN_SUSPECTED_CELL_CONFIDENCE: float = 0.48
 
 
 var _cancel_requested: bool = false
@@ -39,7 +42,10 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 	# Rebuild stripe evidence for the current screenshot without changing map state.
 	result.striped_cell_evidence.clear()
 	result.striped_cell_confidence.clear()
+	result.suspected_striped_cell_evidence.clear()
+	result.suspected_striped_cell_confidence.clear()
 	result.masked_red_segment_count = 0
+	result.masked_red_sample_count = 0
 	
 	var image_size: Vector2i = sample.get_size()
 	var scale_x: float = float(image_size.x) / float(result.source_size.x)
@@ -67,21 +73,28 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 			if minf(cell_rect.size.x, cell_rect.size.y) < MIN_CELL_SIDE_PX:
 				continue
 			
-			var confidence: float = _measure_stripe_confidence(rgba, image_size, cell_rect)
-			if confidence < MIN_CELL_CONFIDENCE:
+			var measurement: Dictionary = _measure_stripe_evidence(rgba, image_size, cell_rect)
+			var confidence: float = float(measurement["confidence"])
+			if confidence < MIN_SUSPECTED_CELL_CONFIDENCE:
 				continue
 			
-			# Grid indices refer to the currently visible grid, not the final map origin.
+			# Preserve the same visible-grid indices for both confidence levels.
 			var grid_cell := Vector2i(column_index, row_index)
-			result.striped_cell_confidence[grid_cell] = confidence
-			result.striped_cell_evidence.append({
+			var evidence: Dictionary = {
 				"grid_cell": grid_cell,
 				"confidence": confidence,
 				"source_rect": Rect2(
 					Vector2(cell_rect.position.x * source_scale_x, cell_rect.position.y * source_scale_y),
 					Vector2(cell_rect.size.x * source_scale_x, cell_rect.size.y * source_scale_y)
 				),
-			})
+			}
+			var is_verified: bool = bool(measurement["verified"]) and confidence >= MIN_CELL_CONFIDENCE
+			if is_verified:
+				result.striped_cell_confidence[grid_cell] = confidence
+				result.striped_cell_evidence.append(evidence)
+			else:
+				result.suspected_striped_cell_confidence[grid_cell] = confidence
+				result.suspected_striped_cell_evidence.append(evidence)
 		
 		if (row_index + 1) % PROCESS_ROW_BATCH == 0 or row_index == total_rows - 1:
 			progress_changed.emit("Checking diagonal striped cells", row_index + 1, total_rows)
@@ -101,8 +114,8 @@ func request_cancel() -> void:
 
 #region Cell Pattern Sampling
 
-## Measures repeated red/dark bands and their diagonal displacement across a cell.
-func _measure_stripe_confidence(rgba: PackedByteArray, image_size: Vector2i, cell_rect: Rect2) -> float:
+## Measures stripe confidence and whether the pattern satisfies verified-cell requirements.
+func _measure_stripe_evidence(rgba: PackedByteArray, image_size: Vector2i, cell_rect: Rect2) -> Dictionary:
 	var matching_rows: int = 0
 	var sampled_rows: Array[PackedInt32Array] = []
 	var qualifying_rows: Array[bool] = []
@@ -126,7 +139,7 @@ func _measure_stripe_confidence(rgba: PackedByteArray, image_size: Vector2i, cel
 				(1.0 - 2.0 * SAMPLE_MARGIN_RATIO) * float(column_index) / float(SAMPLE_COLUMNS - 1)
 			)
 			var pixel_x: int = roundi(cell_rect.position.x + cell_rect.size.x * fraction_x)
-			var state: int = _sample_band_state(rgba, image_size, pixel_x, pixel_y)
+			var state: int = classify_band_pixel(rgba, image_size, pixel_x, pixel_y)
 			row_states.append(state)
 			if state > 0:
 				red_count += 1
@@ -151,8 +164,8 @@ func _measure_stripe_confidence(rgba: PackedByteArray, image_size: Vector2i, cel
 		sampled_rows.append(row_states)
 		qualifying_rows.append(row_matches)
 	
-	if matching_rows < MIN_MATCHING_ROWS:
-		return 0.0
+	if matching_rows < MIN_SUSPECTED_MATCHING_ROWS:
+		return {"confidence": 0.0, "verified": false}
 	
 	# Verify that the repeating bands shift sideways between vertically separated rows.
 	var diagonal_pairs: int = 0
@@ -174,10 +187,15 @@ func _measure_stripe_confidence(rgba: PackedByteArray, image_size: Vector2i, cel
 		else:
 			negative_shifts += 1
 	
-	if diagonal_pairs < MIN_DIAGONAL_PAIRS:
-		return 0.0
-	if maxi(positive_shifts, negative_shifts) < MIN_DIAGONAL_PAIRS:
-		return 0.0
+	if diagonal_pairs < MIN_SUSPECTED_DIAGONAL_PAIRS:
+		return {"confidence": 0.0, "verified": false}
+	
+	# Keep strong verification requirements unchanged while retaining partial patterns.
+	var is_verified: bool = (
+		matching_rows >= MIN_MATCHING_ROWS
+		and diagonal_pairs >= MIN_DIAGONAL_PAIRS
+		and maxi(positive_shifts, negative_shifts) >= MIN_DIAGONAL_PAIRS
+	)
 	
 	# Use both repeated-row coverage and diagonal consistency for the final score.
 	var row_coverage: float = float(matching_rows) / float(SAMPLE_ROWS)
@@ -186,15 +204,16 @@ func _measure_stripe_confidence(rgba: PackedByteArray, image_size: Vector2i, cel
 	var color_coverage: float = clampf(
 		(red_fraction_sum + dark_fraction_sum) / float(matching_rows), 0.0, 1.0
 	)
-	return clampf(
+	var confidence: float = clampf(
 		0.40 * row_coverage + 0.25 * diagonal_coverage
 		+ 0.25 * diagonal_consistency + 0.10 * color_coverage,
 		0.0, 1.0
 	)
+	return {"confidence": confidence, "verified": is_verified}
 
 
 ## Classifies a pixel as red, dark, or unrelated to the striped pattern.
-func _sample_band_state(rgba: PackedByteArray, image_size: Vector2i, x: int, y: int) -> int:
+static func classify_band_pixel(rgba: PackedByteArray, image_size: Vector2i, x: int, y: int) -> int:
 	if x < 0 or y < 0 or x >= image_size.x or y >= image_size.y:
 		return 0
 	var index: int = (y * image_size.x + x) * 4

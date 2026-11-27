@@ -5,6 +5,9 @@ extends Control
 const IMAGE_FRAME_COLOR: Color = Color(0.29, 0.87, 0.80, 0.95)
 const GRID_LINE_COLOR: Color = Color(0.33, 0.72, 1.0, 0.80)
 const PLAYABLE_BOUNDS_COLOR: Color = Color(1.0, 0.74, 0.30, 0.95)
+const WARM_LINE_EVIDENCE_COLOR: Color = Color(1.0, 0.85, 0.30, 0.95)
+const RED_LINE_EVIDENCE_COLOR: Color = Color(1.0, 0.28, 0.30, 0.90)
+const SHOW_LINE_EVIDENCE: bool = true
 
 
 var _result: ScreenshotGridResult = null
@@ -74,6 +77,18 @@ func _draw() -> void:
 			var start_point := _source_to_local(Vector2(0.0, y_px), image_rect, source_size)
 			var end_point := _source_to_local(Vector2(source_size.x, y_px), image_rect, source_size)
 			draw_line(start_point, end_point, GRID_LINE_COLOR, 1.0)
+	
+	# Highlight classified grid-line segments without inventing evidence for obscured lines.
+	if SHOW_LINE_EVIDENCE:
+		for segment in _result.warm_grid_segments_px:
+			var start_point := _source_to_local(Vector2(segment.x, segment.y), image_rect, source_size)
+			var end_point := _source_to_local(Vector2(segment.z, segment.w), image_rect, source_size)
+			draw_line(start_point, end_point, WARM_LINE_EVIDENCE_COLOR, 2.0)
+		
+		for segment in _result.red_grid_segments_px:
+			var start_point := _source_to_local(Vector2(segment.x, segment.y), image_rect, source_size)
+			var end_point := _source_to_local(Vector2(segment.z, segment.w), image_rect, source_size)
+			draw_line(start_point, end_point, RED_LINE_EVIDENCE_COLOR, 2.0)
 	
 	# Outline playable map bounds only when the detector explicitly resolves them.
 	if _result.has_playable_bounds:

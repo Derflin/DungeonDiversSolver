@@ -20,6 +20,25 @@ const MIN_LINE_CONTRAST_RATIO: float = 2.2
 
 
 var _cancel_requested: bool = false
+var _bounds_detector: ScreenshotPlayableBoundsDetector = null
+
+
+#region Initialization
+
+## Creates the playable-boundary detector and forwards its progress updates.
+func _ready() -> void:
+	# Keep boundary analysis part of the independent grid-analysis subsystem.
+	_bounds_detector = ScreenshotPlayableBoundsDetector.new()
+	_bounds_detector.name = "ScreenshotPlayableBoundsDetector"
+	add_child(_bounds_detector)
+	_bounds_detector.progress_changed.connect(_on_bounds_progress_changed)
+
+
+## Forwards boundary-analysis progress to the existing screenshot import workflow.
+func _on_bounds_progress_changed(stage: String, completed: int, total: int) -> void:
+	progress_changed.emit(stage, completed, total)
+
+#endregion
 
 
 #region Grid Analysis
@@ -121,12 +140,21 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	if result.grid_confidence < 0.55:
 		result.warnings.append("Grid alignment has limited evidence; verify the blue line overlay.")
 	
+	# Classify grid-line colors only after reliable spacing and alignment are available.
+	var bounds_completed: bool = await _bounds_detector.analyze(sample, result)
+	if not bounds_completed or _cancel_requested:
+		return null
+	
 	return result
 
 
 ## Requests cancellation at the next image-scanning checkpoint.
 func request_cancel() -> void:
 	_cancel_requested = true
+	
+	# Stop cell-color analysis when the import workflow is cancelled.
+	if _bounds_detector != null:
+		_bounds_detector.request_cancel()
 
 #endregion
 

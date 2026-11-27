@@ -23,6 +23,12 @@ var evidence_horizontal_lines_px: PackedFloat32Array = PackedFloat32Array()
 # Each entry stores a segment's grid indices, classification, confidence, and endpoints.
 var segment_evidence: Array[Dictionary] = []
 
+# Verified red-and-dark marked cells, indexed relative to the visible grid lines.
+# Evidence entries contain grid_cell, confidence, and source_rect for diagnostics.
+var striped_cell_evidence: Array[Dictionary] = []
+var striped_cell_confidence: Dictionary = {}
+var masked_red_segment_count: int = 0
+
 var has_playable_bounds: bool = false
 var playable_bounds_px: Rect2 = Rect2()
 var playable_grid_size: Vector2i = Vector2i.ZERO

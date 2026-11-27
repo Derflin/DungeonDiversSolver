@@ -24,7 +24,7 @@ var _cancel_requested: bool = false
 
 #region Grid-Line Evidence Analysis
 
-## Measures background-relative grid-line colors and confidence without resolving map bounds.
+## Measures grid-line colors while excluding evidence contaminated by striped cells.
 func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 	_cancel_requested = false
 	if sample == null or sample.is_empty() or result == null or not result.has_grid_geometry:
@@ -76,8 +76,14 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 				line_data, sample_size, start_point, end_point, true,
 				float(result.grid_spacing_px.x) * scale_x
 			)
+			
+			# Red pixels along a marked cell cannot establish an outside-map boundary.
+			if measurement.x < 0.0 and _segment_touches_striped_cell(result, true, column_index, row_index):
+				result.masked_red_segment_count += 1
+				measurement = Vector3.ZERO
 			if is_zero_approx(measurement.x):
 				unknown_segments += 1
+			
 			_store_segment(
 				result, start_point, end_point, measurement, true,
 				column_index, row_index, source_scale_x, source_scale_y
@@ -94,8 +100,14 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 					line_data, sample_size, start_point, end_point, false,
 					float(result.grid_spacing_px.y) * scale_y
 				)
+				
+				# Mask red evidence on either side of a verified diagonal marking.
+				if measurement.x < 0.0 and _segment_touches_striped_cell(result, false, y_line_index, column_index):
+					result.masked_red_segment_count += 1
+					measurement = Vector3.ZERO
 				if is_zero_approx(measurement.x):
 					unknown_segments += 1
+				
 				_store_segment(
 					result, start_point, end_point, measurement, false,
 					y_line_index, column_index, source_scale_x, source_scale_y
@@ -130,6 +142,21 @@ func _visible_lines(source_lines: PackedFloat32Array, scale: float, axis_length:
 		if position >= 3.0 and position < float(axis_length - 3):
 			lines.append(position)
 	return lines
+
+
+## Returns whether a measured segment borders a verified red-striped grid cell.
+func _segment_touches_striped_cell(
+	result: ScreenshotGridResult, vertical: bool, line_index: int, band_index: int
+) -> bool:
+	if vertical:
+		return (
+			result.striped_cell_confidence.has(Vector2i(line_index - 1, band_index))
+			or result.striped_cell_confidence.has(Vector2i(line_index, band_index))
+		)
+	return (
+		result.striped_cell_confidence.has(Vector2i(band_index, line_index - 1))
+		or result.striped_cell_confidence.has(Vector2i(band_index, line_index))
+	)
 
 
 ## Returns (classification, confidence, color ratio) for a predicted grid-line segment.
@@ -354,6 +381,7 @@ func _set_evidence_status(result: ScreenshotGridResult, unknown_segments: int) -
 	var summary: String = (
 		"Grid-line evidence: %d warm, %d red, %d unknown segments "
 		+ "(mean classified confidence: %.0f%%). "
+		+ "Verified striped cells: %d; red segments masked: %d. "
 		+ "Amber = playable-style lines; red = outside-style lines. "
 		+ "Playable bounds are not resolved yet."
 	) % [
@@ -361,6 +389,8 @@ func _set_evidence_status(result: ScreenshotGridResult, unknown_segments: int) -
 		result.red_grid_segments_px.size(),
 		unknown_segments,
 		mean_confidence * 100.0,
+		result.striped_cell_evidence.size(),
+		result.masked_red_segment_count,
 	]
 	result.status_message = result.status_message.replace(
 		"Playable map boundaries are not detected yet.", summary

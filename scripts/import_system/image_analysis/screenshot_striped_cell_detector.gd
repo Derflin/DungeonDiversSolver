@@ -1,0 +1,254 @@
+class_name ScreenshotStripedCellDetector
+extends Node
+
+
+signal progress_changed(stage: String, completed: int, total: int)
+
+
+const PROCESS_ROW_BATCH: int = 2
+const MIN_CELL_SIDE_PX: float = 16.0
+const SAMPLE_ROWS: int = 5
+const SAMPLE_COLUMNS: int = 21
+const SAMPLE_MARGIN_RATIO: float = 0.14
+const MIN_MATCHING_ROWS: int = 4
+const MIN_TRANSITIONS_PER_ROW: int = 3
+const MIN_RED_FRACTION: float = 0.24
+const MIN_DARK_FRACTION: float = 0.18
+const MAX_RED_FRACTION: float = 0.78
+const MIN_DIAGONAL_PAIRS: int = 2
+const MIN_DIAGONAL_SIMILARITY: float = 0.68
+const MIN_CELL_CONFIDENCE: float = 0.72
+const MAX_ROW_SHIFT: int = 5
+const MIN_PIXEL_RED: float = 65.0
+const MIN_RED_GREEN_GAP: float = 30.0
+const MIN_RED_BLUE_GAP: float = 24.0
+const MAX_DARK_LUMINANCE: float = 84.0
+
+
+var _cancel_requested: bool = false
+
+
+#region Stripe Analysis
+
+## Detects red-and-dark diagonal markings inside fitted grid cells.
+func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
+	_cancel_requested = false
+	if sample == null or sample.is_empty() or result == null or not result.has_grid_geometry:
+		return true
+	
+	# Rebuild stripe evidence for the current screenshot without changing map state.
+	result.striped_cell_evidence.clear()
+	result.striped_cell_confidence.clear()
+	result.masked_red_segment_count = 0
+	
+	var image_size: Vector2i = sample.get_size()
+	var scale_x: float = float(image_size.x) / float(result.source_size.x)
+	var scale_y: float = float(image_size.y) / float(result.source_size.y)
+	var x_lines: PackedFloat32Array = _visible_lines(result.vertical_lines_px, scale_x, image_size.x)
+	var y_lines: PackedFloat32Array = _visible_lines(result.horizontal_lines_px, scale_y, image_size.y)
+	if x_lines.size() < 2 or y_lines.size() < 2:
+		return true
+	
+	var source_scale_x: float = float(result.source_size.x) / float(image_size.x)
+	var source_scale_y: float = float(result.source_size.y) / float(image_size.y)
+	var rgba: PackedByteArray = sample.get_data()
+	var total_rows: int = y_lines.size() - 1
+	
+	# Inspect cell interiors in bounded batches so Web exports remain responsive.
+	for row_index in range(total_rows):
+		for column_index in range(x_lines.size() - 1):
+			var cell_rect := Rect2(
+				Vector2(x_lines[column_index], y_lines[row_index]),
+				Vector2(
+					x_lines[column_index + 1] - x_lines[column_index],
+					y_lines[row_index + 1] - y_lines[row_index]
+				)
+			)
+			if minf(cell_rect.size.x, cell_rect.size.y) < MIN_CELL_SIDE_PX:
+				continue
+			
+			var confidence: float = _measure_stripe_confidence(rgba, image_size, cell_rect)
+			if confidence < MIN_CELL_CONFIDENCE:
+				continue
+			
+			# Grid indices refer to the currently visible grid, not the final map origin.
+			var grid_cell := Vector2i(column_index, row_index)
+			result.striped_cell_confidence[grid_cell] = confidence
+			result.striped_cell_evidence.append({
+				"grid_cell": grid_cell,
+				"confidence": confidence,
+				"source_rect": Rect2(
+					Vector2(cell_rect.position.x * source_scale_x, cell_rect.position.y * source_scale_y),
+					Vector2(cell_rect.size.x * source_scale_x, cell_rect.size.y * source_scale_y)
+				),
+			})
+		
+		if (row_index + 1) % PROCESS_ROW_BATCH == 0 or row_index == total_rows - 1:
+			progress_changed.emit("Checking diagonal striped cells", row_index + 1, total_rows)
+			await get_tree().process_frame
+			if _cancel_requested:
+				return false
+	
+	return true
+
+
+## Requests cancellation at the next batch of cell measurements.
+func request_cancel() -> void:
+	_cancel_requested = true
+
+#endregion
+
+
+#region Cell Pattern Sampling
+
+## Measures repeated red/dark bands and their diagonal displacement across a cell.
+func _measure_stripe_confidence(rgba: PackedByteArray, image_size: Vector2i, cell_rect: Rect2) -> float:
+	var matching_rows: int = 0
+	var sampled_rows: Array[PackedInt32Array] = []
+	var qualifying_rows: Array[bool] = []
+	var red_fraction_sum: float = 0.0
+	var dark_fraction_sum: float = 0.0
+	
+	# Sample the interior so ordinary grid lines at cell boundaries cannot qualify.
+	for row_index in range(SAMPLE_ROWS):
+		var fraction_y: float = SAMPLE_MARGIN_RATIO + (
+			(1.0 - 2.0 * SAMPLE_MARGIN_RATIO) * float(row_index) / float(SAMPLE_ROWS - 1)
+		)
+		var pixel_y: int = roundi(cell_rect.position.y + cell_rect.size.y * fraction_y)
+		var row_states := PackedInt32Array()
+		var red_count: int = 0
+		var dark_count: int = 0
+		var transitions: int = 0
+		var previous_state: int = 0
+		
+		for column_index in range(SAMPLE_COLUMNS):
+			var fraction_x: float = SAMPLE_MARGIN_RATIO + (
+				(1.0 - 2.0 * SAMPLE_MARGIN_RATIO) * float(column_index) / float(SAMPLE_COLUMNS - 1)
+			)
+			var pixel_x: int = roundi(cell_rect.position.x + cell_rect.size.x * fraction_x)
+			var state: int = _sample_band_state(rgba, image_size, pixel_x, pixel_y)
+			row_states.append(state)
+			if state > 0:
+				red_count += 1
+			elif state < 0:
+				dark_count += 1
+			if previous_state != 0 and state != 0 and state != previous_state:
+				transitions += 1
+			previous_state = state
+		
+		var red_fraction: float = float(red_count) / float(SAMPLE_COLUMNS)
+		var dark_fraction: float = float(dark_count) / float(SAMPLE_COLUMNS)
+		var row_matches: bool = (
+			red_fraction >= MIN_RED_FRACTION
+			and red_fraction <= MAX_RED_FRACTION
+			and dark_fraction >= MIN_DARK_FRACTION
+			and transitions >= MIN_TRANSITIONS_PER_ROW
+		)
+		if row_matches:
+			matching_rows += 1
+			red_fraction_sum += red_fraction
+			dark_fraction_sum += dark_fraction
+		sampled_rows.append(row_states)
+		qualifying_rows.append(row_matches)
+	
+	if matching_rows < MIN_MATCHING_ROWS:
+		return 0.0
+	
+	# Verify that the repeating bands shift sideways between vertically separated rows.
+	var diagonal_pairs: int = 0
+	var diagonal_strength_sum: float = 0.0
+	var positive_shifts: int = 0
+	var negative_shifts: int = 0
+	for row_index in range(SAMPLE_ROWS - 1):
+		var first_row: PackedInt32Array = sampled_rows[row_index]
+		var second_row: PackedInt32Array = sampled_rows[row_index + 1]
+		if not qualifying_rows[row_index] or not qualifying_rows[row_index + 1]:
+			continue
+		var fit: Vector2 = _measure_diagonal_shift(first_row, second_row)
+		if fit.y < MIN_DIAGONAL_SIMILARITY:
+			continue
+		diagonal_pairs += 1
+		diagonal_strength_sum += fit.y
+		if fit.x > 0.0:
+			positive_shifts += 1
+		else:
+			negative_shifts += 1
+	
+	if diagonal_pairs < MIN_DIAGONAL_PAIRS:
+		return 0.0
+	if maxi(positive_shifts, negative_shifts) < MIN_DIAGONAL_PAIRS:
+		return 0.0
+	
+	# Use both repeated-row coverage and diagonal consistency for the final score.
+	var row_coverage: float = float(matching_rows) / float(SAMPLE_ROWS)
+	var diagonal_coverage: float = float(diagonal_pairs) / float(SAMPLE_ROWS - 1)
+	var diagonal_consistency: float = diagonal_strength_sum / float(diagonal_pairs)
+	var color_coverage: float = clampf(
+		(red_fraction_sum + dark_fraction_sum) / float(matching_rows), 0.0, 1.0
+	)
+	return clampf(
+		0.40 * row_coverage + 0.25 * diagonal_coverage
+		+ 0.25 * diagonal_consistency + 0.10 * color_coverage,
+		0.0, 1.0
+	)
+
+
+## Classifies a pixel as red, dark, or unrelated to the striped pattern.
+func _sample_band_state(rgba: PackedByteArray, image_size: Vector2i, x: int, y: int) -> int:
+	if x < 0 or y < 0 or x >= image_size.x or y >= image_size.y:
+		return 0
+	var index: int = (y * image_size.x + x) * 4
+	var red: float = float(rgba[index])
+	var green: float = float(rgba[index + 1])
+	var blue: float = float(rgba[index + 2])
+	
+	if red >= MIN_PIXEL_RED and red - green >= MIN_RED_GREEN_GAP and red - blue >= MIN_RED_BLUE_GAP:
+		return 1
+	var luminance: float = red * 0.6 + green * 0.3 + blue * 0.1
+	if luminance <= MAX_DARK_LUMINANCE:
+		return -1
+	return 0
+
+
+## Returns the horizontal shift and agreement of diagonal bands in adjacent rows.
+func _measure_diagonal_shift(first_row: PackedInt32Array, second_row: PackedInt32Array) -> Vector2:
+	var best_shift: int = 0
+	var best_similarity: float = 0.0
+	
+	# Ignore zero-shift matches so horizontal bars cannot mimic diagonal stripes.
+	for shift in range(-MAX_ROW_SHIFT, MAX_ROW_SHIFT + 1):
+		if shift == 0:
+			continue
+		var matching: int = 0
+		var comparable: int = 0
+		for column_index in range(SAMPLE_COLUMNS):
+			var other_index: int = column_index + shift
+			if other_index < 0 or other_index >= SAMPLE_COLUMNS:
+				continue
+			var first_state: int = first_row[column_index]
+			var second_state: int = second_row[other_index]
+			if first_state == 0 or second_state == 0:
+				continue
+			comparable += 1
+			if first_state == second_state:
+				matching += 1
+		if comparable < (SAMPLE_COLUMNS / 2):
+			continue
+		var similarity: float = float(matching) / float(comparable)
+		if similarity > best_similarity:
+			best_shift = shift
+			best_similarity = similarity
+	
+	return Vector2(float(best_shift), best_similarity)
+
+
+## Returns fitted line positions that remain fully inside the sampled image.
+func _visible_lines(source_lines: PackedFloat32Array, scale: float, axis_length: int) -> PackedFloat32Array:
+	var lines := PackedFloat32Array()
+	for source_position in source_lines:
+		var position: float = source_position * scale
+		if position >= 3.0 and position < float(axis_length - 3):
+			lines.append(position)
+	return lines
+
+#endregion

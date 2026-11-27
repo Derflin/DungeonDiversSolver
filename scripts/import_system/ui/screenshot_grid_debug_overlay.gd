@@ -8,6 +8,8 @@ const PLAYABLE_BOUNDS_COLOR: Color = Color(1.0, 0.74, 0.30, 0.95)
 const WARM_LINE_EVIDENCE_COLOR: Color = Color(1.0, 0.85, 0.30, 0.95)
 const RED_LINE_EVIDENCE_COLOR: Color = Color(1.0, 0.28, 0.30, 0.90)
 const SHOW_LINE_EVIDENCE: bool = true
+const STRIPED_CELL_OUTLINE_COLOR: Color = Color(0.92, 0.36, 1.0, 0.95)
+const STRIPED_CELL_FILL_COLOR: Color = Color(0.92, 0.36, 1.0, 0.10)
 
 
 var _result: ScreenshotGridResult = null
@@ -94,6 +96,15 @@ func _draw() -> void:
 			)
 			evidence_color.a = lerpf(0.35, 0.95, confidence)
 			draw_line(start_point, end_point, evidence_color, 2.0)
+	
+	# Outline verified striped cells independently from their surrounding grid-line evidence.
+	for evidence in _result.striped_cell_evidence:
+		var source_rect: Rect2 = evidence["source_rect"]
+		var top_left := _source_to_local(source_rect.position, image_rect, source_size)
+		var bottom_right := _source_to_local(source_rect.end, image_rect, source_size)
+		var cell_rect := Rect2(top_left, bottom_right - top_left).grow(-1.5)
+		draw_rect(cell_rect, STRIPED_CELL_FILL_COLOR, true)
+		draw_rect(cell_rect, STRIPED_CELL_OUTLINE_COLOR, false, 1.5)
 	
 	# Outline playable map bounds only when the detector explicitly resolves them.
 	if _result.has_playable_bounds:

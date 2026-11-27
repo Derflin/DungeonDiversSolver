@@ -21,6 +21,7 @@ const MIN_LINE_CONTRAST_RATIO: float = 2.2
 
 var _cancel_requested: bool = false
 var _bounds_detector: ScreenshotPlayableBoundsDetector = null
+var _stripe_detector: ScreenshotStripedCellDetector = null
 
 
 #region Initialization
@@ -32,6 +33,17 @@ func _ready() -> void:
 	_bounds_detector.name = "ScreenshotPlayableBoundsDetector"
 	add_child(_bounds_detector)
 	_bounds_detector.progress_changed.connect(_on_bounds_progress_changed)
+	
+	# Keep striped-cell recognition separate from grid geometry and boundary colors.
+	_stripe_detector = ScreenshotStripedCellDetector.new()
+	_stripe_detector.name = "ScreenshotStripedCellDetector"
+	add_child(_stripe_detector)
+	_stripe_detector.progress_changed.connect(_on_stripe_progress_changed)
+
+
+## Forwards striped-cell analysis progress to the existing import workflow.
+func _on_stripe_progress_changed(stage: String, completed: int, total: int) -> void:
+	progress_changed.emit(stage, completed, total)
 
 
 ## Forwards boundary-analysis progress to the existing screenshot import workflow.
@@ -140,6 +152,11 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	if result.grid_confidence < 0.55:
 		result.warnings.append("Grid alignment has limited evidence; verify the blue line overlay.")
 	
+	# Detect red-and-dark marked cells before interpreting reddish grid-line samples.
+	var stripes_completed: bool = await _stripe_detector.analyze(sample, result)
+	if not stripes_completed or _cancel_requested:
+		return null
+	
 	# Classify grid-line colors only after reliable spacing and alignment are available.
 	var bounds_completed: bool = await _bounds_detector.analyze(sample, result)
 	if not bounds_completed or _cancel_requested:
@@ -155,6 +172,9 @@ func request_cancel() -> void:
 	# Stop cell-color analysis when the import workflow is cancelled.
 	if _bounds_detector != null:
 		_bounds_detector.request_cancel()
+	
+	if _stripe_detector != null:
+		_stripe_detector.request_cancel()
 
 #endregion
 

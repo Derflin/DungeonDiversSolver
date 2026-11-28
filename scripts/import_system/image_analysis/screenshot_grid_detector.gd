@@ -5,6 +5,12 @@ extends Node
 signal progress_changed(stage: String, completed: int, total: int)
 
 
+# Optional desktop diagnostics; leave disabled in normal operation and all release exports.
+const ENABLE_COLOR_PROFILING: bool = true
+const COLOR_PROFILER_SCRIPT = preload(
+	"res://scripts/import_system/image_analysis/screenshot_grid_color_profiler.gd"
+)
+
 const ANALYSIS_MAX_SIDE: int = 1280
 const PROFILE_SAMPLE_STEP: int = 3
 const PROFILE_PROBE_RADIUS: int = 2
@@ -24,6 +30,7 @@ var _bounds_detector: ScreenshotPlayableBoundsDetector = null
 var _stripe_detector: ScreenshotStripedCellDetector = null
 var _square_fitter: ScreenshotPlayableSquareFitter = null
 var _transition_detector: ScreenshotGridBoundaryTransitionDetector = null
+var _color_profiler: ScreenshotGridColorProfiler = null
 
 
 #region Initialization
@@ -53,6 +60,13 @@ func _ready() -> void:
 	_transition_detector.name = "ScreenshotGridBoundaryTransitionDetector"
 	add_child(_transition_detector)
 	_transition_detector.progress_changed.connect(_on_transition_progress_changed)
+	
+	# Create the color profiler only for explicitly enabled desktop debug sessions.
+	if ENABLE_COLOR_PROFILING and OS.is_debug_build() and not OS.has_feature("web"):
+		_color_profiler = COLOR_PROFILER_SCRIPT.new()
+		_color_profiler.name = "ScreenshotGridColorProfiler"
+		add_child(_color_profiler)
+		_color_profiler.progress_changed.connect(_on_color_profile_progress_changed)
 
 
 ## Forwards boundary-analysis progress to the existing screenshot import workflow.
@@ -72,6 +86,11 @@ func _on_square_progress_changed(stage: String, completed: int, total: int) -> v
 
 ## Forwards independent boundary-hypothesis progress to the screenshot workflow.
 func _on_transition_progress_changed(stage: String, completed: int, total: int) -> void:
+	progress_changed.emit(stage, completed, total)
+
+
+## Forwards optional color-profiling progress through the existing screenshot workflow.
+func _on_color_profile_progress_changed(stage: String, completed: int, total: int) -> void:
 	progress_changed.emit(stage, completed, total)
 
 #endregion
@@ -186,6 +205,12 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	if not bounds_completed or _cancel_requested:
 		return null
 	
+	# Export raw color observations without changing segment evidence or boundary decisions.
+	if _color_profiler != null:
+		await _color_profiler.analyze(sample, result)
+		if _cancel_requested:
+			return null
+	
 	# Identify individual red-to-warm transitions without assuming a square exists.
 	var transitions_completed: bool = await _transition_detector.analyze(result)
 	if not transitions_completed or _cancel_requested:
@@ -214,6 +239,8 @@ func request_cancel() -> void:
 		_square_fitter.request_cancel()
 	if _transition_detector != null:
 		_transition_detector.request_cancel()
+	if _color_profiler != null:
+		_color_profiler.request_cancel()
 
 
 ## Summarizes the strongest transition on each side using zero-based visible-grid indices.

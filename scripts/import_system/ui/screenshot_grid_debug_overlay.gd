@@ -13,6 +13,9 @@ const SHOW_LINE_EVIDENCE: bool = true
 # Coral dashes are tentative low-contrast red evidence, not confirmed red segments.
 const TENTATIVE_DIM_RED_COLOR: Color = Color(1.0, 0.58, 0.41, 0.86)
 const SHOW_TENTATIVE_DIM_RED: bool = true
+# Magenta dashes flag amber segments with contradictory faint-red evidence.
+const AMBER_RED_CONFLICT_COLOR: Color = Color(1.0, 0.26, 0.68, 0.95)
+const SHOW_AMBER_RED_CONFLICTS: bool = true
 const TRANSITION_HYPOTHESIS_COLOR: Color = Color(0.47, 1.0, 0.67, 0.90)
 const SHOW_TRANSITION_HYPOTHESES: bool = true
 # Offset only the rendered marker so it remains visible above the square outline.
@@ -116,6 +119,19 @@ func _draw() -> void:
 			var color: Color = TENTATIVE_DIM_RED_COLOR
 			color.a = lerpf(0.45, 0.88, float(evidence["score"]))
 			draw_dashed_line(start_point, end_point, color, 2.0, 6.0)
+	
+	# Highlight independently observed red evidence contradicting an amber label.
+	# Do not redraw these as confirmed red or hide the original amber classification.
+	if SHOW_AMBER_RED_CONFLICTS:
+		for evidence in _result.tentative_warm_red_conflicts:
+			var segment: Vector4 = evidence["source_segment"]
+			var start_point := _source_to_local(Vector2(segment.x, segment.y), image_rect, source_size)
+			var end_point := _source_to_local(Vector2(segment.z, segment.w), image_rect, source_size)
+			var color: Color = AMBER_RED_CONFLICT_COLOR
+			color.a = lerpf(0.55, 0.95, float(evidence["score"]))
+			# Dark underlay keeps conflicts visible over the existing yellow highlight.
+			draw_dashed_line(start_point, end_point, BOUNDS_SHADOW_COLOR, 4.5, 5.0)
+			draw_dashed_line(start_point, end_point, color, 2.5, 5.0)
 	
 	# Outline verified striped cells independently from their surrounding grid-line evidence.
 	for evidence in _result.striped_cell_evidence:

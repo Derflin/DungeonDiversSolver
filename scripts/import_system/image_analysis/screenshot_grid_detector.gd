@@ -248,6 +248,10 @@ func analyze(image: Image) -> ScreenshotGridResult:
 			result.dim_red_raw_candidate_count,
 			result.tentative_dim_red_evidence.size(),
 		]
+		result.status_message += "\nTentative amber/red conflicts (diagnostic only): %d raw; %d coherent." % [
+			result.dim_red_raw_warm_conflict_count,
+			result.tentative_warm_red_conflicts.size(),
+		]
 	
 	return result
 

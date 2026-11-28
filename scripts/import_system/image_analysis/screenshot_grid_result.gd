@@ -44,6 +44,10 @@ var boundary_hypotheses: Array[Dictionary] = []
 var tentative_dim_red_evidence: Array[Dictionary] = []
 var dim_red_raw_candidate_count: int = 0
 
+# Keep amber/red conflicts separate from unknown-segment dim-red candidates.
+var tentative_warm_red_conflicts: Array[Dictionary] = []
+var dim_red_raw_warm_conflict_count: int = 0
+
 var has_playable_bounds: bool = false
 var playable_bounds_px: Rect2 = Rect2()
 var playable_grid_size: Vector2i = Vector2i.ZERO

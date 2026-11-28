@@ -17,6 +17,13 @@ const MAX_FLANK_RED_DIFFERENCE: float = 18.0
 const MIN_SAMPLE_HITS: int = 5
 const MIN_COHERENT_RUN: int = 3
 const MIN_RUN_CANDIDATES: int = 2
+# Amber/red conflicts need stronger evidence than previously unknown segments.
+const MIN_WARM_CONFLICT_SAMPLE_HITS: int = 6
+const MIN_WARM_CONFLICT_MEAN_RED_GAIN: float = 2.5
+const MIN_WARM_CONFLICT_MEAN_CHROMA_GAIN: float = 1.75
+const MIN_WARM_CONFLICT_RUN: int = 3
+const MIN_WARM_CONFLICT_CANDIDATES: int = 2
+const MIN_UNANCHORED_WARM_CANDIDATES: int = 4
 const NEIGHBOR_SPACING_RATIO: float = 0.18
 const PROCESS_BATCH_SIZE: int = 80
 
@@ -33,6 +40,8 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 		return true
 	result.tentative_dim_red_evidence.clear()
 	result.dim_red_raw_candidate_count = 0
+	result.tentative_warm_red_conflicts.clear()
+	result.dim_red_raw_warm_conflict_count = 0
 	if sample == null or sample.is_empty() or not result.has_grid_geometry:
 		return true
 	if result.source_size.x <= 0 or result.source_size.y <= 0:
@@ -54,10 +63,12 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 		) * NEIGHBOR_SPACING_RATIO)
 	)
 	var candidates: Dictionary = {}
+	var warm_conflict_candidates: Dictionary = {}
 	var red_bands: Dictionary = {}
 	var total: int = result.segment_evidence.size()
 
-	# Preserve all established classifications. Only sample currently unknown segments.
+	# Preserve production classifications. Retain the existing unknown-segment
+	# recovery unchanged, and evaluate amber conflicts in a separate channel.
 	for evidence_index in range(total):
 		var evidence: Dictionary = result.segment_evidence[evidence_index]
 		var line_key: String = _line_key(evidence)
@@ -81,6 +92,27 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 				observation["line_index"] = evidence["line_index"]
 				observation["band_index"] = band
 				candidates[line_key][band] = observation
+		elif int(evidence["state"]) > 0 and int(evidence.get("masked_red_samples", 0)) == 0:
+			# A previously warm segment can still contain a weak reddish ridge.
+			# Never overwrite its original classification or its confidence.
+			var conflict: Dictionary = _measure_segment(
+				rgba, image_size, evidence, image_scale, neighbor_distance
+			)
+			if (
+				int(conflict["hit_count"]) >= MIN_WARM_CONFLICT_SAMPLE_HITS
+				and float(conflict["mean_red_gain"]) >= MIN_WARM_CONFLICT_MEAN_RED_GAIN
+				and float(conflict["mean_chroma_gain"]) >= MIN_WARM_CONFLICT_MEAN_CHROMA_GAIN
+			):
+				if not warm_conflict_candidates.has(line_key):
+					warm_conflict_candidates[line_key] = {}
+				conflict["source_segment"] = evidence["source_segment"]
+				conflict["vertical"] = evidence["vertical"]
+				conflict["line_index"] = evidence["line_index"]
+				conflict["band_index"] = band
+				conflict["original_state"] = 1
+				conflict["original_confidence"] = float(evidence["confidence"])
+				conflict["original_color_quality"] = float(evidence.get("color_quality", 1.0))
+				warm_conflict_candidates[line_key][band] = conflict
 
 		if (evidence_index + 1) % PROCESS_BATCH_SIZE == 0 or evidence_index == total - 1:
 			progress_changed.emit("Checking faint exterior grid lines", evidence_index + 1, total)
@@ -110,6 +142,45 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 				run.clear()
 			run.append(band)
 		_accept_run(run, tentative, result)
+
+	# Count color conflicts independently; none can affect the established unknown results.
+	for line_key in warm_conflict_candidates:
+		result.dim_red_raw_warm_conflict_count += (
+			warm_conflict_candidates[line_key] as Dictionary
+		).size()
+
+	# Use only already-classified clean red segments and the established coherent
+	# unknown candidates as optional anchors for amber conflicts on the same line.
+	var coherent_unknown_bands: Dictionary = {}
+	for evidence in result.tentative_dim_red_evidence:
+		var line_key: String = _line_key(evidence)
+		if not coherent_unknown_bands.has(line_key):
+			coherent_unknown_bands[line_key] = {}
+		coherent_unknown_bands[line_key][int(evidence["band_index"])] = true
+
+	for line_key in warm_conflict_candidates:
+		var conflicts: Dictionary = warm_conflict_candidates[line_key]
+		var anchors: Dictionary = {}
+		if red_bands.has(line_key):
+			for band in red_bands[line_key]:
+				anchors[band] = true
+		if coherent_unknown_bands.has(line_key):
+			for band in coherent_unknown_bands[line_key]:
+				anchors[band] = true
+
+		var occupied: Dictionary = anchors.duplicate()
+		for band in conflicts:
+			occupied[band] = true
+		var ordered_bands: Array = occupied.keys()
+		ordered_bands.sort()
+		var run: Array[int] = []
+		for band_value in ordered_bands:
+			var band: int = int(band_value)
+			if not run.is_empty() and band != run[run.size() - 1] + 1:
+				_accept_warm_conflict_run(run, conflicts, anchors, result)
+				run.clear()
+			run.append(band)
+		_accept_warm_conflict_run(run, conflicts, anchors, result)
 	return true
 
 
@@ -139,6 +210,48 @@ func _accept_run(run: Array[int], tentative: Dictionary, result: ScreenshotGridR
 			float(evidence["hit_count"]) / float(SEGMENT_SAMPLE_COUNT), 0.0, 1.0
 		)
 		result.tentative_dim_red_evidence.append(evidence)
+
+
+## Retains strong amber/red conflicts only when they form coherent grid-line runs.
+func _accept_warm_conflict_run(
+	run: Array[int], conflicts: Dictionary, anchors: Dictionary,
+	result: ScreenshotGridResult
+) -> void:
+	if run.size() < MIN_WARM_CONFLICT_RUN:
+		return
+	var conflict_count: int = 0
+	var longest_conflict_run: int = 0
+	var current_conflict_run: int = 0
+	var has_anchor: bool = false
+	for band in run:
+		if conflicts.has(band):
+			conflict_count += 1
+			current_conflict_run += 1
+			longest_conflict_run = maxi(longest_conflict_run, current_conflict_run)
+		else:
+			current_conflict_run = 0
+			if anchors.has(band):
+				has_anchor = true
+
+	# Two adjacent conflicts next to existing red evidence may be informative.
+	# Otherwise require a longer uninterrupted run of independent color conflicts.
+	if has_anchor:
+		if conflict_count < MIN_WARM_CONFLICT_CANDIDATES or longest_conflict_run < 2:
+			return
+	elif longest_conflict_run < MIN_UNANCHORED_WARM_CANDIDATES:
+		return
+
+	for band in run:
+		if not conflicts.has(band):
+			continue
+		var evidence: Dictionary = conflicts[band].duplicate()
+		evidence["coherent_run"] = run.size()
+		evidence["anchored_to_red"] = has_anchor
+		# This is an independent suspicion, never a correction of the amber state.
+		evidence["score"] = clampf(
+			float(evidence["hit_count"]) / float(SEGMENT_SAMPLE_COUNT), 0.0, 1.0
+		)
+		result.tentative_warm_red_conflicts.append(evidence)
 
 #endregion
 

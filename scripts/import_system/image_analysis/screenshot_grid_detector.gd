@@ -259,10 +259,15 @@ func _format_transition_summary(result: ScreenshotGridResult) -> String:
 		if best.is_empty():
 			entries.append("%s: none" % side_labels[side])
 		else:
-			entries.append("%s: #%d (%.0f%%)" % [
+			# An image-edge-only hypothesis has no observable exterior and remains provisional.
+			var edge_note: String = ""
+			if bool(best.get("visible_grid_edge", false)):
+				edge_note = ", visible-grid edge; provisional"
+			entries.append("%s: #%d (%.0f%%%s)" % [
 				side_labels[side],
 				int(best["line_index"]),
 				100.0 * float(best["score"]),
+				edge_note,
 			])
 	
 	return "Transitions (visible-grid line, heuristic score): %s | %s\n%s | %s" % [

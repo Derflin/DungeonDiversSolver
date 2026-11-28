@@ -8,6 +8,9 @@ signal progress_changed(stage: String, completed: int, total: int)
 # Toggle for comparing legacy scoring against bounded warm color-quality weighting.
 const APPLY_WARM_COLOR_QUALITY: bool = true
 
+# Allow provisional border-only hypotheses when the boundary reaches the last visible line.
+const ENABLE_VISIBLE_EDGE_FALLBACK: bool = true
+
 const MIN_WINDOW_BANDS: int = 7
 const WINDOW_BAND_STEP: int = 4
 const MIN_TRANSITION_SCORE: float = 0.18
@@ -28,6 +31,17 @@ const OUTSIDE_WARM_PENALTY_WEIGHT: float = 0.24
 
 const PROCESS_LINES_BATCH: int = 5
 
+# The visible-grid edge has no outward perpendicular samples, so require a coherent
+# red border plus strong warm evidence immediately inside before proposing it.
+const MIN_EDGE_RED_SUPPORT: float = 0.45
+const MIN_EDGE_WARM_SUPPORT: float = 0.35
+const MIN_EDGE_PAIRED_BANDS: int = 5
+const MIN_EDGE_PAIRED_RUN: int = 5
+const EDGE_PAIR_SUPPORT_THRESHOLD: float = 0.35
+const MIN_EDGE_TRANSITION_SCORE: float = 0.24
+const EDGE_SCORE_MULTIPLIER: float = 0.75
+const MAX_EDGE_TRANSITION_SCORE: float = 0.65
+
 
 var _cancel_requested: bool = false
 
@@ -47,7 +61,7 @@ func analyze(result: ScreenshotGridResult) -> bool:
 	
 	# Build one indexed copy of the raw classifications for both grid orientations.
 	var weights: Dictionary = _build_evidence_weights(result, columns, rows)
-	var total_lines: int = (columns - 2) * 2 + (rows - 2) * 2
+	var total_lines: int = (columns - 1) * 2 + (rows - 1) * 2
 	var processed: int = 0
 	for side in range(4):
 		var line_count: int = columns if side < 2 else rows
@@ -66,6 +80,31 @@ func analyze(result: ScreenshotGridResult) -> bool:
 				await get_tree().process_frame
 				if _cancel_requested:
 					return false
+		
+		# Only try the outwardmost visible line when no regular transition is supported.
+		# This avoids outranking an observed red-to-warm transition with incomplete edge data.
+		if candidates.is_empty() and ENABLE_VISIBLE_EDGE_FALLBACK:
+			var edge_line_index: int = 0 if side == 0 or side == 2 else line_count - 1
+			var edge_candidate: Dictionary = _best_visible_edge_window(
+				weights, columns, rows, side, edge_line_index, band_count
+			)
+			if not edge_candidate.is_empty():
+				edge_candidate["source_segment"] = _make_source_segment(result, side, edge_candidate)
+				candidates.append(edge_candidate)
+				print_verbose(
+					"Screenshot provisional visible-edge transition: side=%d line=%d span=%d..%d score=%.3f (outside unobserved)" % [
+						side, edge_line_index, int(edge_candidate["band_start"]),
+						int(edge_candidate["band_end"]), float(edge_candidate["score"])
+					]
+				)
+		
+		# Account for the terminal-grid-line check, even when the fallback is not needed.
+		processed += 1
+		if processed % PROCESS_LINES_BATCH == 0 or processed == total_lines:
+			progress_changed.emit("Finding playable-grid transitions", processed, total_lines)
+			await get_tree().process_frame
+			if _cancel_requested:
+				return false
 		
 		# Retain multiple distinct edge hypotheses rather than forcing a single boundary.
 		candidates.sort_custom(_is_stronger_hypothesis)
@@ -162,7 +201,7 @@ func _best_window_for_line(
 	if band_count < MIN_WINDOW_BANDS:
 		return {}
 	var best: Dictionary = {}
-
+	
 	# Test different visible spans; do not assume that the full map edge is unobscured.
 	for window_size in range(MIN_WINDOW_BANDS, band_count + 1, WINDOW_BAND_STEP):
 		for start in range(band_count - window_size + 1):
@@ -173,7 +212,7 @@ func _best_window_for_line(
 			var outside_warm_bands: int = 0
 			var paired_sum: float = 0.0
 			var paired_bands: int = 0
-
+			
 			# Aggregate direct transitions separately from neighboring parallel-line support.
 			for band in range(start, start + window_size):
 				var evidence: Vector4 = _band_transition_evidence(
@@ -188,23 +227,23 @@ func _best_window_for_line(
 				paired_sum += minf(evidence.x, evidence.y)
 				if minf(evidence.x, evidence.y) >= PAIR_SUPPORT_THRESHOLD:
 					paired_bands += 1
-
+			
 			if paired_bands < MIN_PAIRED_BANDS:
 				continue
 			var red_coverage: float = red_sum / float(window_size)
 			var warm_coverage: float = warm_sum / float(window_size)
 			if red_coverage < MIN_RED_SUPPORT or warm_coverage < MIN_WARM_SUPPORT:
 				continue
-
+			
 			var direct_red_coverage: float = direct_red_sum / float(window_size)
 			var outside_warm_coverage: float = outside_warm_sum / float(window_size)
 			var paired_coverage: float = paired_sum / float(window_size)
-
+			
 			# Unknown observations supply no evidence; repeatable warm lines outside are contradictory.
 			var exterior_penalty: float = 0.0
 			if outside_warm_bands >= MIN_COHERENT_OUTSIDE_WARM_BANDS:
 				exterior_penalty = OUTSIDE_WARM_PENALTY_WEIGHT * outside_warm_coverage
-
+			
 			# Longer supported spans are more useful than short clusters from interface art.
 			var length_factor: float = lerpf(0.80, 1.0, float(window_size) / float(band_count))
 			var score: float = maxf(0.0, length_factor * (
@@ -230,6 +269,109 @@ func _best_window_for_line(
 	return best
 
 
+## Finds a provisional edge from the border line itself when no outside segment exists.
+func _best_visible_edge_window(
+	weights: Dictionary, columns: int, rows: int,
+	side: int, line_index: int, band_count: int
+) -> Dictionary:
+	if band_count < MIN_WINDOW_BANDS:
+		return {}
+	var best: Dictionary = {}
+	
+	# Require several consecutive paired observations to reject isolated HUD/stripe artifacts.
+	for window_size in range(MIN_WINDOW_BANDS, band_count + 1, WINDOW_BAND_STEP):
+		for start in range(band_count - window_size + 1):
+			var red_sum: float = 0.0
+			var warm_sum: float = 0.0
+			var paired_sum: float = 0.0
+			var paired_bands: int = 0
+			var paired_run: int = 0
+			var longest_paired_run: int = 0
+			for band in range(start, start + window_size):
+				var evidence: Vector2 = _visible_edge_band_evidence(
+					weights, columns, rows, side, band
+				)
+				red_sum += evidence.x
+				warm_sum += evidence.y
+				var paired: float = minf(evidence.x, evidence.y)
+				paired_sum += paired
+				if paired >= EDGE_PAIR_SUPPORT_THRESHOLD:
+					paired_bands += 1
+					paired_run += 1
+					longest_paired_run = maxi(longest_paired_run, paired_run)
+				else:
+					paired_run = 0
+			
+			if paired_bands < MIN_EDGE_PAIRED_BANDS or longest_paired_run < MIN_EDGE_PAIRED_RUN:
+				continue
+			var red_coverage: float = red_sum / float(window_size)
+			var warm_coverage: float = warm_sum / float(window_size)
+			if red_coverage < MIN_EDGE_RED_SUPPORT or warm_coverage < MIN_EDGE_WARM_SUPPORT:
+				continue
+			var paired_coverage: float = paired_sum / float(window_size)
+			
+			# The absent exterior is unknown, never assumed to be empty or red.
+			# Cap the score below a strong fully observed transition.
+			var length_factor: float = lerpf(0.80, 1.0, float(window_size) / float(band_count))
+			var score: float = minf(MAX_EDGE_TRANSITION_SCORE, EDGE_SCORE_MULTIPLIER * length_factor * (
+				0.40 * paired_coverage + 0.32 * red_coverage + 0.28 * warm_coverage
+			))
+			if score < MIN_EDGE_TRANSITION_SCORE:
+				continue
+			if best.is_empty() or score > float(best["score"]):
+				best = {
+					"side": side,
+					"line_index": line_index,
+					"band_start": start,
+					"band_end": start + window_size,
+					"score": score,
+					"red_coverage": red_coverage,
+					"direct_red_coverage": red_coverage,
+					"parallel_red_bonus": 0.0,
+					"warm_coverage": warm_coverage,
+					"outside_warm_coverage": 0.0,
+					"paired_coverage": paired_coverage,
+					"paired_bands": paired_bands,
+					"longest_paired_run": longest_paired_run,
+					"visible_grid_edge": true,
+					"exterior_unobserved": true,
+				}
+	return best
+
+
+## Reads a visible red border line and the immediately inward warm segments.
+## Sides: 0=left, 1=right, 2=top, 3=bottom; returns (border_red, inside_warm).
+func _visible_edge_band_evidence(
+	weights: Dictionary, columns: int, rows: int, side: int, band: int
+) -> Vector2:
+	var vertical_red: PackedFloat32Array = weights["vertical_red"]
+	var vertical_warm: PackedFloat32Array = weights["vertical_warm"]
+	var horizontal_red: PackedFloat32Array = weights["horizontal_red"]
+	var horizontal_warm: PackedFloat32Array = weights["horizontal_warm"]
+	match side:
+		0:
+			return Vector2(
+				vertical_red[band * columns],
+				horizontal_warm[band * (columns - 1)]
+			)
+		1:
+			return Vector2(
+				vertical_red[band * columns + columns - 1],
+				horizontal_warm[band * (columns - 1) + columns - 2]
+			)
+		2:
+			return Vector2(
+				horizontal_red[band],
+				vertical_warm[band]
+			)
+		3:
+			return Vector2(
+				horizontal_red[(rows - 1) * (columns - 1) + band],
+				vertical_warm[(rows - 2) * columns + band]
+			)
+	return Vector2.ZERO
+
+
 ## Measures direct red/warm transitions, parallel support, and contradictory exterior warmth.
 ## Sides: 0=left, 1=right, 2=top, 3=bottom.
 ## Returns (supported_red, supported_warm, direct_red, outside_warm).
@@ -248,7 +390,7 @@ func _band_transition_evidence(
 	var outside_warm: float = 0.0
 	var outside_index: int = 0
 	var inside_index: int = 0
-
+	
 	# The outward perpendicular segment must support red before parallel red can help.
 	match side:
 		0:
@@ -291,7 +433,7 @@ func _band_transition_evidence(
 				parallel_red = horizontal_red[(line_index + 1) * (columns - 1) + band]
 			if line_index >= 1:
 				parallel_warm = horizontal_warm[(line_index - 1) * (columns - 1) + band]
-
+	
 	# Nearby parallel lines may strengthen measured evidence, but never replace it.
 	var supported_red: float = clampf(
 		direct_red + minf(MAX_PARALLEL_BONUS_RATIO * direct_red, PARALLEL_SUPPORT_WEIGHT * parallel_red),

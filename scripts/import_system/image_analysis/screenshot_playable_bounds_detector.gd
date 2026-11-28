@@ -18,6 +18,11 @@ const WARM_GREEN_RED_RATIO: float = 0.74
 const RED_GREEN_RED_RATIO: float = 0.62
 const LINE_NEIGHBOR_SPACING_RATIO: float = 0.18
 
+# Weak warm evidence remains classified but contributes less to boundary scoring.
+const MIN_WARM_COLOR_QUALITY: float = 0.70
+const WARM_GREEN_GAIN_LOW: float = 4.0
+const WARM_GREEN_GAIN_HIGH: float = 25.0
+
 # Secondary verification for faint red grid lines missed by the bright-ridge detector.
 const FAINT_RED_MIN_RED: float = 32.0
 const FAINT_RED_MAX_GREEN_RED_RATIO: float = 0.72
@@ -210,6 +215,7 @@ func _classify_segment(
 	var red_strength_sum: float = 0.0
 	var recovered_red_strength_sum: float = 0.0
 	var warm_ratio_sum: float = 0.0
+	var warm_green_gain_sum: float = 0.0
 	var red_ratio_sum: float = 0.0
 	var recovered_red_ratio_sum: float = 0.0
 	var masked_samples: int = 0
@@ -219,11 +225,12 @@ func _classify_segment(
 	for sample_index in range(SEGMENT_SAMPLE_COUNT):
 		var fraction: float = float(sample_index + 1) / float(SEGMENT_SAMPLE_COUNT + 1)
 		var point: Vector2 = start_point.lerp(end_point, fraction)
-		var evidence: Vector3 = _classify_line_sample(rgba, image_size, point, vertical, neighbor_distance)
+		var evidence: Vector4 = _classify_line_sample(rgba, image_size, point, vertical, neighbor_distance)
 		if evidence.x > 0.0:
 			warm_votes += 1
 			warm_strength_sum += evidence.y
 			warm_ratio_sum += evidence.z
+			warm_green_gain_sum += evidence.w
 		elif evidence.x < 0.0:
 			if _has_local_stripe_interference(rgba, image_size, point, vertical, cell_spacing, stripe_sides):
 				masked_samples += 1
@@ -279,7 +286,7 @@ func _classify_segment(
 			winning_strength_sum = red_strength_sum + recovered_red_strength_sum
 			winning_ratio_sum = red_ratio_sum + recovered_red_ratio_sum
 		else:
-			return {"state": 0, "confidence": 0.0, "color_ratio": 0.0, "masked_samples": masked_samples, "recovered_red": false}
+			return {"state": 0, "confidence": 0.0, "color_ratio": 0.0, "color_quality": 1.0, "warm_green_gain": 0.0, "masked_samples": masked_samples, "recovered_red": false}
 	
 	var coverage: float = float(winning_votes) / float(SEGMENT_SAMPLE_COUNT)
 	var agreement: float = float(winning_votes) / float(maxi(1, warm_votes + red_votes + recovered_red_votes))
@@ -291,10 +298,33 @@ func _classify_segment(
 		# The secondary detector is evidence, but is never as authoritative as strong samples.
 		confidence = minf(confidence, MAX_RECOVERED_RED_CONFIDENCE)
 	if confidence < (MIN_RECOVERED_RED_CONFIDENCE if recovered else MIN_SEGMENT_CONFIDENCE):
-		return {"state": 0, "confidence": 0.0, "color_ratio": 0.0, "masked_samples": masked_samples, "recovered_red": false}
+		return {"state": 0, "confidence": 0.0, "color_ratio": 0.0, "color_quality": 1.0, "warm_green_gain": 0.0, "masked_samples": masked_samples, "recovered_red": false}
 	
 	var color_ratio: float = winning_ratio_sum / float(winning_votes)
-	return {"state": state, "confidence": confidence, "color_ratio": color_ratio, "masked_samples": masked_samples, "recovered_red": recovered}
+	var warm_green_gain: float = 0.0
+	var color_quality: float = 1.0
+	if state > 0:
+		# Measure the green contribution at the same ridge pixels that supplied warm votes.
+		warm_green_gain = warm_green_gain_sum / float(maxi(1, warm_votes))
+		color_quality = _warm_color_quality(warm_green_gain)
+	return {
+		"state": state,
+		"confidence": confidence,
+		"color_ratio": color_ratio,
+		"color_quality": color_quality,
+		"warm_green_gain": warm_green_gain,
+		"masked_samples": masked_samples,
+		"recovered_red": recovered,
+	}
+
+
+## Returns a bounded support factor without changing the warm classification or its confidence.
+func _warm_color_quality(mean_green_gain: float) -> float:
+	var normalized_gain: float = clampf(
+		(mean_green_gain - WARM_GREEN_GAIN_LOW) / (WARM_GREEN_GAIN_HIGH - WARM_GREEN_GAIN_LOW),
+		0.0, 1.0
+	)
+	return lerpf(MIN_WARM_COLOR_QUALITY, 1.0, normalized_gain)
 
 
 ## Checks for a red/dark stripe pattern near one sample and an adjacent marked cell.
@@ -341,14 +371,17 @@ func _has_local_stripe_interference(
 	return false
 
 
-## Returns (color state, strength, raw green/red ratio) for a narrow bright ridge.
-func _classify_line_sample(rgba: PackedByteArray, image_size: Vector2i, point: Vector2, vertical: bool, neighbor_distance: int) -> Vector3:
+## Returns (color state, strength, raw green/red ratio, green-channel gain) for a narrow ridge.
+func _classify_line_sample(
+	rgba: PackedByteArray, image_size: Vector2i, point: Vector2,
+	vertical: bool, neighbor_distance: int
+) -> Vector4:
 	var center_x: int = roundi(point.x)
 	var center_y: int = roundi(point.y)
 	if center_x <= neighbor_distance + 2 or center_y <= neighbor_distance + 2:
-		return Vector3.ZERO
+		return Vector4.ZERO
 	if center_x >= image_size.x - neighbor_distance - 3 or center_y >= image_size.y - neighbor_distance - 3:
-		return Vector3.ZERO
+		return Vector4.ZERO
 	
 	var best_gain: float = MIN_LINE_BRIGHTNESS_GAIN
 	var best_center_index: int = -1
@@ -384,7 +417,7 @@ func _classify_line_sample(rgba: PackedByteArray, image_size: Vector2i, point: V
 		best_positive_index = positive_index
 	
 	if best_center_index < 0:
-		return Vector3.ZERO
+		return Vector4.ZERO
 	
 	# Classify the visible line color using its primary color characteristics.
 	var line_red: float = float(rgba[best_center_index])
@@ -400,8 +433,14 @@ func _classify_line_sample(rgba: PackedByteArray, image_size: Vector2i, point: V
 		state = -1
 		color_separation = RED_GREEN_RED_RATIO - green_red_ratio
 	else:
-		return Vector3.ZERO
+		return Vector4.ZERO
 	
+	# Measure green gain at the chosen ridge independently from color classification.
+	var background_green: float = (
+		float(rgba[best_negative_index + 1]) + float(rgba[best_positive_index + 1])
+	) * 0.5
+	var green_gain: float = maxf(0.0, line_green - background_green)
+
 	# Check whether the background-relative color supports the visible line color.
 	var relative_support: float = 0.0
 	var negative_luminance: float = _luminance_at(rgba, best_negative_index)
@@ -410,9 +449,6 @@ func _classify_line_sample(rgba: PackedByteArray, image_size: Vector2i, point: V
 	if absf(negative_luminance - positive_luminance) <= MAX_FLANK_LUMINANCE_DIFFERENCE:
 		var background_red: float = (
 			float(rgba[best_negative_index]) + float(rgba[best_positive_index])
-		) * 0.5
-		var background_green: float = (
-			float(rgba[best_negative_index + 1]) + float(rgba[best_positive_index + 1])
 		) * 0.5
 		
 		var red_delta: float = line_red - background_red
@@ -440,7 +476,7 @@ func _classify_line_sample(rgba: PackedByteArray, image_size: Vector2i, point: V
 		1.0
 	)
 	
-	return Vector3(float(state), strength, green_red_ratio)
+	return Vector4(float(state), strength, green_red_ratio, green_gain)
 
 
 ## Verifies a faint reddish ridge from its red-channel contrast and local red chroma.
@@ -534,6 +570,8 @@ func _store_segment(
 		"state": state,
 		"confidence": float(measurement["confidence"]),
 		"color_ratio": float(measurement["color_ratio"]),
+		"color_quality": float(measurement["color_quality"]),
+		"warm_green_gain": float(measurement["warm_green_gain"]),
 		"masked_red_samples": int(measurement["masked_samples"]),
 		"recovered_red": bool(measurement["recovered_red"]),
 		"source_segment": segment,
@@ -549,18 +587,27 @@ func _set_evidence_status(result: ScreenshotGridResult, unknown_segments: int) -
 	var classified_count: int = 0
 	var confidence_sum: float = 0.0
 	var recovered_red_segments: int = 0
+	var warm_quality_sum: float = 0.0
+	var weak_warm_count: int = 0
 	for evidence in result.segment_evidence:
 		if int(evidence["state"]) == 0:
 			continue
 		classified_count += 1
 		confidence_sum += float(evidence["confidence"])
+		if int(evidence["state"]) > 0:
+			var quality: float = float(evidence["color_quality"])
+			warm_quality_sum += quality
+			if quality < 0.85:
+				weak_warm_count += 1
 		if bool(evidence.get("recovered_red", false)):
 			recovered_red_segments += 1
 	var mean_confidence: float = confidence_sum / float(maxi(1, classified_count))
+	var mean_warm_quality: float = warm_quality_sum / float(maxi(1, result.warm_grid_segments_px.size()))
 	
 	var summary: String = (
 		"Grid-line evidence: %d warm, %d red (%d faint recovered), %d unknown segments "
 		+ "(mean classified confidence: %.0f%%). "
+		+ "Mean warm color quality: %.0f%% (%d below 85%%). "
 		+ "Verified striped cells: %d; suspected striped cells: %d. "
 		+ "Affected red segments: %d; ignored red samples: %d. "
 		+ "Amber = playable-style lines; red = outside-style lines. "
@@ -571,6 +618,8 @@ func _set_evidence_status(result: ScreenshotGridResult, unknown_segments: int) -
 		recovered_red_segments,
 		unknown_segments,
 		mean_confidence * 100.0,
+		mean_warm_quality * 100.0,
+		weak_warm_count,
 		result.striped_cell_evidence.size(),
 		result.suspected_striped_cell_evidence.size(),
 		result.masked_red_segment_count,

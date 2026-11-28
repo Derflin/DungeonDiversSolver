@@ -5,6 +5,9 @@ extends Node
 signal progress_changed(stage: String, completed: int, total: int)
 
 
+# Toggle for comparing legacy scoring against bounded warm color-quality weighting.
+const APPLY_WARM_COLOR_QUALITY: bool = true
+
 const MIN_WINDOW_BANDS: int = 7
 const WINDOW_BAND_STEP: int = 4
 const MIN_TRANSITION_SCORE: float = 0.18
@@ -114,6 +117,11 @@ func _build_evidence_weights(result: ScreenshotGridResult, columns: int, rows: i
 		if state == 0:
 			continue
 		var weight: float = clampf(float(evidence["confidence"]), 0.0, 1.0)
+		
+		# Weak warm lines remain present but contribute less than strong color evidence.
+		if state > 0 and APPLY_WARM_COLOR_QUALITY:
+			weight *= clampf(float(evidence.get("color_quality", 1.0)), 0.0, 1.0)
+		
 		if state < 0 and int(evidence.get("masked_red_samples", 0)) > 0:
 			weight *= 0.75
 		var line_index: int = int(evidence["line_index"])

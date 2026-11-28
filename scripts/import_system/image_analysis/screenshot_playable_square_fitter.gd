@@ -5,6 +5,9 @@ extends Node
 signal progress_changed(stage: String, completed: int, total: int)
 
 
+# Toggle for comparing legacy scoring against bounded warm color-quality weighting.
+const APPLY_WARM_COLOR_QUALITY: bool = true
+
 const MIN_SQUARE_SIZE_CELLS: int = 5
 const PROCESS_CANDIDATE_BATCH: int = 80
 const MIN_CANDIDATE_INTERIOR_WARM_COVERAGE: float = 0.12
@@ -168,6 +171,11 @@ func _build_evidence_grids(
 		if state == 0:
 			continue
 		var confidence: float = clampf(float(evidence["confidence"]), 0.0, 1.0)
+		
+		# Attenuate weak warm support without removing classified segments.
+		if state > 0 and APPLY_WARM_COLOR_QUALITY:
+			confidence *= clampf(float(evidence.get("color_quality", 1.0)), 0.0, 1.0)
+		
 		if state < 0 and int(evidence.get("masked_red_samples", 0)) > 0:
 			confidence *= 0.75
 		var line_index: int = int(evidence["line_index"])

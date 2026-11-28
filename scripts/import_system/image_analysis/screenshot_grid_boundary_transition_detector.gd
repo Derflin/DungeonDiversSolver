@@ -48,6 +48,12 @@ const FULL_SPAN_OUTSIDE_WARM_THRESHOLD: float = 0.35
 const FULL_SPAN_OUTSIDE_WARM_RED_RATIO: float = 1.20
 const FULL_SPAN_MIN_CONTRADICTION_RUN: int = 3
 
+# Disable to reproduce the previous exact-adjacent-band corner check.
+const USE_CORNER_NEIGHBORHOODS: bool = true
+# At each candidate corner, inspect the nearest three bands of both sides.
+const CORNER_NEIGHBORHOOD_BANDS: int = 3
+const CORNER_MIN_SUPPORTED_BANDS: int = 2
+
 const PROCESS_LINES_BATCH: int = 5
 
 # The visible-grid edge has no outward perpendicular samples, so require a coherent
@@ -228,7 +234,8 @@ func _analyze_full_transition_spans(
 	_evaluate_transition_corners(result)
 
 
-## Checks adjacent bands at all four hypothetical corners without confirming the square.
+## Checks a small neighborhood along both sides of each hypothetical corner.
+## A missing corner-adjacent sample is uncertainty, not automatically a failed corner.
 func _evaluate_transition_corners(result: ScreenshotGridResult) -> void:
 	if not bool(result.transition_span_geometry.get("valid", false)):
 		return
@@ -238,7 +245,7 @@ func _evaluate_transition_corners(result: ScreenshotGridResult) -> void:
 	if by_side.size() != 4:
 		return
 
-	# Corner order: TL, TR, BL, BR. Band indices are relative to each full edge.
+	# Corner order: TL, TR, BL, BR; each side contributes its nearest bands.
 	var corners: Array[Dictionary] = [
 		{"name": "TL", "a": 2, "a_end": false, "b": 0, "b_end": false},
 		{"name": "TR", "a": 2, "a_end": true, "b": 1, "b_end": false},
@@ -251,22 +258,44 @@ func _evaluate_transition_corners(result: ScreenshotGridResult) -> void:
 	for corner in corners:
 		var a_bands: Array = by_side[int(corner["a"])]["bands"]
 		var b_bands: Array = by_side[int(corner["b"])]["bands"]
-		var a_index: int = a_bands.size() - 1 if bool(corner["a_end"]) else 0
-		var b_index: int = b_bands.size() - 1 if bool(corner["b_end"]) else 0
-		var a_status: int = int(a_bands[a_index]["status"])
-		var b_status: int = int(b_bands[b_index]["status"])
+		var a_evidence: Dictionary = _corner_neighborhood_evidence(a_bands, bool(corner["a_end"]))
+		var b_evidence: Dictionary = _corner_neighborhood_evidence(b_bands, bool(corner["b_end"]))
 		var status: int = 0
-		if a_status == 1 and b_status == 1:
+		# Two supported bands per side tolerate one gap; one band restores the old check.
+		var required: int = CORNER_MIN_SUPPORTED_BANDS if USE_CORNER_NEIGHBORHOODS else 1
+		if int(a_evidence["supported"]) >= required \
+				and int(b_evidence["supported"]) >= required:
 			status = 1
 			supported += 1
-		elif a_status == -1 or b_status == -1:
+		# A coherent contradictory run was already validated at full-span level.
+		elif int(a_evidence["contradicted"]) > 0 or int(b_evidence["contradicted"]) > 0:
 			status = -1
 			contradicted += 1
-		details.append({"corner": corner["name"], "status": status})
+		details.append({
+			"corner": corner["name"], "status": status,
+			"a_supported": a_evidence["supported"],
+			"b_supported": b_evidence["supported"],
+		})
 	result.transition_span_geometry["corners_supported"] = supported
 	result.transition_span_geometry["corners_contradicted"] = contradicted
 	result.transition_span_geometry["corners_uncertain"] = 4 - supported - contradicted
 	result.transition_span_geometry["corner_details"] = details
+
+
+## Counts supported and contradictory bands nearest one end of a full boundary.
+func _corner_neighborhood_evidence(bands: Array, from_end: bool) -> Dictionary:
+	var supported: int = 0
+	var contradicted: int = 0
+	var sample_count: int = CORNER_NEIGHBORHOOD_BANDS if USE_CORNER_NEIGHBORHOODS else 1
+	var count: int = mini(sample_count, bands.size())
+	for i in range(count):
+		var index: int = bands.size() - 1 - i if from_end else i
+		match int(bands[index]["status"]):
+			1:
+				supported += 1
+			-1:
+				contradicted += 1
+	return {"supported": supported, "contradicted": contradicted}
 
 
 ## Classifies each full-edge band as supported (1), uncertain (0), or contradicted (-1).

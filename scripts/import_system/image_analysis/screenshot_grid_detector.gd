@@ -7,15 +7,9 @@ signal progress_changed(stage: String, completed: int, total: int)
 
 # Experimental diagnostics only; disable for normal and Release builds.
 const ENABLE_DIM_RED_DIAGNOSTICS: bool = true
-const DIM_RED_DETECTOR_SCRIPT = preload(
-	"res://scripts/import_system/image_analysis/screenshot_dim_red_grid_detector.gd"
-)
 
 # Optional desktop diagnostics; leave disabled in normal operation and all release exports.
-const ENABLE_COLOR_PROFILING: bool = true
-const COLOR_PROFILER_SCRIPT = preload(
-	"res://scripts/import_system/image_analysis/screenshot_grid_color_profiler.gd"
-)
+const ENABLE_COLOR_PROFILING: bool = false
 
 const ANALYSIS_MAX_SIDE: int = 1280
 const PROFILE_SAMPLE_STEP: int = 3
@@ -70,14 +64,14 @@ func _ready() -> void:
 	
 	# Create the color profiler only for explicitly enabled desktop debug sessions.
 	if ENABLE_COLOR_PROFILING and OS.is_debug_build() and not OS.has_feature("web"):
-		_color_profiler = COLOR_PROFILER_SCRIPT.new()
+		_color_profiler = ScreenshotGridColorProfiler.new()
 		_color_profiler.name = "ScreenshotGridColorProfiler"
 		add_child(_color_profiler)
 		_color_profiler.progress_changed.connect(_on_color_profile_progress_changed)
 	
 	# Keep low-contrast red measurements separate from all production detectors.
 	if ENABLE_DIM_RED_DIAGNOSTICS:
-		_dim_red_detector = DIM_RED_DETECTOR_SCRIPT.new()
+		_dim_red_detector = ScreenshotDimRedGridDetector.new()
 		_dim_red_detector.name = "ScreenshotDimRedGridDetector"
 		add_child(_dim_red_detector)
 		_dim_red_detector.progress_changed.connect(_on_dim_red_progress_changed)

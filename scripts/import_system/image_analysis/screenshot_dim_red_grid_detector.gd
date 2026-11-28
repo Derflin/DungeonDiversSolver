@@ -17,13 +17,31 @@ const MAX_FLANK_RED_DIFFERENCE: float = 18.0
 const MIN_SAMPLE_HITS: int = 5
 const MIN_COHERENT_RUN: int = 3
 const MIN_RUN_CANDIDATES: int = 2
+
 # Amber/red conflicts need stronger evidence than previously unknown segments.
 const MIN_WARM_CONFLICT_SAMPLE_HITS: int = 6
 const MIN_WARM_CONFLICT_MEAN_RED_GAIN: float = 2.5
 const MIN_WARM_CONFLICT_MEAN_CHROMA_GAIN: float = 1.75
-const MIN_WARM_CONFLICT_RUN: int = 3
-const MIN_WARM_CONFLICT_CANDIDATES: int = 2
-const MIN_UNANCHORED_WARM_CANDIDATES: int = 4
+
+# Require reddish pixels to dominate the amber ridge at the SAME sample locations.
+# These are conservative experimental scoring parameters, not new class labels.
+const MIN_COMPETING_RED_HITS: int = 4
+const MAX_COMPETING_AMBER_HITS: int = 2
+const MIN_RED_OVER_AMBER_SCORE: float = 1.35
+const MIN_RED_DOMINANT_STRENGTH: float = 0.20
+const RED_DOMINANCE_RATIO: float = 1.15
+const COLOR_DOMINANCE_MARGIN: float = 0.03
+const RED_STRENGTH_GAIN_SCALE: float = 10.0
+const WARM_STRENGTH_GREEN_SCALE: float = 20.0
+const MAX_RED_RELATIVE_GREEN_RATIO: float = 0.45
+const MIN_WARM_RELATIVE_GREEN_RATIO: float = 0.50
+const WARM_ORIGINAL_RIDGE_SUPPORT: float = 0.80
+# A conflict must also have an independent, clean RED observation nearby.
+# Long stretches of warm conflicts never validate themselves.
+const MIN_RED_ANCHOR_CONFIDENCE: float = 0.52
+const MIN_INDEPENDENT_RED_SUPPORT: float = 0.48
+const MAX_SAME_LINE_RED_DISTANCE: int = 2
+
 const NEIGHBOR_SPACING_RATIO: float = 0.18
 const PROCESS_BATCH_SIZE: int = 80
 
@@ -38,10 +56,14 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 	_cancel_requested = false
 	if result == null:
 		return true
+	
 	result.tentative_dim_red_evidence.clear()
 	result.dim_red_raw_candidate_count = 0
 	result.tentative_warm_red_conflicts.clear()
+	result.tentative_warm_red_ambiguous.clear()
 	result.dim_red_raw_warm_conflict_count = 0
+	result.dim_red_warm_color_supported_count = 0
+	
 	if sample == null or sample.is_empty() or not result.has_grid_geometry:
 		return true
 	if result.source_size.x <= 0 or result.source_size.y <= 0:
@@ -65,6 +87,7 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 	var candidates: Dictionary = {}
 	var warm_conflict_candidates: Dictionary = {}
 	var red_bands: Dictionary = {}
+	var clean_red_index: Dictionary = {}
 	var total: int = result.segment_evidence.size()
 
 	# Preserve production classifications. Retain the existing unknown-segment
@@ -80,6 +103,12 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 			if not red_bands.has(line_key):
 				red_bands[line_key] = {}
 			red_bands[line_key][band] = true
+			
+			# Only verified, non-striped red observations can independently anchor conflicts.
+			var red_confidence: float = float(evidence["confidence"])
+			if red_confidence >= MIN_RED_ANCHOR_CONFIDENCE:
+				clean_red_index[_segment_key(evidence)] = red_confidence
+			
 		elif int(evidence["state"]) == 0 and int(evidence.get("masked_red_samples", 0)) == 0:
 			var observation: Dictionary = _measure_segment(
 				rgba, image_size, evidence, image_scale, neighbor_distance
@@ -93,8 +122,7 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 				observation["band_index"] = band
 				candidates[line_key][band] = observation
 		elif int(evidence["state"]) > 0 and int(evidence.get("masked_red_samples", 0)) == 0:
-			# A previously warm segment can still contain a weak reddish ridge.
-			# Never overwrite its original classification or its confidence.
+			# Keep the original permissive probe as a raw count for A/B comparisons.
 			var conflict: Dictionary = _measure_segment(
 				rgba, image_size, evidence, image_scale, neighbor_distance
 			)
@@ -103,8 +131,7 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 				and float(conflict["mean_red_gain"]) >= MIN_WARM_CONFLICT_MEAN_RED_GAIN
 				and float(conflict["mean_chroma_gain"]) >= MIN_WARM_CONFLICT_MEAN_CHROMA_GAIN
 			):
-				if not warm_conflict_candidates.has(line_key):
-					warm_conflict_candidates[line_key] = {}
+				result.dim_red_raw_warm_conflict_count += 1
 				conflict["source_segment"] = evidence["source_segment"]
 				conflict["vertical"] = evidence["vertical"]
 				conflict["line_index"] = evidence["line_index"]
@@ -112,7 +139,23 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 				conflict["original_state"] = 1
 				conflict["original_confidence"] = float(evidence["confidence"])
 				conflict["original_color_quality"] = float(evidence.get("color_quality", 1.0))
-				warm_conflict_candidates[line_key][band] = conflict
+
+				# Unlike the old red-maximizing probe, this measures both colors
+				# at every grid sample and checks which ridge actually dominates.
+				var comparison: Dictionary = _compare_warm_and_red_ridges(
+					rgba, image_size, evidence, image_scale, neighbor_distance
+				)
+				conflict.merge(comparison, true)
+				if _has_dominant_red_evidence(comparison):
+					result.dim_red_warm_color_supported_count += 1
+					if not warm_conflict_candidates.has(line_key):
+						warm_conflict_candidates[line_key] = {}
+					warm_conflict_candidates[line_key][band] = conflict
+				else:
+					# The old raw probe disagrees with stronger color evidence.
+					# Retain the observation for inspection, never reclassify it.
+					conflict["uncertainty_reason"] = "red_does_not_dominate_amber"
+					result.tentative_warm_red_ambiguous.append(conflict)
 
 		if (evidence_index + 1) % PROCESS_BATCH_SIZE == 0 or evidence_index == total - 1:
 			progress_changed.emit("Checking faint exterior grid lines", evidence_index + 1, total)
@@ -149,38 +192,43 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 			warm_conflict_candidates[line_key] as Dictionary
 		).size()
 
-	# Use only already-classified clean red segments and the established coherent
-	# unknown candidates as optional anchors for amber conflicts on the same line.
-	var coherent_unknown_bands: Dictionary = {}
-	for evidence in result.tentative_dim_red_evidence:
-		var line_key: String = _line_key(evidence)
-		if not coherent_unknown_bands.has(line_key):
-			coherent_unknown_bands[line_key] = {}
-		coherent_unknown_bands[line_key][int(evidence["band_index"])] = true
-
+	# Color-supported conflicts must be backed by EXISTING clean red segments,
+	# not simply by a long series of other amber conflicts.
 	for line_key in warm_conflict_candidates:
 		var conflicts: Dictionary = warm_conflict_candidates[line_key]
-		var anchors: Dictionary = {}
-		if red_bands.has(line_key):
-			for band in red_bands[line_key]:
-				anchors[band] = true
-		if coherent_unknown_bands.has(line_key):
-			for band in coherent_unknown_bands[line_key]:
-				anchors[band] = true
+		for band_key in conflicts:
+			var band: int = int(band_key)
+			var conflict: Dictionary = (conflicts[band] as Dictionary).duplicate()
+			var support: Dictionary = _independent_red_support(clean_red_index, conflict)
+			conflict["independent_red_support"] = float(support["strength"])
+			conflict["independent_red_source"] = String(support["source"])
 
-		var occupied: Dictionary = anchors.duplicate()
-		for band in conflicts:
-			occupied[band] = true
-		var ordered_bands: Array = occupied.keys()
-		ordered_bands.sort()
-		var run: Array[int] = []
-		for band_value in ordered_bands:
-			var band: int = int(band_value)
-			if not run.is_empty() and band != run[run.size() - 1] + 1:
-				_accept_warm_conflict_run(run, conflicts, anchors, result)
-				run.clear()
-			run.append(band)
-		_accept_warm_conflict_run(run, conflicts, anchors, result)
+			# A second observation on the same line is needed for continuity,
+			# but it is NOT allowed to substitute for independent red support.
+			var neighbor_conflict: bool = conflicts.has(band - 1) or conflicts.has(band + 1)
+			var vertical: bool = bool(conflict["vertical"])
+			var line_index: int = int(conflict["line_index"])
+			var adjacent_clean_red: bool = (
+				_red_confidence_at(clean_red_index, vertical, line_index, band - 1) > 0.0
+				or _red_confidence_at(clean_red_index, vertical, line_index, band + 1) > 0.0
+			)
+			if float(support["strength"]) < MIN_INDEPENDENT_RED_SUPPORT:
+				conflict["uncertainty_reason"] = "no_independent_red_anchor"
+				result.tentative_warm_red_ambiguous.append(conflict)
+				continue
+			if not neighbor_conflict and not adjacent_clean_red:
+				conflict["uncertainty_reason"] = "isolated_color_conflict"
+				result.tentative_warm_red_ambiguous.append(conflict)
+				continue
+
+			# Keep the underlying amber state and confidence untouched.
+			conflict["score"] = clampf(
+				0.5 * float(conflict["mean_competing_red_strength"])
+				+ 0.5 * float(support["strength"]), 0.0, 1.0
+			)
+			conflict["coherent_run"] = 2 if neighbor_conflict else 1
+			result.tentative_warm_red_conflicts.append(conflict)
+	
 	return true
 
 
@@ -212,46 +260,76 @@ func _accept_run(run: Array[int], tentative: Dictionary, result: ScreenshotGridR
 		result.tentative_dim_red_evidence.append(evidence)
 
 
-## Retains strong amber/red conflicts only when they form coherent grid-line runs.
-func _accept_warm_conflict_run(
-	run: Array[int], conflicts: Dictionary, anchors: Dictionary,
-	result: ScreenshotGridResult
-) -> void:
-	if run.size() < MIN_WARM_CONFLICT_RUN:
-		return
-	var conflict_count: int = 0
-	var longest_conflict_run: int = 0
-	var current_conflict_run: int = 0
-	var has_anchor: bool = false
-	for band in run:
-		if conflicts.has(band):
-			conflict_count += 1
-			current_conflict_run += 1
-			longest_conflict_run = maxi(longest_conflict_run, current_conflict_run)
-		else:
-			current_conflict_run = 0
-			if anchors.has(band):
-				has_anchor = true
+## Reports whether directly measured red ridges outweigh corresponding amber ridges.
+func _has_dominant_red_evidence(comparison: Dictionary) -> bool:
+	if int(comparison["red_dominant_hits"]) < MIN_COMPETING_RED_HITS:
+		return false
+	if int(comparison["amber_dominant_hits"]) > MAX_COMPETING_AMBER_HITS:
+		return false
+	return float(comparison["mean_competing_red_strength"]) >= (
+		MIN_RED_OVER_AMBER_SCORE
+		* maxf(0.05, float(comparison["mean_competing_warm_strength"]))
+	)
 
-	# Two adjacent conflicts next to existing red evidence may be informative.
-	# Otherwise require a longer uninterrupted run of independent color conflicts.
-	if has_anchor:
-		if conflict_count < MIN_WARM_CONFLICT_CANDIDATES or longest_conflict_run < 2:
-			return
-	elif longest_conflict_run < MIN_UNANCHORED_WARM_CANDIDATES:
-		return
 
-	for band in run:
-		if not conflicts.has(band):
+## Indexes independent, already-classified red segments by orientation and grid cell.
+func _segment_key(evidence: Dictionary) -> String:
+	return "%s:%d:%d" % [
+		"v" if bool(evidence["vertical"]) else "h",
+		int(evidence["line_index"]),
+		int(evidence["band_index"]),
+	]
+
+
+## Returns the confidence of a clean classified red segment at an exact grid location.
+func _red_confidence_at(index: Dictionary, vertical: bool, line: int, band: int) -> float:
+	if line < 0 or band < 0:
+		return 0.0
+	return float(index.get("%s:%d:%d" % ["v" if vertical else "h", line, band], 0.0))
+
+
+## Finds verified red support on the same line, a parallel line, or at crossings.
+## Conflicts and tentative unknown-red segments do NOT anchor one another.
+func _independent_red_support(index: Dictionary, evidence: Dictionary) -> Dictionary:
+	var vertical: bool = bool(evidence["vertical"])
+	var line: int = int(evidence["line_index"])
+	var band: int = int(evidence["band_index"])
+	var strongest: float = 0.0
+	var strongest_source: String = "none"
+
+	# A nearby strong red piece on the same grid line is the best anchor.
+	for delta in range(-MAX_SAME_LINE_RED_DISTANCE, MAX_SAME_LINE_RED_DISTANCE + 1):
+		if delta == 0:
 			continue
-		var evidence: Dictionary = conflicts[band].duplicate()
-		evidence["coherent_run"] = run.size()
-		evidence["anchored_to_red"] = has_anchor
-		# This is an independent suspicion, never a correction of the amber state.
-		evidence["score"] = clampf(
-			float(evidence["hit_count"]) / float(SEGMENT_SAMPLE_COUNT), 0.0, 1.0
-		)
-		result.tentative_warm_red_conflicts.append(evidence)
+		var distance_weight: float = 1.0 if absi(delta) == 1 else 0.72
+		var score: float = _red_confidence_at(index, vertical, line, band + delta) * distance_weight
+		if score > strongest:
+			strongest = score
+			strongest_source = "same_line"
+
+	# Clean red on an adjacent, parallel line adds weaker spatial support.
+	for line_offset in [-1, 1]:
+		for band_offset in [-1, 0, 1]:
+			var score: float = (
+				_red_confidence_at(index, vertical, line + line_offset, band + band_offset)
+				* (0.66 if band_offset == 0 else 0.50)
+			)
+			if score > strongest:
+				strongest = score
+				strongest_source = "parallel"
+
+	# A perpendicular red line meeting either end of this segment is independent
+	# evidence of a coherent reddish grid; the indices mirror both orientations.
+	for crossing_line in [band, band + 1]:
+		for crossing_band in [line - 1, line]:
+			var score: float = (
+				_red_confidence_at(index, not vertical, crossing_line, crossing_band) * 0.82
+			)
+			if score > strongest:
+				strongest = score
+				strongest_source = "perpendicular"
+
+	return {"strength": strongest, "source": strongest_source}
 
 #endregion
 
@@ -321,6 +399,126 @@ func _measure_segment(
 		"hit_count": hit_count,
 		"mean_red_gain": red_gain_total / float(maxi(1, hit_count)),
 		"mean_chroma_gain": chroma_gain_total / float(maxi(1, hit_count)),
+	}
+
+
+## Compares red and amber gains at the SAME brightness-selected grid-line pixels.
+## The red-maximizing probe remains unchanged for originally unknown segments.
+func _compare_warm_and_red_ridges(
+	rgba: PackedByteArray, image_size: Vector2i, evidence: Dictionary,
+	image_scale: Vector2, neighbor_distance: int
+) -> Dictionary:
+	var source_segment: Vector4 = evidence["source_segment"]
+	var start_point := Vector2(source_segment.x * image_scale.x, source_segment.y * image_scale.y)
+	var end_point := Vector2(source_segment.z * image_scale.x, source_segment.w * image_scale.y)
+	var vertical: bool = bool(evidence["vertical"])
+	var red_dominant_hits: int = 0
+	var amber_dominant_hits: int = 0
+	var red_strength_sum: float = 0.0
+	var warm_strength_sum: float = 0.0
+
+	# The production classifier measured this at its chosen brightness ridge.
+	# Use it as a conservative counterweight to reddish pixels on amber edges.
+	var original_warm_floor: float = WARM_ORIGINAL_RIDGE_SUPPORT * clampf(
+		float(evidence.get("warm_green_gain", 0.0)) / WARM_STRENGTH_GREEN_SCALE,
+		0.0, 1.0
+	)
+
+	for sample_index in range(SEGMENT_SAMPLE_COUNT):
+		var fraction: float = float(sample_index + 1) / float(SEGMENT_SAMPLE_COUNT + 1)
+		var point: Vector2 = start_point.lerp(end_point, fraction)
+		var best_luminance_gain: float = 2.0
+		var best_red_index: int = -1
+		var best_negative_index: int = -1
+		var best_positive_index: int = -1
+
+		# Use the same narrow ±1-pixel, brightness-first ridge search as the
+		# established classifier. Do NOT independently choose the reddest pixel.
+		for offset in range(-1, 2):
+			var x: int = roundi(point.x) + (offset if vertical else 0)
+			var y: int = roundi(point.y) + (0 if vertical else offset)
+			if x - neighbor_distance < 0 or x + neighbor_distance >= image_size.x:
+				continue
+			if y - neighbor_distance < 0 or y + neighbor_distance >= image_size.y:
+				continue
+			var center_index: int = (y * image_size.x + x) * 4
+			var flank_stride: int = (4 if vertical else image_size.x * 4) * neighbor_distance
+			var negative_index: int = center_index - flank_stride
+			var positive_index: int = center_index + flank_stride
+			var center_luminance: float = (
+				float(rgba[center_index]) * 0.6
+				+ float(rgba[center_index + 1]) * 0.3
+				+ float(rgba[center_index + 2]) * 0.1
+			)
+			var negative_luminance: float = (
+				float(rgba[negative_index]) * 0.6
+				+ float(rgba[negative_index + 1]) * 0.3
+				+ float(rgba[negative_index + 2]) * 0.1
+			)
+			var positive_luminance: float = (
+				float(rgba[positive_index]) * 0.6
+				+ float(rgba[positive_index + 1]) * 0.3
+				+ float(rgba[positive_index + 2]) * 0.1
+			)
+			var luminance_gain: float = center_luminance - maxf(
+				negative_luminance, positive_luminance
+			)
+			if luminance_gain > best_luminance_gain:
+				best_luminance_gain = luminance_gain
+				best_red_index = center_index
+				best_negative_index = negative_index
+				best_positive_index = positive_index
+
+		var red_strength: float = 0.0
+		var warm_strength: float = original_warm_floor
+		if best_red_index >= 0:
+			var negative_red: float = float(rgba[best_negative_index])
+			var positive_red: float = float(rgba[best_positive_index])
+			var negative_green: float = float(rgba[best_negative_index + 1])
+			var positive_green: float = float(rgba[best_positive_index + 1])
+			if absf(negative_red - positive_red) <= MAX_FLANK_RED_DIFFERENCE:
+				var red_gain: float = (
+					float(rgba[best_red_index]) - maxf(negative_red, positive_red)
+				)
+				var green_gain: float = (
+					float(rgba[best_red_index + 1]) - maxf(negative_green, positive_green)
+				)
+				var chroma_gain: float = (
+					float(rgba[best_red_index]) - float(rgba[best_red_index + 1])
+					- maxf(negative_red - negative_green, positive_red - positive_green)
+				)
+				var relative_green: float = green_gain / maxf(red_gain, 1.0)
+				if red_gain >= 3.0 and chroma_gain >= MIN_SAMPLE_CHROMA_GAIN:
+					if relative_green <= MAX_RED_RELATIVE_GREEN_RATIO:
+						red_strength = (
+							clampf(red_gain / RED_STRENGTH_GAIN_SCALE, 0.0, 1.0)
+							* clampf(
+								(MAX_RED_RELATIVE_GREEN_RATIO - relative_green) / 0.30,
+								0.0, 1.0
+							)
+						)
+				if red_gain >= 3.0 and green_gain >= 3.0:
+					if relative_green >= MIN_WARM_RELATIVE_GREEN_RATIO:
+						warm_strength = maxf(warm_strength, (
+							clampf(green_gain / WARM_STRENGTH_GREEN_SCALE, 0.0, 1.0)
+							* clampf((relative_green - 0.40) / 0.30, 0.0, 1.0)
+						))
+
+		red_strength_sum += red_strength
+		warm_strength_sum += warm_strength
+		if (
+			red_strength >= MIN_RED_DOMINANT_STRENGTH
+			and red_strength >= warm_strength * RED_DOMINANCE_RATIO + COLOR_DOMINANCE_MARGIN
+		):
+			red_dominant_hits += 1
+		elif warm_strength >= 0.40:
+			amber_dominant_hits += 1
+
+	return {
+		"red_dominant_hits": red_dominant_hits,
+		"amber_dominant_hits": amber_dominant_hits,
+		"mean_competing_red_strength": red_strength_sum / float(SEGMENT_SAMPLE_COUNT),
+		"mean_competing_warm_strength": warm_strength_sum / float(SEGMENT_SAMPLE_COUNT),
 	}
 
 

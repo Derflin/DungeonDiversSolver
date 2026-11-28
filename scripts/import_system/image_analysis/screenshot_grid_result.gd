@@ -46,7 +46,10 @@ var dim_red_raw_candidate_count: int = 0
 
 # Keep amber/red conflicts separate from unknown-segment dim-red candidates.
 var tentative_warm_red_conflicts: Array[Dictionary] = []
+# Observations not supported enough to question their existing amber classification.
+var tentative_warm_red_ambiguous: Array[Dictionary] = []
 var dim_red_raw_warm_conflict_count: int = 0
+var dim_red_warm_color_supported_count: int = 0
 
 var has_playable_bounds: bool = false
 var playable_bounds_px: Rect2 = Rect2()

@@ -1,0 +1,310 @@
+class_name ScreenshotGridBoundaryTransitionDetector
+extends Node
+
+
+signal progress_changed(stage: String, completed: int, total: int)
+
+
+const MIN_WINDOW_BANDS: int = 7
+const WINDOW_BAND_STEP: int = 4
+const MIN_TRANSITION_SCORE: float = 0.18
+const MIN_RED_SUPPORT: float = 0.12
+const MIN_WARM_SUPPORT: float = 0.12
+const MIN_PAIRED_BANDS: int = 2
+const PAIR_SUPPORT_THRESHOLD: float = 0.24
+const MAX_HYPOTHESES_PER_SIDE: int = 3
+
+# Parallel grid lines support an observed transition without replacing its direct evidence.
+const PARALLEL_SUPPORT_WEIGHT: float = 0.20
+const MAX_PARALLEL_BONUS_RATIO: float = 0.30
+
+# Penalize coherent playable-style lines that continue immediately outside a boundary.
+const OUTSIDE_WARM_BAND_THRESHOLD: float = 0.20
+const MIN_COHERENT_OUTSIDE_WARM_BANDS: int = 3
+const OUTSIDE_WARM_PENALTY_WEIGHT: float = 0.24
+
+const PROCESS_LINES_BATCH: int = 5
+
+
+var _cancel_requested: bool = false
+
+
+#region Boundary Hypothesis Analysis
+
+## Finds independently supported grid-aligned color transitions without fitting a square.
+func analyze(result: ScreenshotGridResult) -> bool:
+	_cancel_requested = false
+	if result == null or not result.has_grid_geometry:
+		return true
+	result.boundary_hypotheses.clear()
+	var columns: int = result.evidence_vertical_lines_px.size()
+	var rows: int = result.evidence_horizontal_lines_px.size()
+	if columns < 3 or rows < 3:
+		return true
+	
+	# Build one indexed copy of the raw classifications for both grid orientations.
+	var weights: Dictionary = _build_evidence_weights(result, columns, rows)
+	var total_lines: int = (columns - 2) * 2 + (rows - 2) * 2
+	var processed: int = 0
+	for side in range(4):
+		var line_count: int = columns if side < 2 else rows
+		var band_count: int = rows - 1 if side < 2 else columns - 1
+		var candidates: Array[Dictionary] = []
+		for line_index in range(1, line_count - 1):
+			var candidate: Dictionary = _best_window_for_line(
+				weights, columns, rows, side, line_index, band_count
+			)
+			if not candidate.is_empty():
+				candidate["source_segment"] = _make_source_segment(result, side, candidate)
+				candidates.append(candidate)
+			processed += 1
+			if processed % PROCESS_LINES_BATCH == 0 or processed == total_lines:
+				progress_changed.emit("Finding playable-grid transitions", processed, total_lines)
+				await get_tree().process_frame
+				if _cancel_requested:
+					return false
+		
+		# Retain multiple distinct edge hypotheses rather than forcing a single boundary.
+		candidates.sort_custom(_is_stronger_hypothesis)
+		for index in range(mini(MAX_HYPOTHESES_PER_SIDE, candidates.size())):
+			var hypothesis: Dictionary = candidates[index]
+			hypothesis["rank"] = index + 1
+			result.boundary_hypotheses.append(hypothesis)
+			print_verbose("Screenshot edge hypothesis: side=%d rank=%d line=%d span=%d..%d score=%.3f red=%.3f direct_red=%.3f parallel_bonus=%.3f warm=%.3f outside_warm=%.3f paired=%.3f" % [
+				side, index + 1, int(hypothesis["line_index"]),
+				int(hypothesis["band_start"]), int(hypothesis["band_end"]),
+				float(hypothesis["score"]), float(hypothesis["red_coverage"]),
+				float(hypothesis["direct_red_coverage"]), float(hypothesis["parallel_red_bonus"]),
+				float(hypothesis["warm_coverage"]), float(hypothesis["outside_warm_coverage"]),
+				float(hypothesis["paired_coverage"])
+			])
+	
+	# Results are diagnostic-only until a separate square fitter checks all four sides.
+	print_verbose("Screenshot boundary transition hypotheses: %d" % result.boundary_hypotheses.size())
+	return true
+
+
+## Requests cancellation between boundary-line analyses.
+func request_cancel() -> void:
+	_cancel_requested = true
+
+
+## Sorts supported hypotheses from strongest to weakest for diagnostic display.
+func _is_stronger_hypothesis(a: Dictionary, b: Dictionary) -> bool:
+	return float(a["score"]) > float(b["score"])
+
+#endregion
+
+
+#region Segment Evidence Indexing
+
+## Stores confidence-weighted red and warm evidence at each predicted segment position.
+func _build_evidence_weights(result: ScreenshotGridResult, columns: int, rows: int) -> Dictionary:
+	var vertical_warm := PackedFloat32Array()
+	var vertical_red := PackedFloat32Array()
+	var horizontal_warm := PackedFloat32Array()
+	var horizontal_red := PackedFloat32Array()
+	vertical_warm.resize(columns * (rows - 1))
+	vertical_red.resize(columns * (rows - 1))
+	horizontal_warm.resize((columns - 1) * rows)
+	horizontal_red.resize((columns - 1) * rows)
+	
+	for evidence in result.segment_evidence:
+		var state: int = int(evidence["state"])
+		if state == 0:
+			continue
+		var weight: float = clampf(float(evidence["confidence"]), 0.0, 1.0)
+		if state < 0 and int(evidence.get("masked_red_samples", 0)) > 0:
+			weight *= 0.75
+		var line_index: int = int(evidence["line_index"])
+		var band_index: int = int(evidence["band_index"])
+		if bool(evidence["vertical"]):
+			if line_index < 0 or line_index >= columns or band_index < 0 or band_index >= rows - 1:
+				continue
+			var offset: int = band_index * columns + line_index
+			if state > 0:
+				vertical_warm[offset] = weight
+			else:
+				vertical_red[offset] = weight
+		else:
+			if line_index < 0 or line_index >= rows or band_index < 0 or band_index >= columns - 1:
+				continue
+			var offset: int = line_index * (columns - 1) + band_index
+			if state > 0:
+				horizontal_warm[offset] = weight
+			else:
+				horizontal_red[offset] = weight
+	return {
+		"vertical_warm": vertical_warm,
+		"vertical_red": vertical_red,
+		"horizontal_warm": horizontal_warm,
+		"horizontal_red": horizontal_red,
+	}
+
+#endregion
+
+
+#region Transition Scoring
+
+## Finds the strongest contiguous span supporting one directional edge hypothesis.
+func _best_window_for_line(
+	weights: Dictionary, columns: int, rows: int,
+	side: int, line_index: int, band_count: int
+) -> Dictionary:
+	if band_count < MIN_WINDOW_BANDS:
+		return {}
+	var best: Dictionary = {}
+
+	# Test different visible spans; do not assume that the full map edge is unobscured.
+	for window_size in range(MIN_WINDOW_BANDS, band_count + 1, WINDOW_BAND_STEP):
+		for start in range(band_count - window_size + 1):
+			var red_sum: float = 0.0
+			var direct_red_sum: float = 0.0
+			var warm_sum: float = 0.0
+			var outside_warm_sum: float = 0.0
+			var outside_warm_bands: int = 0
+			var paired_sum: float = 0.0
+			var paired_bands: int = 0
+
+			# Aggregate direct transitions separately from neighboring parallel-line support.
+			for band in range(start, start + window_size):
+				var evidence: Vector4 = _band_transition_evidence(
+					weights, columns, rows, side, line_index, band
+				)
+				red_sum += evidence.x
+				direct_red_sum += evidence.z
+				warm_sum += evidence.y
+				outside_warm_sum += evidence.w
+				if evidence.w >= OUTSIDE_WARM_BAND_THRESHOLD:
+					outside_warm_bands += 1
+				paired_sum += minf(evidence.x, evidence.y)
+				if minf(evidence.x, evidence.y) >= PAIR_SUPPORT_THRESHOLD:
+					paired_bands += 1
+
+			if paired_bands < MIN_PAIRED_BANDS:
+				continue
+			var red_coverage: float = red_sum / float(window_size)
+			var warm_coverage: float = warm_sum / float(window_size)
+			if red_coverage < MIN_RED_SUPPORT or warm_coverage < MIN_WARM_SUPPORT:
+				continue
+
+			var direct_red_coverage: float = direct_red_sum / float(window_size)
+			var outside_warm_coverage: float = outside_warm_sum / float(window_size)
+			var paired_coverage: float = paired_sum / float(window_size)
+
+			# Unknown observations supply no evidence; repeatable warm lines outside are contradictory.
+			var exterior_penalty: float = 0.0
+			if outside_warm_bands >= MIN_COHERENT_OUTSIDE_WARM_BANDS:
+				exterior_penalty = OUTSIDE_WARM_PENALTY_WEIGHT * outside_warm_coverage
+
+			# Longer supported spans are more useful than short clusters from interface art.
+			var length_factor: float = lerpf(0.80, 1.0, float(window_size) / float(band_count))
+			var score: float = maxf(0.0, length_factor * (
+				0.40 * paired_coverage + 0.32 * red_coverage + 0.28 * warm_coverage
+			) - exterior_penalty)
+			if score < MIN_TRANSITION_SCORE:
+				continue
+			if best.is_empty() or score > float(best["score"]):
+				best = {
+					"side": side,
+					"line_index": line_index,
+					"band_start": start,
+					"band_end": start + window_size,
+					"score": score,
+					"red_coverage": red_coverage,
+					"direct_red_coverage": direct_red_coverage,
+					"parallel_red_bonus": red_coverage - direct_red_coverage,
+					"warm_coverage": warm_coverage,
+					"outside_warm_coverage": outside_warm_coverage,
+					"paired_coverage": paired_coverage,
+					"paired_bands": paired_bands,
+				}
+	return best
+
+
+## Measures direct red/warm transitions, parallel support, and contradictory exterior warmth.
+## Sides: 0=left, 1=right, 2=top, 3=bottom.
+## Returns (supported_red, supported_warm, direct_red, outside_warm).
+func _band_transition_evidence(
+	weights: Dictionary, columns: int, rows: int,
+	side: int, line_index: int, band: int
+) -> Vector4:
+	var vertical_red: PackedFloat32Array = weights["vertical_red"]
+	var vertical_warm: PackedFloat32Array = weights["vertical_warm"]
+	var horizontal_red: PackedFloat32Array = weights["horizontal_red"]
+	var horizontal_warm: PackedFloat32Array = weights["horizontal_warm"]
+	var direct_red: float = 0.0
+	var direct_warm: float = 0.0
+	var parallel_red: float = 0.0
+	var parallel_warm: float = 0.0
+	var outside_warm: float = 0.0
+	var outside_index: int = 0
+	var inside_index: int = 0
+
+	# The outward perpendicular segment must support red before parallel red can help.
+	match side:
+		0:
+			outside_index = band * (columns - 1) + line_index - 1
+			inside_index = band * (columns - 1) + line_index
+			direct_red = horizontal_red[outside_index]
+			outside_warm = horizontal_warm[outside_index]
+			direct_warm = horizontal_warm[inside_index]
+			if line_index >= 2:
+				parallel_red = vertical_red[band * columns + line_index - 1]
+			if line_index + 1 < columns:
+				parallel_warm = vertical_warm[band * columns + line_index + 1]
+		1:
+			outside_index = band * (columns - 1) + line_index
+			inside_index = band * (columns - 1) + line_index - 1
+			direct_red = horizontal_red[outside_index]
+			outside_warm = horizontal_warm[outside_index]
+			direct_warm = horizontal_warm[inside_index]
+			if line_index + 1 < columns:
+				parallel_red = vertical_red[band * columns + line_index + 1]
+			if line_index >= 1:
+				parallel_warm = vertical_warm[band * columns + line_index - 1]
+		2:
+			outside_index = (line_index - 1) * columns + band
+			inside_index = line_index * columns + band
+			direct_red = vertical_red[outside_index]
+			outside_warm = vertical_warm[outside_index]
+			direct_warm = vertical_warm[inside_index]
+			if line_index >= 2:
+				parallel_red = horizontal_red[(line_index - 1) * (columns - 1) + band]
+			if line_index + 1 < rows:
+				parallel_warm = horizontal_warm[(line_index + 1) * (columns - 1) + band]
+		3:
+			outside_index = line_index * columns + band
+			inside_index = (line_index - 1) * columns + band
+			direct_red = vertical_red[outside_index]
+			outside_warm = vertical_warm[outside_index]
+			direct_warm = vertical_warm[inside_index]
+			if line_index + 1 < rows:
+				parallel_red = horizontal_red[(line_index + 1) * (columns - 1) + band]
+			if line_index >= 1:
+				parallel_warm = horizontal_warm[(line_index - 1) * (columns - 1) + band]
+
+	# Nearby parallel lines may strengthen measured evidence, but never replace it.
+	var supported_red: float = clampf(
+		direct_red + minf(MAX_PARALLEL_BONUS_RATIO * direct_red, PARALLEL_SUPPORT_WEIGHT * parallel_red),
+		0.0, 1.0
+	)
+	var supported_warm: float = clampf(
+		direct_warm + minf(MAX_PARALLEL_BONUS_RATIO * direct_warm, PARALLEL_SUPPORT_WEIGHT * parallel_warm),
+		0.0, 1.0
+	)
+	return Vector4(supported_red, supported_warm, direct_red, outside_warm)
+
+
+## Converts a supported line span to its source-screenshot pixel coordinates.
+func _make_source_segment(result: ScreenshotGridResult, side: int, evidence: Dictionary) -> Vector4:
+	var line: int = int(evidence["line_index"])
+	var start: int = int(evidence["band_start"])
+	var end: int = int(evidence["band_end"])
+	if side < 2:
+		var x: float = result.evidence_vertical_lines_px[line]
+		return Vector4(x, result.evidence_horizontal_lines_px[start], x, result.evidence_horizontal_lines_px[end])
+	var y: float = result.evidence_horizontal_lines_px[line]
+	return Vector4(result.evidence_vertical_lines_px[start], y, result.evidence_vertical_lines_px[end], y)
+
+#endregion

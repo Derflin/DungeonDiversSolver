@@ -36,6 +36,10 @@ var suspected_striped_cell_confidence: Dictionary = {}
 var masked_red_segment_count: int = 0
 var masked_red_sample_count: int = 0
 
+# Ranked independent edge hypotheses; side 0/1/2/3 = left/right/top/bottom.
+# A hypothesis is not a confirmed boundary and does not change the active map.
+var boundary_hypotheses: Array[Dictionary] = []
+
 var has_playable_bounds: bool = false
 var playable_bounds_px: Rect2 = Rect2()
 var playable_grid_size: Vector2i = Vector2i.ZERO

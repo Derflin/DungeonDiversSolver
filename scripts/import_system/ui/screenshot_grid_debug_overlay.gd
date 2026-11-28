@@ -10,6 +10,10 @@ const BOUNDS_SHADOW_COLOR: Color = Color(0.07, 0.08, 0.12, 0.95)
 const WARM_LINE_EVIDENCE_COLOR: Color = Color(1.0, 0.85, 0.30, 0.95)
 const RED_LINE_EVIDENCE_COLOR: Color = Color(1.0, 0.28, 0.30, 0.90)
 const SHOW_LINE_EVIDENCE: bool = true
+const TRANSITION_HYPOTHESIS_COLOR: Color = Color(0.47, 1.0, 0.67, 0.90)
+const SHOW_TRANSITION_HYPOTHESES: bool = true
+# Offset only the rendered marker so it remains visible above the square outline.
+const TRANSITION_MARKER_OFFSET_PX: float = 7.0
 const STRIPED_CELL_OUTLINE_COLOR: Color = Color(0.92, 0.36, 1.0, 0.95)
 const STRIPED_CELL_FILL_COLOR: Color = Color(0.92, 0.36, 1.0, 0.10)
 const SUSPECTED_STRIPED_CELL_OUTLINE_COLOR: Color = Color(0.75, 0.55, 1.0, 0.55)
@@ -131,6 +135,45 @@ func _draw() -> void:
 		var bounds_rect := Rect2(top_left, bottom_right - top_left)
 		draw_rect(bounds_rect, BOUNDS_SHADOW_COLOR, false, 6.0)
 		draw_rect(bounds_rect, PLAYABLE_BOUNDS_COLOR, false, 3.0)
+	
+	# Draw hypotheses last, above the square outlines, to expose coincident grid lines.
+	if SHOW_TRANSITION_HYPOTHESES:
+		_draw_transition_hypotheses(image_rect, source_size)
+
+
+## Draws rank-one boundary hypotheses without concealing their actual grid coordinates.
+func _draw_transition_hypotheses(image_rect: Rect2, source_size: Vector2) -> void:
+	for hypothesis in _result.boundary_hypotheses:
+		if int(hypothesis["rank"]) != 1:
+			continue
+		
+		var segment: Vector4 = hypothesis["source_segment"]
+		var start_point: Vector2 = _source_to_local(Vector2(segment.x, segment.y), image_rect, source_size)
+		var end_point: Vector2 = _source_to_local(Vector2(segment.z, segment.w), image_rect, source_size)
+		var offset: Vector2 = Vector2.ZERO
+		match int(hypothesis["side"]):
+			0:
+				offset = Vector2(-TRANSITION_MARKER_OFFSET_PX, 0.0)
+			1:
+				offset = Vector2(TRANSITION_MARKER_OFFSET_PX, 0.0)
+			2:
+				offset = Vector2(0.0, -TRANSITION_MARKER_OFFSET_PX)
+			3:
+				offset = Vector2(0.0, TRANSITION_MARKER_OFFSET_PX)
+			_:
+				continue
+		
+		var color: Color = TRANSITION_HYPOTHESIS_COLOR
+		color.a = clampf(float(hypothesis["score"]), 0.40, 1.0)
+		
+		# The thin line shows the exact hypothesis; the offset dashes remain distinct from white bounds.
+		draw_line(start_point, end_point, color, 1.0)
+		draw_dashed_line(start_point + offset, end_point + offset, BOUNDS_SHADOW_COLOR, 5.0, 5.0)
+		draw_dashed_line(start_point + offset, end_point + offset, color, 2.5, 5.0)
+		
+		# Connect the displaced marker to the actual boundary at both span endpoints.
+		draw_line(start_point, start_point + offset, color, 1.0)
+		draw_line(end_point, end_point + offset, color, 1.0)
 
 
 ## Draws a high-contrast dashed outline for an unconfirmed playable-square candidate.

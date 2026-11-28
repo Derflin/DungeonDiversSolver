@@ -23,6 +23,7 @@ var _cancel_requested: bool = false
 var _bounds_detector: ScreenshotPlayableBoundsDetector = null
 var _stripe_detector: ScreenshotStripedCellDetector = null
 var _square_fitter: ScreenshotPlayableSquareFitter = null
+var _transition_detector: ScreenshotGridBoundaryTransitionDetector = null
 
 
 #region Initialization
@@ -46,6 +47,12 @@ func _ready() -> void:
 	_square_fitter.name = "ScreenshotPlayableSquareFitter"
 	add_child(_square_fitter)
 	_square_fitter.progress_changed.connect(_on_square_progress_changed)
+	
+	# Record independent color-transition hypotheses before choosing a square.
+	_transition_detector = ScreenshotGridBoundaryTransitionDetector.new()
+	_transition_detector.name = "ScreenshotGridBoundaryTransitionDetector"
+	add_child(_transition_detector)
+	_transition_detector.progress_changed.connect(_on_transition_progress_changed)
 
 
 ## Forwards boundary-analysis progress to the existing screenshot import workflow.
@@ -60,6 +67,11 @@ func _on_stripe_progress_changed(stage: String, completed: int, total: int) -> v
 
 ## Forwards square-fitting progress through the existing screenshot import workflow.
 func _on_square_progress_changed(stage: String, completed: int, total: int) -> void:
+	progress_changed.emit(stage, completed, total)
+
+
+## Forwards independent boundary-hypothesis progress to the screenshot workflow.
+func _on_transition_progress_changed(stage: String, completed: int, total: int) -> void:
 	progress_changed.emit(stage, completed, total)
 
 #endregion
@@ -174,11 +186,18 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	if not bounds_completed or _cancel_requested:
 		return null
 	
+	# Identify individual red-to-warm transitions without assuming a square exists.
+	var transitions_completed: bool = await _transition_detector.analyze(result)
+	if not transitions_completed or _cancel_requested:
+		return null
+	
 	# Fit the playable square from the measured segments without changing the current map.
 	var fitting_completed: bool = await _square_fitter.analyze(result)
 	if not fitting_completed or _cancel_requested:
 		return null
 	
+	# Report detected transition indices independently from the selected square.
+	result.status_message += "\n" + _format_transition_summary(result)
 	return result
 
 
@@ -193,6 +212,35 @@ func request_cancel() -> void:
 		_stripe_detector.request_cancel()
 	if _square_fitter != null:
 		_square_fitter.request_cancel()
+	if _transition_detector != null:
+		_transition_detector.request_cancel()
+
+
+## Summarizes the strongest transition on each side using zero-based visible-grid indices.
+func _format_transition_summary(result: ScreenshotGridResult) -> String:
+	var side_labels: PackedStringArray = PackedStringArray(["L", "R", "T", "B"])
+	var entries: PackedStringArray = PackedStringArray()
+	
+	# A missing rank-one hypothesis must be shown explicitly, not inferred from the overlay.
+	for side in range(4):
+		var best: Dictionary = {}
+		for hypothesis in result.boundary_hypotheses:
+			if int(hypothesis["side"]) == side and int(hypothesis["rank"]) == 1:
+				best = hypothesis
+				break
+		
+		if best.is_empty():
+			entries.append("%s: none" % side_labels[side])
+		else:
+			entries.append("%s: #%d (%.0f%%)" % [
+				side_labels[side],
+				int(best["line_index"]),
+				100.0 * float(best["score"]),
+			])
+	
+	return "Transitions (visible-grid line, heuristic score): %s | %s\n%s | %s" % [
+		entries[0], entries[1], entries[2], entries[3],
+	]
 
 #endregion
 

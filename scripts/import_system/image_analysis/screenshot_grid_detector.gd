@@ -360,8 +360,11 @@ func _format_full_transition_span_summary(result: ScreenshotGridResult) -> Strin
 			]
 		else:
 			geometry_note = "Geometry: inconsistent rank-one edge ordering"
-	return "Transition full spans (observed/total; coherent contradictions): %s | %s\n%s | %s. %s. *Visible-grid edge." % [
-		entries[0], entries[1], entries[2], entries[3], geometry_note,
+	
+	# Explain the asterisk only when a selected full-span side is provisional.
+	var visible_edge_note: String = " *Visible-grid edge." if bool(geometry.get("provisional", false)) else ""
+	return "Transition full spans (observed/total; coherent contradictions): %s | %s\n%s | %s. %s.%s" % [
+		entries[0], entries[1], entries[2], entries[3], geometry_note, visible_edge_note,
 	]
 
 #endregion

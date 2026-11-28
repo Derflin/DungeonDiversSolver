@@ -18,6 +18,9 @@ const MIN_BOUNDARY_RED_SPAN_RATIO: float = 0.25
 const EXTERIOR_WARM_BAND_DEPTH: int = 3
 const MIN_COHERENT_WARM_SUPPORT_RATIO: float = 0.18
 const MIN_WARM_LINE_SUPPORT: float = 0.35
+const RED_EXTERIOR_BAND_DEPTH: int = 2
+const RED_EXTERIOR_DISTANCE_WEIGHT: float = 0.75
+const MIN_PERPENDICULAR_RED_SPAN_WEIGHT: float = 0.30
 
 
 var _cancel_requested: bool = false
@@ -233,28 +236,68 @@ func _evaluate_candidate(
 			top * (column_count - 1) + column,
 			bottom * (column_count - 1) + column,
 		])
-		var outside_indices := PackedInt32Array([
-			row * column_count + left - 1 if left > 0 else -1,
-			row * column_count + right + 1 if right + 1 < column_count else -1,
-			(top - 1) * (column_count - 1) + column if top > 0 else -1,
-			(bottom + 1) * (column_count - 1) + column if bottom + 1 < row_count else -1,
-		])
 		for side in range(4):
 			var index: int = boundary_indices[side]
 			var red_weight: float = vertical_red[index] if side < 2 else horizontal_red[index]
 			var warm_weight: float = vertical_warm[index] if side < 2 else horizontal_warm[index]
-			if outside_indices[side] >= 0:
-				var outside_red: float = (
-					vertical_red[outside_indices[side]]
-					if side < 2 else horizontal_red[outside_indices[side]]
-				)
-				red_weight = maxf(red_weight, outside_red)
+			# Include a nearby parallel grid line when the boundary line itself is faint.
+			# Exterior bands farther away contribute less evidence than the nearest band.
+			for distance in range(1, RED_EXTERIOR_BAND_DEPTH + 1):
+				var outside_index: int = -1
+				match side:
+					0:
+						if left - distance >= 0:
+							outside_index = row * column_count + left - distance
+					1:
+						if right + distance < column_count:
+							outside_index = row * column_count + right + distance
+					2:
+						if top - distance >= 0:
+							outside_index = (top - distance) * (column_count - 1) + column
+					3:
+						if bottom + distance < row_count:
+							outside_index = (bottom + distance) * (column_count - 1) + column
+				if outside_index >= 0:
+					var outside_red: float = (
+						vertical_red[outside_index]
+						if side < 2 else horizontal_red[outside_index]
+					)
+					red_weight = maxf(
+						red_weight,
+						outside_red * pow(RED_EXTERIOR_DISTANCE_WEIGHT, float(distance - 1))
+					)
 			side_red[side] += red_weight
 			side_warm[side] += warm_weight
 			if red_weight >= 0.55:
 				if side_first[side] < 0:
 					side_first[side] = offset
 				side_last[side] = offset
+	
+	# Measure perpendicular red lines crossing into the exterior beyond each candidate side.
+	var side_perpendicular_red := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	var side_perpendicular_observable := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	var side_perpendicular_warm := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	var side_parallel_red := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	var side_combined_red := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	for side in range(4):
+		var exterior: Dictionary = _get_perpendicular_red_evidence(
+			weights, column_count, row_count, left, top, cell_count, side
+		)
+		side_perpendicular_red[side] = float(exterior["red_coverage"])
+		side_perpendicular_observable[side] = float(exterior["observable_coverage"])
+		side_perpendicular_warm[side] = float(exterior["warm_coverage"])
+		side_parallel_red[side] = side_red[side] / float(cell_count)
+		# A supported single orientation can help ranking, while both add confidence.
+		side_combined_red[side] = maxf(
+			0.70 * side_perpendicular_red[side] + 0.30 * side_parallel_red[side],
+			maxf(0.85 * side_perpendicular_red[side], 0.55 * side_parallel_red[side])
+		)
+		var first: int = int(exterior["first"])
+		var last: int = int(exterior["last"])
+		if first >= 0:
+			if side_first[side] < 0 or first < side_first[side]:
+				side_first[side] = first
+			side_last[side] = maxi(side_last[side], last)
 	
 	# Measure the interior without assuming that a red boundary must be visible.
 	var interior_warm: float = 0.0
@@ -377,9 +420,9 @@ func _evaluate_candidate(
 	var boundary_warm_total: float = 0.0
 	var minimum_side_red: float = 1.0
 	for side in range(4):
-		var side_coverage: float = side_red[side] / float(cell_count)
+		var side_coverage: float = side_combined_red[side]
 		minimum_side_red = minf(minimum_side_red, side_coverage)
-		boundary_red_total += side_red[side]
+		boundary_red_total += side_coverage * float(cell_count)
 		boundary_warm_total += side_warm[side]
 	var boundary_red_coverage: float = boundary_red_total / float(4 * cell_count)
 	var boundary_warm_coverage: float = boundary_warm_total / float(4 * cell_count)
@@ -388,13 +431,14 @@ func _evaluate_candidate(
 	# Capturing warm lines alone is insufficient when an oversized or shifted square fits.
 	var score: float = clampf(
 		0.16 * interior_warm_coverage
-		+ 0.24 * captured_warm_ratio
+		+ 0.22 * captured_warm_ratio
 		+ 0.16 * inside_edge_warm_coverage
 		+ 0.26 * warm_transition_coverage
-		+ 0.14 * boundary_red_coverage
-		+ 0.04 * boundary_warm_coverage
+		+ 0.18 * boundary_red_coverage
+		+ 0.02 * boundary_warm_coverage
 		- 0.12 * interior_red_coverage
 		- 0.34 * coherent_outside_warm_coverage
+		- 0.10 * (side_perpendicular_warm[0] + side_perpendicular_warm[1] + side_perpendicular_warm[2] + side_perpendicular_warm[3]) / 4.0
 		- 0.06 * float(4 - sides_with_visible_exterior) / 4.0,
 		0.0, 1.0
 	)
@@ -413,10 +457,10 @@ func _evaluate_candidate(
 		"coherent_outside_warm_coverage": coherent_outside_warm_coverage,
 		"side_inside_warm": side_inside_warm,
 		"side_outside_warm": side_outside_warm,
-		"side_red_coverages": PackedFloat32Array([
-			side_red[0] / float(cell_count), side_red[1] / float(cell_count),
-			side_red[2] / float(cell_count), side_red[3] / float(cell_count),
-		]),
+		"side_red_coverages": side_combined_red,
+		"side_perpendicular_red_coverages": side_perpendicular_red,
+		"side_parallel_red_coverages": side_parallel_red,
+		"side_perpendicular_observable_coverages": side_perpendicular_observable,
 		"side_first": side_first,
 		"side_last": side_last,
 	}
@@ -448,6 +492,77 @@ func _get_coherent_side_warm_coverage(
 	return total / float(band_count)
 
 
+## Measures outward-pointing reddish grid segments crossing each candidate boundary.
+## Returns coverage against the full side, visibility, and the positions of red support.
+func _get_perpendicular_red_evidence(
+	weights: Dictionary, column_count: int, row_count: int,
+	left: int, top: int, cell_count: int, side: int
+) -> Dictionary:
+	var right: int = left + cell_count
+	var bottom: int = top + cell_count
+	var vertical_red: PackedFloat32Array = weights["vertical_red"]
+	var vertical_warm: PackedFloat32Array = weights["vertical_warm"]
+	var horizontal_red: PackedFloat32Array = weights["horizontal_red"]
+	var horizontal_warm: PackedFloat32Array = weights["horizontal_warm"]
+	var red_sum: float = 0.0
+	var warm_sum: float = 0.0
+	var observable: int = 0
+	var first: int = -1
+	var last: int = -1
+	
+	# The outermost grid lines are included: a side has cell_count + 1 crossings.
+	for offset in range(cell_count + 1):
+		var red_at_crossing: float = 0.0
+		var warm_at_crossing: float = 0.0
+		for distance in range(1, RED_EXTERIOR_BAND_DEPTH + 1):
+			var index: int = -1
+			match side:
+				0:
+					var band_x_left: int = left - distance
+					if band_x_left >= 0:
+						index = (top + offset) * (column_count - 1) + band_x_left
+				1:
+					var band_x_right: int = right + distance - 1
+					if band_x_right < column_count - 1:
+						index = (top + offset) * (column_count - 1) + band_x_right
+				2:
+					var band_y_top: int = top - distance
+					if band_y_top >= 0:
+						index = band_y_top * column_count + left + offset
+				3:
+					var band_y_bottom: int = bottom + distance - 1
+					if band_y_bottom < row_count - 1:
+						index = band_y_bottom * column_count + left + offset
+			if index < 0:
+				continue
+			var attenuation: float = pow(RED_EXTERIOR_DISTANCE_WEIGHT, float(distance - 1))
+			red_at_crossing = maxf(
+				red_at_crossing,
+				(horizontal_red[index] if side < 2 else vertical_red[index]) * attenuation
+			)
+			warm_at_crossing = maxf(
+				warm_at_crossing,
+				(horizontal_warm[index] if side < 2 else vertical_warm[index]) * attenuation
+			)
+		red_sum += red_at_crossing
+		warm_sum += warm_at_crossing
+		if red_at_crossing > 0.0 or warm_at_crossing > 0.0:
+			observable += 1
+		if red_at_crossing >= MIN_PERPENDICULAR_RED_SPAN_WEIGHT:
+			if first < 0:
+				first = offset
+			last = offset
+	
+	var denominator: float = float(cell_count + 1)
+	return {
+		"red_coverage": red_sum / denominator,
+		"warm_coverage": warm_sum / denominator,
+		"observable_coverage": float(observable) / denominator,
+		"first": first,
+		"last": last,
+	}
+
+
 ## Explains why a plausible square must remain unconfirmed.
 func _get_rejection_reason(
 	best: Dictionary, second_best: Dictionary, column_count: int, row_count: int
@@ -467,10 +582,18 @@ func _get_rejection_reason(
 	# Require four independently supported red transitions only for confirmation.
 	if float(best["minimum_side_red_coverage"]) < MIN_CONFIRMED_SIDE_RED_COVERAGE:
 		var coverages: PackedFloat32Array = best["side_red_coverages"]
-		return "Insufficient reddish transition evidence (left %.0f%%, right %.0f%%, top %.0f%%, bottom %.0f%%)." % [
+		var perpendicular: PackedFloat32Array = best["side_perpendicular_red_coverages"]
+		var parallel: PackedFloat32Array = best["side_parallel_red_coverages"]
+		return ("Insufficient reddish transition evidence. Combined L/R/T/B: %.0f/%.0f/%.0f/%.0f%%; "
+			+ "perpendicular: %.0f/%.0f/%.0f/%.0f%%; parallel: %.0f/%.0f/%.0f/%.0f%%.") % [
 			coverages[0] * 100.0, coverages[1] * 100.0,
 			coverages[2] * 100.0, coverages[3] * 100.0,
+			perpendicular[0] * 100.0, perpendicular[1] * 100.0,
+			perpendicular[2] * 100.0, perpendicular[3] * 100.0,
+			parallel[0] * 100.0, parallel[1] * 100.0,
+			parallel[2] * 100.0, parallel[3] * 100.0,
 		]
+	
 	var first_positions: PackedInt32Array = best["side_first"]
 	var last_positions: PackedInt32Array = best["side_last"]
 	for side in range(4):

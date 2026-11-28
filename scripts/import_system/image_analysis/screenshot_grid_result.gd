@@ -40,6 +40,10 @@ var masked_red_sample_count: int = 0
 # A hypothesis is not a confirmed boundary and does not change the active map.
 var boundary_hypotheses: Array[Dictionary] = []
 
+# Keep experimental dim-red observations independent of classified red segments.
+var tentative_dim_red_evidence: Array[Dictionary] = []
+var dim_red_raw_candidate_count: int = 0
+
 var has_playable_bounds: bool = false
 var playable_bounds_px: Rect2 = Rect2()
 var playable_grid_size: Vector2i = Vector2i.ZERO

@@ -10,6 +10,9 @@ const BOUNDS_SHADOW_COLOR: Color = Color(0.07, 0.08, 0.12, 0.95)
 const WARM_LINE_EVIDENCE_COLOR: Color = Color(1.0, 0.85, 0.30, 0.95)
 const RED_LINE_EVIDENCE_COLOR: Color = Color(1.0, 0.28, 0.30, 0.90)
 const SHOW_LINE_EVIDENCE: bool = true
+# Coral dashes are tentative low-contrast red evidence, not confirmed red segments.
+const TENTATIVE_DIM_RED_COLOR: Color = Color(1.0, 0.58, 0.41, 0.86)
+const SHOW_TENTATIVE_DIM_RED: bool = true
 const TRANSITION_HYPOTHESIS_COLOR: Color = Color(0.47, 1.0, 0.67, 0.90)
 const SHOW_TRANSITION_HYPOTHESES: bool = true
 # Offset only the rendered marker so it remains visible above the square outline.
@@ -103,6 +106,16 @@ func _draw() -> void:
 			)
 			evidence_color.a = lerpf(0.35, 0.95, confidence)
 			draw_line(start_point, end_point, evidence_color, 2.0)
+	
+	# Show coherently supported faint red *candidates* without changing verified colors.
+	if SHOW_TENTATIVE_DIM_RED:
+		for evidence in _result.tentative_dim_red_evidence:
+			var segment: Vector4 = evidence["source_segment"]
+			var start_point := _source_to_local(Vector2(segment.x, segment.y), image_rect, source_size)
+			var end_point := _source_to_local(Vector2(segment.z, segment.w), image_rect, source_size)
+			var color: Color = TENTATIVE_DIM_RED_COLOR
+			color.a = lerpf(0.45, 0.88, float(evidence["score"]))
+			draw_dashed_line(start_point, end_point, color, 2.0, 6.0)
 	
 	# Outline verified striped cells independently from their surrounding grid-line evidence.
 	for evidence in _result.striped_cell_evidence:

@@ -257,6 +257,18 @@ func analyze(image: Image) -> ScreenshotGridResult:
 			result.tentative_warm_red_ambiguous.size(),
 		]
 	
+	# Show how much supplemental evidence reached transition scoring, separately
+	# from the unchanged original red/amber classifications and square fitter.
+	result.status_message += ("\nTransition supplements: %d coherent dim-red segments "
+		+ "(weight %.1f); %d validated amber conflicts discounted "
+		+ "(warm weight reduced %.1f)."
+	) % [
+		result.transition_dim_red_used_count,
+		result.transition_dim_red_weight_sum,
+		result.transition_warm_conflicts_discounted_count,
+		result.transition_warm_weight_reduction_sum,
+	]
+	
 	return result
 
 

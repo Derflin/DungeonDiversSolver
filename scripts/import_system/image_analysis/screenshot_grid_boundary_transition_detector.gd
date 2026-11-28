@@ -29,6 +29,19 @@ const OUTSIDE_WARM_BAND_THRESHOLD: float = 0.20
 const MIN_COHERENT_OUTSIDE_WARM_BANDS: int = 3
 const OUTSIDE_WARM_PENALTY_WEIGHT: float = 0.24
 
+# Use supplementary red-grid evidence only when comparing transition hypotheses.
+# Neither switch changes original segment classifications or square fitting.
+const USE_COHERENT_DIM_RED_IN_TRANSITIONS: bool = true
+const USE_VALIDATED_AMBER_CONFLICTS_IN_TRANSITIONS: bool = true
+
+# Experimental weights: a tentative red line must never equal verified red evidence.
+const MAX_TENTATIVE_RED_TRANSITION_WEIGHT: float = 0.22
+const TENTATIVE_RED_SCORE_SCALE: float = 0.24
+
+# A validated amber conflict reduces warm support but never becomes confirmed red.
+const MAX_AMBER_CONFLICT_WARM_DISCOUNT: float = 0.22
+const AMBER_CONFLICT_SCORE_SCALE: float = 0.30
+
 const PROCESS_LINES_BATCH: int = 5
 
 # The visible-grid edge has no outward perpendicular samples, so require a coherent
@@ -54,6 +67,10 @@ func analyze(result: ScreenshotGridResult) -> bool:
 	if result == null or not result.has_grid_geometry:
 		return true
 	result.boundary_hypotheses.clear()
+	result.transition_dim_red_used_count = 0
+	result.transition_warm_conflicts_discounted_count = 0
+	result.transition_dim_red_weight_sum = 0.0
+	result.transition_warm_weight_reduction_sum = 0.0
 	var columns: int = result.evidence_vertical_lines_px.size()
 	var rows: int = result.evidence_horizontal_lines_px.size()
 	if columns < 3 or rows < 3:
@@ -156,11 +173,9 @@ func _build_evidence_weights(result: ScreenshotGridResult, columns: int, rows: i
 		if state == 0:
 			continue
 		var weight: float = clampf(float(evidence["confidence"]), 0.0, 1.0)
-		
 		# Weak warm lines remain present but contribute less than strong color evidence.
 		if state > 0 and APPLY_WARM_COLOR_QUALITY:
 			weight *= clampf(float(evidence.get("color_quality", 1.0)), 0.0, 1.0)
-		
 		if state < 0 and int(evidence.get("masked_red_samples", 0)) > 0:
 			weight *= 0.75
 		var line_index: int = int(evidence["line_index"])
@@ -181,12 +196,78 @@ func _build_evidence_weights(result: ScreenshotGridResult, columns: int, rows: i
 				horizontal_warm[offset] = weight
 			else:
 				horizontal_red[offset] = weight
+
+	# Supplement confirmed observations without overwriting the original classification.
+	# The dim-red detector has already checked striped-cell interference and line coherence.
+	if USE_COHERENT_DIM_RED_IN_TRANSITIONS:
+		for candidate in result.tentative_dim_red_evidence:
+			var offset: int = _flat_segment_offset(candidate, columns, rows)
+			if offset < 0:
+				continue
+			var tentative_weight: float = minf(
+				MAX_TENTATIVE_RED_TRANSITION_WEIGHT,
+				TENTATIVE_RED_SCORE_SCALE * clampf(float(candidate.get("score", 0.0)), 0.0, 1.0)
+			)
+			if tentative_weight <= 0.0:
+				continue
+			if bool(candidate["vertical"]):
+				# Candidate must still occupy an unclassified position.
+				if vertical_warm[offset] > 0.0 or vertical_red[offset] > 0.0:
+					continue
+				vertical_red[offset] = tentative_weight
+			else:
+				if horizontal_warm[offset] > 0.0 or horizontal_red[offset] > 0.0:
+					continue
+				horizontal_red[offset] = tentative_weight
+			result.transition_dim_red_used_count += 1
+			result.transition_dim_red_weight_sum += tentative_weight
+
+	# Accepted amber conflicts have color comparison AND independent clean-red support.
+	# A conflict does not create new red: it only weakens its original amber evidence.
+	if USE_VALIDATED_AMBER_CONFLICTS_IN_TRANSITIONS:
+		for conflict in result.tentative_warm_red_conflicts:
+			var offset: int = _flat_segment_offset(conflict, columns, rows)
+			if offset < 0:
+				continue
+			var discount: float = minf(
+				MAX_AMBER_CONFLICT_WARM_DISCOUNT,
+				AMBER_CONFLICT_SCORE_SCALE * clampf(float(conflict.get("score", 0.0)), 0.0, 1.0)
+			)
+			if discount <= 0.0:
+				continue
+			var original_warm: float = 0.0
+			if bool(conflict["vertical"]):
+				if vertical_warm[offset] <= 0.0 or vertical_red[offset] > 0.0:
+					continue
+				original_warm = vertical_warm[offset]
+				vertical_warm[offset] = original_warm * (1.0 - discount)
+				result.transition_warm_weight_reduction_sum += original_warm - vertical_warm[offset]
+			else:
+				if horizontal_warm[offset] <= 0.0 or horizontal_red[offset] > 0.0:
+					continue
+				original_warm = horizontal_warm[offset]
+				horizontal_warm[offset] = original_warm * (1.0 - discount)
+				result.transition_warm_weight_reduction_sum += original_warm - horizontal_warm[offset]
+			result.transition_warm_conflicts_discounted_count += 1
 	return {
 		"vertical_warm": vertical_warm,
 		"vertical_red": vertical_red,
 		"horizontal_warm": horizontal_warm,
 		"horizontal_red": horizontal_red,
 	}
+
+
+## Resolves either orientation to its flat evidence index, rejecting invalid coordinates.
+func _flat_segment_offset(evidence: Dictionary, columns: int, rows: int) -> int:
+	var line_index: int = int(evidence["line_index"])
+	var band_index: int = int(evidence["band_index"])
+	if bool(evidence["vertical"]):
+		if line_index < 0 or line_index >= columns or band_index < 0 or band_index >= rows - 1:
+			return -1
+		return band_index * columns + line_index
+	if line_index < 0 or line_index >= rows or band_index < 0 or band_index >= columns - 1:
+		return -1
+	return line_index * (columns - 1) + band_index
 
 #endregion
 

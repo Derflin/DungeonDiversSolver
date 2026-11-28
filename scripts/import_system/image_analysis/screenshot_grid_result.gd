@@ -51,6 +51,12 @@ var tentative_warm_red_ambiguous: Array[Dictionary] = []
 var dim_red_raw_warm_conflict_count: int = 0
 var dim_red_warm_color_supported_count: int = 0
 
+# Counters for the boundary detector's supplementary observations (diagnostic only).
+var transition_dim_red_used_count: int = 0
+var transition_warm_conflicts_discounted_count: int = 0
+var transition_dim_red_weight_sum: float = 0.0
+var transition_warm_weight_reduction_sum: float = 0.0
+
 var has_playable_bounds: bool = false
 var playable_bounds_px: Rect2 = Rect2()
 var playable_grid_size: Vector2i = Vector2i.ZERO

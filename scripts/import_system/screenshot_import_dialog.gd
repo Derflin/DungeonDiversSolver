@@ -8,8 +8,13 @@ signal select_screenshot_requested()
 signal paste_screenshot_requested()
 
 
+const MAX_SCROLL_AREA_HEIGHT: float = 620.0
+const MAX_SCROLL_VIEWPORT_RATIO: float = 0.65
+
+
 var _processing: bool = false
 var _drop_hovered: bool = false
+var _scroll_area_update_queued: bool = false
 
 
 @onready var input_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer
@@ -17,10 +22,12 @@ var _drop_hovered: bool = false
 @onready var drop_target_title_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer/DropTargetPanel/DropTargetMargin/DropTargetContents/DropTargetTitleLabel
 @onready var stage_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/StageLabel
 @onready var progress_bar: ProgressBar = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressBar
-@onready var message_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/MessageLabel
-@onready var preview_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/PreviewContainer
-@onready var preview_texture: TextureRect = $CenterContainer/PanelContainer/MarginContainer/Contents/PreviewContainer/PreviewTexture
-@onready var grid_debug_overlay: ScreenshotGridDebugOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/PreviewContainer/PreviewTexture/GridDebugOverlay
+@onready var smooth_scroll_container: SmoothScrollContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer
+@onready var scroll_content: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent
+@onready var message_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/MessageLabel
+@onready var preview_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer
+@onready var preview_texture: TextureRect = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture
+@onready var grid_debug_overlay: ScreenshotGridDebugOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture/GridDebugOverlay
 @onready var close_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/CloseButton
 
 
@@ -33,6 +40,10 @@ func _ready() -> void:
 	# Connect the screenshot selection and dialog dismissal controls.
 	select_screenshot_button.pressed.connect(_on_select_screenshot_button_pressed)
 	close_button.pressed.connect(_on_close_button_pressed)
+	
+	# Recompute the scroll viewport after window resizing or content relayout.
+	get_viewport().size_changed.connect(_queue_scroll_area_update)
+	scroll_content.resized.connect(_queue_scroll_area_update)
 	
 	visible = false
 
@@ -53,6 +64,8 @@ func show_input() -> void:
 	message_label.visible = false
 	preview_container.visible = false
 	preview_texture.texture = null
+	smooth_scroll_container.visible = false
+	smooth_scroll_container.scroll_vertical = 0
 	
 	# Remove diagnostics belonging to an earlier screenshot.
 	grid_debug_overlay.clear_result()
@@ -82,6 +95,8 @@ func begin() -> void:
 	stage_label.visible = true
 	progress_bar.visible = true
 	message_label.visible = true
+	smooth_scroll_container.visible = true
+	smooth_scroll_container.scroll_vertical = 0
 	
 	# Clear the drop-target feedback while processing is active.
 	_drop_hovered = false
@@ -99,6 +114,9 @@ func begin() -> void:
 	grid_debug_overlay.clear_result()
 	close_button.text = "Cancel"
 	close_button.disabled = false
+	
+	# Update scroll area after setting contents.
+	_queue_scroll_area_update()
 
 
 ## Updates the current processing stage and its measured progress.
@@ -123,6 +141,7 @@ func show_prepared(image: Image, preview: Image, file_name: String) -> void:
 	stage_label.visible = true
 	progress_bar.visible = true
 	message_label.visible = true
+	smooth_scroll_container.visible = true
 	
 	# Reset the drop-target feedback after processing finishes.
 	_drop_hovered = false
@@ -137,6 +156,9 @@ func show_prepared(image: Image, preview: Image, file_name: String) -> void:
 	preview_container.visible = true
 	close_button.text = "Close"
 	close_button.disabled = false
+	
+	# Update scroll area after setting contents.
+	_queue_scroll_area_update()
 
 
 ## Displays screenshot grid diagnostics over the prepared image preview.
@@ -175,6 +197,8 @@ func _show_selection_message(title: String, message: String) -> void:
 	message_label.visible = true
 	preview_container.visible = false
 	preview_texture.texture = null
+	smooth_scroll_container.visible = true
+	smooth_scroll_container.scroll_vertical = 0
 	
 	# Remove measurements from the previous screenshot when returning to selection.
 	grid_debug_overlay.clear_result()
@@ -188,6 +212,9 @@ func _show_selection_message(title: String, message: String) -> void:
 	progress_bar.value = 0.0
 	close_button.text = "Close"
 	close_button.disabled = false
+	
+	# Update scroll area after setting contents.
+	_queue_scroll_area_update()
 
 #endregion
 
@@ -250,6 +277,31 @@ func _on_select_screenshot_button_pressed() -> void:
 		return
 	
 	select_screenshot_requested.emit()
+
+
+## Defers scroll sizing until the label and preview have completed their layout.
+func _queue_scroll_area_update() -> void:
+	if _scroll_area_update_queued:
+		return
+	_scroll_area_update_queued = true
+	call_deferred("_update_scroll_area")
+
+
+## Fits short content naturally and caps longer content to the current viewport.
+func _update_scroll_area() -> void:
+	_scroll_area_update_queued = false
+	if not is_node_ready() or not smooth_scroll_container.visible:
+		return
+
+	var max_height: float = minf(
+		MAX_SCROLL_AREA_HEIGHT, get_viewport_rect().size.y * MAX_SCROLL_VIEWPORT_RATIO
+	)
+	var content_height: float = scroll_content.get_combined_minimum_size().y
+	var desired_height: float = minf(content_height, maxf(80.0, max_height))
+	if not is_equal_approx(smooth_scroll_container.custom_minimum_size.y, desired_height):
+		var minimum_size: Vector2 = smooth_scroll_container.custom_minimum_size
+		minimum_size.y = desired_height
+		smooth_scroll_container.custom_minimum_size = minimum_size
 
 #endregion
 

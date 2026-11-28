@@ -1,6 +1,7 @@
 [gd_scene format=3 uid="uid://r148iost0ict"]
 
 [ext_resource type="Script" uid="uid://b4n3rffd078fn" path="res://scripts/import_system/screenshot_import_dialog.gd" id="1_6xyqd"]
+[ext_resource type="Script" uid="uid://c300hvn4msg8b" path="res://scripts/ui/components/smooth_scroll_container.gd" id="2_oxchb"]
 [ext_resource type="Script" uid="uid://u3nmnw2bnymh" path="res://scripts/import_system/ui/screenshot_grid_debug_overlay.gd" id="2_x40pi"]
 
 [node name="ScreenshotImportDialog" type="Control" unique_id=29875892 groups=["blocks_map_result_tooltips"]]
@@ -116,26 +117,40 @@ show_percentage = false
 indeterminate = true
 editor_preview_indeterminate = false
 
-[node name="MessageLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1395051776]
+[node name="SmoothScrollContainer" type="ScrollContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=122960081]
+custom_minimum_size = Vector2(0, 120)
+layout_mode = 2
+horizontal_scroll_mode = 0
+script = ExtResource("2_oxchb")
+shift_wheel_scrolls_horizontally = false
+metadata/_custom_type_script = "uid://c300hvn4msg8b"
+
+[node name="ScrollContent" type="VBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer" unique_id=2025661344]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="MessageLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent" unique_id=1395051776]
 layout_mode = 2
 text = "Reading the selected image."
 autowrap_mode = 3
 
-[node name="PreviewContainer" type="VBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1569330031]
+[node name="PreviewContainer" type="VBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent" unique_id=1569330031]
 visible = false
 layout_mode = 2
 
-[node name="PreviewLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/PreviewContainer" unique_id=1645757752]
+[node name="PreviewLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=1645757752]
 layout_mode = 2
 text = "Screenshot preview"
 
-[node name="PreviewTexture" type="TextureRect" parent="CenterContainer/PanelContainer/MarginContainer/Contents/PreviewContainer" unique_id=460447054]
+[node name="PreviewTexture" type="TextureRect" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=460447054]
 custom_minimum_size = Vector2(360, 200)
 layout_mode = 2
+mouse_filter = 2
 expand_mode = 1
 stretch_mode = 5
 
-[node name="GridDebugOverlay" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/PreviewContainer/PreviewTexture" unique_id=922589973]
+[node name="GridDebugOverlay" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture" unique_id=922589973]
 visible = false
 layout_mode = 1
 anchors_preset = 15

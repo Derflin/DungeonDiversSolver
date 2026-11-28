@@ -40,6 +40,12 @@ var masked_red_sample_count: int = 0
 # A hypothesis is not a confirmed boundary and does not change the active map.
 var boundary_hypotheses: Array[Dictionary] = []
 
+# Diagnostic-only: rank-one edges re-evaluated between independent perpendicular
+# transition positions. "bands" marks observed support, missing evidence, or
+# spatially coherent contradiction; none of this confirms a playable square.
+var transition_full_span_evidence: Array[Dictionary] = []
+var transition_span_geometry: Dictionary = {}
+
 # Keep experimental dim-red observations independent of classified red segments.
 var tentative_dim_red_evidence: Array[Dictionary] = []
 var dim_red_raw_candidate_count: int = 0

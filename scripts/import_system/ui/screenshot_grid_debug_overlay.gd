@@ -18,6 +18,10 @@ const AMBER_RED_CONFLICT_COLOR: Color = Color(1.0, 0.26, 0.68, 0.95)
 const SHOW_AMBER_RED_CONFLICTS: bool = true
 const TRANSITION_HYPOTHESIS_COLOR: Color = Color(0.47, 1.0, 0.67, 0.90)
 const SHOW_TRANSITION_HYPOTHESES: bool = true
+const SHOW_FULL_TRANSITION_SPANS: bool = true
+# Full proposed edges: bright mint = supported; faint mint = inferred; orange = coherent conflict.
+const FULL_SPAN_INFERRED_COLOR: Color = Color(0.55, 0.90, 0.72, 0.35)
+const FULL_SPAN_CONTRADICTED_COLOR: Color = Color(1.0, 0.58, 0.32, 0.88)
 # Offset only the rendered marker so it remains visible above the square outline.
 const TRANSITION_MARKER_OFFSET_PX: float = 7.0
 const STRIPED_CELL_OUTLINE_COLOR: Color = Color(0.92, 0.36, 1.0, 0.95)
@@ -170,39 +174,74 @@ func _draw() -> void:
 		_draw_transition_hypotheses(image_rect, source_size)
 
 
-## Draws rank-one boundary hypotheses without concealing their actual grid coordinates.
+## Draws corner-to-corner diagnostic spans when available; otherwise preserves partial markers.
 func _draw_transition_hypotheses(image_rect: Rect2, source_size: Vector2) -> void:
+	var full_span_sides: Dictionary = {}
+	if SHOW_FULL_TRANSITION_SPANS:
+		for span in _result.transition_full_span_evidence:
+			full_span_sides[int(span["side"])] = true
+			_draw_full_transition_span(span, image_rect, source_size)
+
+	# Missing perpendicular transitions cannot safely determine a full side's endpoints.
 	for hypothesis in _result.boundary_hypotheses:
-		if int(hypothesis["rank"]) != 1:
+		if int(hypothesis["rank"]) != 1 or full_span_sides.has(int(hypothesis["side"])):
 			continue
-		
 		var segment: Vector4 = hypothesis["source_segment"]
 		var start_point: Vector2 = _source_to_local(Vector2(segment.x, segment.y), image_rect, source_size)
 		var end_point: Vector2 = _source_to_local(Vector2(segment.z, segment.w), image_rect, source_size)
-		var offset: Vector2 = Vector2.ZERO
-		match int(hypothesis["side"]):
-			0:
-				offset = Vector2(-TRANSITION_MARKER_OFFSET_PX, 0.0)
-			1:
-				offset = Vector2(TRANSITION_MARKER_OFFSET_PX, 0.0)
-			2:
-				offset = Vector2(0.0, -TRANSITION_MARKER_OFFSET_PX)
-			3:
-				offset = Vector2(0.0, TRANSITION_MARKER_OFFSET_PX)
-			_:
-				continue
-		
+		var offset: Vector2 = _transition_marker_offset(int(hypothesis["side"]))
 		var color: Color = TRANSITION_HYPOTHESIS_COLOR
 		color.a = clampf(float(hypothesis["score"]), 0.40, 1.0)
-		
-		# The thin line shows the exact hypothesis; the offset dashes remain distinct from white bounds.
 		draw_line(start_point, end_point, color, 1.0)
 		draw_dashed_line(start_point + offset, end_point + offset, BOUNDS_SHADOW_COLOR, 5.0, 5.0)
 		draw_dashed_line(start_point + offset, end_point + offset, color, 2.5, 5.0)
-		
-		# Connect the displaced marker to the actual boundary at both span endpoints.
 		draw_line(start_point, start_point + offset, color, 1.0)
 		draw_line(end_point, end_point + offset, color, 1.0)
+
+
+## Draws measured bands and explicitly marks gaps inferred from the perpendicular sides.
+func _draw_full_transition_span(span: Dictionary, image_rect: Rect2, source_size: Vector2) -> void:
+	var offset: Vector2 = _transition_marker_offset(int(span["side"]))
+	var complete_segment: Vector4 = span["source_segment"]
+	var full_start: Vector2 = _source_to_local(
+		Vector2(complete_segment.x, complete_segment.y), image_rect, source_size
+	)
+	var full_end: Vector2 = _source_to_local(
+		Vector2(complete_segment.z, complete_segment.w), image_rect, source_size
+	)
+	# This thin baseline is a *hypothesis* connecting inferred corners, not confirmed evidence.
+	draw_line(full_start, full_end, FULL_SPAN_INFERRED_COLOR, 1.0)
+	for band in span["bands"]:
+		var segment: Vector4 = band["source_segment"]
+		var start_point: Vector2 = _source_to_local(
+			Vector2(segment.x, segment.y), image_rect, source_size
+		) + offset
+		var end_point: Vector2 = _source_to_local(
+			Vector2(segment.z, segment.w), image_rect, source_size
+		) + offset
+		match int(band["status"]):
+			1:
+				draw_dashed_line(start_point, end_point, BOUNDS_SHADOW_COLOR, 4.5, 5.0)
+				draw_dashed_line(start_point, end_point, TRANSITION_HYPOTHESIS_COLOR, 2.5, 5.0)
+			-1:
+				draw_dashed_line(start_point, end_point, FULL_SPAN_CONTRADICTED_COLOR, 2.0, 4.0)
+			_:
+				# Sparse evidence remains pale and dotted, never promoted to measured support.
+				draw_dashed_line(start_point, end_point, FULL_SPAN_INFERRED_COLOR, 1.5, 2.5)
+
+
+## Offsets only the presentation marker, never the measured grid-line coordinate.
+func _transition_marker_offset(side: int) -> Vector2:
+	match side:
+		0:
+			return Vector2(-TRANSITION_MARKER_OFFSET_PX, 0.0)
+		1:
+			return Vector2(TRANSITION_MARKER_OFFSET_PX, 0.0)
+		2:
+			return Vector2(0.0, -TRANSITION_MARKER_OFFSET_PX)
+		3:
+			return Vector2(0.0, TRANSITION_MARKER_OFFSET_PX)
+	return Vector2.ZERO
 
 
 ## Draws a high-contrast dashed outline for an unconfirmed playable-square candidate.

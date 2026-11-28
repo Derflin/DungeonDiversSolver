@@ -242,6 +242,7 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	
 	# Report detected transition indices independently from the selected square.
 	result.status_message += "\n" + _format_transition_summary(result)
+	result.status_message += "\n" + _format_full_transition_span_summary(result)
 	
 	if _dim_red_detector != null:
 		result.status_message += "\nTentative dim-red grid lines (diagnostic only): %d raw; %d coherent." % [
@@ -320,6 +321,47 @@ func _format_transition_summary(result: ScreenshotGridResult) -> String:
 	
 	return "Transitions (visible-grid line, heuristic score): %s | %s\n%s | %s" % [
 		entries[0], entries[1], entries[2], entries[3],
+	]
+
+
+## Reports full corner-to-corner support separately from partial transition-window scores.
+func _format_full_transition_span_summary(result: ScreenshotGridResult) -> String:
+	if result.transition_full_span_evidence.is_empty():
+		return "Transition full spans: unavailable (perpendicular transition pairs missing or diagnostic disabled)."
+
+	var labels: PackedStringArray = PackedStringArray(["L", "R", "T", "B"])
+	var entries: PackedStringArray = PackedStringArray()
+	for side in range(4):
+		var match_span: Dictionary = {}
+		for span in result.transition_full_span_evidence:
+			if int(span["side"]) == side:
+				match_span = span
+				break
+		if match_span.is_empty():
+			entries.append("%s: n/a" % labels[side])
+		else:
+			var provisional: String = "*" if bool(match_span["provisional"]) else ""
+			entries.append("%s: %d/%d supported, %d contradicted%s" % [
+				labels[side], int(match_span["supported_bands"]),
+				int(match_span["total_bands"]), int(match_span["contradicted_bands"]),
+				provisional,
+			])
+
+	var geometry_note: String = "Geometry: incomplete"
+	var geometry: Dictionary = result.transition_span_geometry
+	if bool(geometry.get("has_four_sides", false)):
+		if bool(geometry.get("valid", false)):
+			geometry_note = "Geometry: %d x %d cells%s%s; corners %d/4 supported (%d contradicted); unconfirmed" % [
+				int(geometry["width_cells"]), int(geometry["height_cells"]),
+				" square" if bool(geometry["square"]) else " rectangle",
+				", provisional side" if bool(geometry["provisional"]) else "",
+				int(geometry.get("corners_supported", 0)),
+				int(geometry.get("corners_contradicted", 0)),
+			]
+		else:
+			geometry_note = "Geometry: inconsistent rank-one edge ordering"
+	return "Transition full spans (observed/total; coherent contradictions): %s | %s\n%s | %s. %s. *Visible-grid edge." % [
+		entries[0], entries[1], entries[2], entries[3], geometry_note,
 	]
 
 #endregion

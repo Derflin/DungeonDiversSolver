@@ -42,6 +42,12 @@ const TENTATIVE_RED_SCORE_SCALE: float = 0.24
 const MAX_AMBER_CONFLICT_WARM_DISCOUNT: float = 0.22
 const AMBER_CONFLICT_SCORE_SCALE: float = 0.30
 
+# Diagnostic-only whole-edge validation; does not affect hypothesis rankings.
+const ENABLE_FULL_SPAN_VALIDATION: bool = true
+const FULL_SPAN_OUTSIDE_WARM_THRESHOLD: float = 0.35
+const FULL_SPAN_OUTSIDE_WARM_RED_RATIO: float = 1.20
+const FULL_SPAN_MIN_CONTRADICTION_RUN: int = 3
+
 const PROCESS_LINES_BATCH: int = 5
 
 # The visible-grid edge has no outward perpendicular samples, so require a coherent
@@ -67,6 +73,8 @@ func analyze(result: ScreenshotGridResult) -> bool:
 	if result == null or not result.has_grid_geometry:
 		return true
 	result.boundary_hypotheses.clear()
+	result.transition_full_span_evidence.clear()
+	result.transition_span_geometry.clear()
 	result.transition_dim_red_used_count = 0
 	result.transition_warm_conflicts_discounted_count = 0
 	result.transition_dim_red_weight_sum = 0.0
@@ -138,6 +146,11 @@ func analyze(result: ScreenshotGridResult) -> bool:
 				float(hypothesis["paired_coverage"])
 			])
 	
+	# Compare each rank-one line with the *whole* span bounded by the independently
+	# detected perpendicular sides. Keep the original selected windows unchanged.
+	if ENABLE_FULL_SPAN_VALIDATION:
+		_analyze_full_transition_spans(result, weights, columns, rows)
+	
 	# Results are diagnostic-only until a separate square fitter checks all four sides.
 	print_verbose("Screenshot boundary transition hypotheses: %d" % result.boundary_hypotheses.size())
 	return true
@@ -151,6 +164,212 @@ func request_cancel() -> void:
 ## Sorts supported hypotheses from strongest to weakest for diagnostic display.
 func _is_stronger_hypothesis(a: Dictionary, b: Dictionary) -> bool:
 	return float(a["score"]) > float(b["score"])
+
+
+## Measures full candidate edges without extending their directly observed evidence.
+## The perpendicular rank-one hypotheses provide possible endpoints, not proof of corners.
+func _analyze_full_transition_spans(
+	result: ScreenshotGridResult, weights: Dictionary, columns: int, rows: int
+) -> void:
+	var selected: Array[Dictionary] = [{}, {}, {}, {}]
+	for hypothesis in result.boundary_hypotheses:
+		if int(hypothesis["rank"]) == 1:
+			var side: int = int(hypothesis["side"])
+			if side >= 0 and side < 4:
+				selected[side] = hypothesis
+
+	# Record the proposed geometry without declaring it playable or confirmed.
+	if not selected[0].is_empty() and not selected[1].is_empty() \
+			and not selected[2].is_empty() and not selected[3].is_empty():
+		var width_cells: int = int(selected[1]["line_index"]) - int(selected[0]["line_index"])
+		var height_cells: int = int(selected[3]["line_index"]) - int(selected[2]["line_index"])
+		result.transition_span_geometry = {
+			"has_four_sides": true,
+			"valid": width_cells > 0 and height_cells > 0,
+			"square": width_cells > 0 and width_cells == height_cells,
+			"width_cells": width_cells,
+			"height_cells": height_cells,
+			"provisional": (
+				bool(selected[0].get("visible_grid_edge", false))
+				or bool(selected[1].get("visible_grid_edge", false))
+				or bool(selected[2].get("visible_grid_edge", false))
+				or bool(selected[3].get("visible_grid_edge", false))
+			),
+		}
+
+	for side in range(4):
+		var hypothesis: Dictionary = selected[side]
+		if hypothesis.is_empty():
+			continue
+		# Vertical edges need both top and bottom; horizontal edges need left and right.
+		var perpendicular_a: int = 2 if side < 2 else 0
+		var perpendicular_b: int = 3 if side < 2 else 1
+		if selected[perpendicular_a].is_empty() or selected[perpendicular_b].is_empty():
+			continue
+		var band_start: int = int(selected[perpendicular_a]["line_index"])
+		var band_end: int = int(selected[perpendicular_b]["line_index"])
+		var band_limit: int = rows - 1 if side < 2 else columns - 1
+		if band_start < 0 or band_end > band_limit or band_start >= band_end:
+			continue
+
+		var validation: Dictionary = _measure_full_transition_span(
+			result, weights, columns, rows, hypothesis, band_start, band_end
+		)
+		result.transition_full_span_evidence.append(validation)
+		print_verbose(
+			"Screenshot full boundary span: side=%d line=%d supported=%d/%d contradictory=%d unknown=%d provisional=%s" % [
+				side, int(hypothesis["line_index"]), int(validation["supported_bands"]),
+				int(validation["total_bands"]), int(validation["contradicted_bands"]),
+				int(validation["unknown_bands"]), str(validation["provisional"]),
+			]
+		)
+
+	# A geometric square still needs support at its four corner-adjacent bands.
+	_evaluate_transition_corners(result)
+
+
+## Checks adjacent bands at all four hypothetical corners without confirming the square.
+func _evaluate_transition_corners(result: ScreenshotGridResult) -> void:
+	if not bool(result.transition_span_geometry.get("valid", false)):
+		return
+	var by_side: Dictionary = {}
+	for span in result.transition_full_span_evidence:
+		by_side[int(span["side"])] = span
+	if by_side.size() != 4:
+		return
+
+	# Corner order: TL, TR, BL, BR. Band indices are relative to each full edge.
+	var corners: Array[Dictionary] = [
+		{"name": "TL", "a": 2, "a_end": false, "b": 0, "b_end": false},
+		{"name": "TR", "a": 2, "a_end": true, "b": 1, "b_end": false},
+		{"name": "BL", "a": 3, "a_end": false, "b": 0, "b_end": true},
+		{"name": "BR", "a": 3, "a_end": true, "b": 1, "b_end": true},
+	]
+	var supported: int = 0
+	var contradicted: int = 0
+	var details: Array[Dictionary] = []
+	for corner in corners:
+		var a_bands: Array = by_side[int(corner["a"])]["bands"]
+		var b_bands: Array = by_side[int(corner["b"])]["bands"]
+		var a_index: int = a_bands.size() - 1 if bool(corner["a_end"]) else 0
+		var b_index: int = b_bands.size() - 1 if bool(corner["b_end"]) else 0
+		var a_status: int = int(a_bands[a_index]["status"])
+		var b_status: int = int(b_bands[b_index]["status"])
+		var status: int = 0
+		if a_status == 1 and b_status == 1:
+			status = 1
+			supported += 1
+		elif a_status == -1 or b_status == -1:
+			status = -1
+			contradicted += 1
+		details.append({"corner": corner["name"], "status": status})
+	result.transition_span_geometry["corners_supported"] = supported
+	result.transition_span_geometry["corners_contradicted"] = contradicted
+	result.transition_span_geometry["corners_uncertain"] = 4 - supported - contradicted
+	result.transition_span_geometry["corner_details"] = details
+
+
+## Classifies each full-edge band as supported (1), uncertain (0), or contradicted (-1).
+## A contradiction requires a *run* of exterior warm observations, not a single pixel.
+func _measure_full_transition_span(
+	result: ScreenshotGridResult, weights: Dictionary, columns: int, rows: int,
+	hypothesis: Dictionary, band_start: int, band_end: int
+) -> Dictionary:
+	var side: int = int(hypothesis["side"])
+	var line_index: int = int(hypothesis["line_index"])
+	var provisional: bool = bool(hypothesis.get("visible_grid_edge", false))
+	var threshold: float = EDGE_PAIR_SUPPORT_THRESHOLD if provisional else PAIR_SUPPORT_THRESHOLD
+	var bands: Array[Dictionary] = []
+	var potential_contradictions := PackedByteArray()
+	var supported_count: int = 0
+	var longest_supported_run: int = 0
+	var supported_run: int = 0
+	var red_sum: float = 0.0
+	var warm_sum: float = 0.0
+
+	for band in range(band_start, band_end):
+		var red_support: float = 0.0
+		var warm_support: float = 0.0
+		var direct_red: float = 0.0
+		var outside_warm: float = 0.0
+		if provisional:
+			# Beyond the visible grid is unobserved; use border red + inward warm only.
+			var edge: Vector2 = _visible_edge_band_evidence(weights, columns, rows, side, band)
+			red_support = edge.x
+			warm_support = edge.y
+			direct_red = edge.x
+		else:
+			var observed: Vector4 = _band_transition_evidence(
+				weights, columns, rows, side, line_index, band
+			)
+			red_support = observed.x
+			warm_support = observed.y
+			direct_red = observed.z
+			outside_warm = observed.w
+
+		var paired: float = minf(red_support, warm_support)
+		var status: int = 1 if paired >= threshold else 0
+		var contradictory: bool = (
+			not provisional and status == 0
+			and outside_warm >= FULL_SPAN_OUTSIDE_WARM_THRESHOLD
+			and outside_warm > FULL_SPAN_OUTSIDE_WARM_RED_RATIO * direct_red
+		)
+		potential_contradictions.append(1 if contradictory else 0)
+		if status == 1:
+			supported_count += 1
+			supported_run += 1
+			longest_supported_run = maxi(longest_supported_run, supported_run)
+		else:
+			supported_run = 0
+		red_sum += red_support
+		warm_sum += warm_support
+		var segment: Vector4 = _make_source_segment(result, side, {
+			"line_index": line_index, "band_start": band, "band_end": band + 1,
+		})
+		bands.append({
+			"band_index": band,
+			"status": status,
+			"source_segment": segment,
+			"red": red_support,
+			"warm": warm_support,
+			"outside_warm": outside_warm,
+		})
+
+	# Isolated outward amber observations are ambiguous, not boundary contradictions.
+	var contradiction_count: int = 0
+	var run_start: int = -1
+	for i in range(potential_contradictions.size() + 1):
+		var active: bool = i < potential_contradictions.size() and potential_contradictions[i] == 1
+		if active and run_start < 0:
+			run_start = i
+		elif not active and run_start >= 0:
+			if i - run_start >= FULL_SPAN_MIN_CONTRADICTION_RUN:
+				for j in range(run_start, i):
+					bands[j]["status"] = -1
+					contradiction_count += 1
+			run_start = -1
+
+	var count: int = band_end - band_start
+	return {
+		"side": side,
+		"line_index": line_index,
+		"band_start": band_start,
+		"band_end": band_end,
+		"total_bands": count,
+		"supported_bands": supported_count,
+		"contradicted_bands": contradiction_count,
+		"unknown_bands": count - supported_count - contradiction_count,
+		"support_ratio": float(supported_count) / float(count),
+		"contradiction_ratio": float(contradiction_count) / float(count),
+		"longest_supported_run": longest_supported_run,
+		"mean_red": red_sum / float(count),
+		"mean_warm": warm_sum / float(count),
+		"provisional": provisional,
+		"bands": bands,
+		"source_segment": _make_source_segment(result, side, {
+			"line_index": line_index, "band_start": band_start, "band_end": band_end,
+		}),
+	}
 
 #endregion
 

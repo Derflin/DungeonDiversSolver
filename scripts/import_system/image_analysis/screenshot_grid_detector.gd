@@ -243,6 +243,7 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	# Report detected transition indices independently from the selected square.
 	result.status_message += "\n" + _format_transition_summary(result)
 	result.status_message += "\n" + _format_full_transition_span_summary(result)
+	result.status_message += "\n" + _format_boundary_aware_square_summary(result)
 	
 	if _dim_red_detector != null:
 		result.status_message += "\nTentative dim-red grid lines (diagnostic only): %d raw; %d coherent." % [
@@ -365,6 +366,38 @@ func _format_full_transition_span_summary(result: ScreenshotGridResult) -> Strin
 	var visible_edge_note: String = " *Visible-grid edge." if bool(geometry.get("provisional", false)) else ""
 	return "Transition full spans (observed/total; coherent contradictions): %s | %s\n%s | %s. %s.%s" % [
 		entries[0], entries[1], entries[2], entries[3], geometry_note, visible_edge_note,
+	]
+
+
+## Compares the selected square with the highest-scoring exhaustive-search candidate.
+## Values are heuristic ranking diagnostics, not calibrated probabilities.
+func _format_boundary_aware_square_summary(result: ScreenshotGridResult) -> String:
+	var baseline: Dictionary = result.square_fit_legacy_candidate
+	var boundary: Dictionary = result.square_fit_boundary_candidate
+	if baseline.is_empty():
+		return "Square comparison: no legacy candidate was available."
+	var legacy_text: String = "legacy %dx%d at (%d,%d), raw %.0f%%" % [
+		int(baseline["cell_count"]), int(baseline["cell_count"]),
+		int(baseline["left"]), int(baseline["top"]),
+		float(baseline["score"]) * 100.0,
+	]
+	if not boundary.has("candidate"):
+		return "Square comparison: %s; boundary alternative unavailable (%s)." % [
+			legacy_text, result.square_fit_selection_note,
+		]
+	return ("Square comparison: %s | transition %dx%d at (%d,%d), raw %.0f%%, "
+		+ "boundary bonus %.0f points, rank %.0f%%, supported %.0f%%, "
+		+ "corners %d/4%s; %s") % [
+		legacy_text,
+		int(boundary["cell_count"]), int(boundary["cell_count"]),
+		int(boundary["left"]), int(boundary["top"]),
+		float(boundary["legacy_score"]) * 100.0,
+		float(boundary["bonus"]) * 100.0,
+		float(boundary["ranking_score"]) * 100.0,
+		float(boundary["support_ratio"]) * 100.0,
+		int(boundary["corners_supported"]),
+		" (provisional edge)" if bool(boundary["provisional"]) else "",
+		result.square_fit_selection_note,
 	]
 
 #endregion

@@ -76,6 +76,13 @@ var candidate_score: float = 0.0
 var candidate_captured_warm_ratio: float = 0.0
 var bounds_rejection_reason: String = ""
 
+# Stores the exhaustive-search candidate and the independently evaluated
+# transition-derived candidate without modifying classified grid observations.
+var square_fit_legacy_candidate: Dictionary = {}
+var square_fit_boundary_candidate: Dictionary = {}
+var square_fit_boundary_selected: bool = false
+var square_fit_selection_note: String = ""
+
 var warnings: PackedStringArray = PackedStringArray()
 
 

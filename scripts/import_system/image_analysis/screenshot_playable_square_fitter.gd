@@ -5,6 +5,18 @@ extends Node
 signal progress_changed(stage: String, completed: int, total: int)
 
 
+# Enables square-candidate ranking using independently detected transition boundaries.
+# When disabled, selection uses only exhaustive image-evidence scoring.
+const ENABLE_BOUNDARY_AWARE_CANDIDATE_SELECTION: bool = true
+const MIN_BOUNDARY_SIDE_SUPPORT_RATIO: float = 0.45
+const MAX_BOUNDARY_CONTRADICTION_RATIO: float = 0.10
+const MAX_BOUNDARY_BASE_SCORE_DEFICIT: float = 0.26
+const MIN_BOUNDARY_RANKING_ADVANTAGE: float = 0.015
+const BOUNDARY_SPAN_BONUS_WEIGHT: float = 0.28
+const BOUNDARY_HYPOTHESIS_BONUS_WEIGHT: float = 0.08
+const BOUNDARY_CORNER_BONUS_WEIGHT: float = 0.04
+const BOUNDARY_PROVISIONAL_PENALTY: float = 0.05
+
 # Toggle for comparing legacy scoring against bounded warm color-quality weighting.
 const APPLY_WARM_COLOR_QUALITY: bool = true
 
@@ -49,6 +61,12 @@ func analyze(result: ScreenshotGridResult) -> bool:
 	result.candidate_captured_warm_ratio = 0.0
 	result.bounds_rejection_reason = ""
 	
+	# Reset candidate-comparison diagnostics before processing a screenshot.
+	result.square_fit_legacy_candidate.clear()
+	result.square_fit_boundary_candidate.clear()
+	result.square_fit_boundary_selected = false
+	result.square_fit_selection_note = ""
+	
 	var column_count: int = result.evidence_vertical_lines_px.size()
 	var row_count: int = result.evidence_horizontal_lines_px.size()
 	var max_size: int = mini(column_count - 1, row_count - 1)
@@ -92,7 +110,44 @@ func analyze(result: ScreenshotGridResult) -> bool:
 		_set_unresolved(result, "No grid-aligned square has enough coherent warm-line evidence to form a candidate.")
 		return true
 	
-	# Always retain the best candidate for diagnostics, even when it is not resolved.
+	# Retain the highest-scoring exhaustive-search candidate as the comparison baseline.
+	# Keep a confirmed candidate unless its own acceptance checks reject it.
+	var legacy_best: Dictionary = best
+	var legacy_rejection: String = _get_rejection_reason(
+		legacy_best, second_best, column_count, row_count
+	)
+	result.square_fit_legacy_candidate = _summarize_square_candidate(legacy_best)
+	
+	if ENABLE_BOUNDARY_AWARE_CANDIDATE_SELECTION:
+		var boundary_evaluation: Dictionary = _evaluate_transition_square(
+			result, evidence_grids, column_count, row_count
+		)
+		result.square_fit_boundary_candidate = boundary_evaluation
+		if boundary_evaluation.has("candidate"):
+			var suggested: Dictionary = boundary_evaluation["candidate"]
+			var is_same: bool = _same_square(suggested, legacy_best)
+			var ranking_score: float = float(boundary_evaluation["ranking_score"])
+			var legacy_score: float = float(legacy_best["score"])
+			var base_deficit: float = legacy_score - float(suggested["score"])
+			if is_same:
+				result.square_fit_selection_note = "Green boundaries agree with the legacy square."
+			elif legacy_rejection.is_empty():
+				result.square_fit_selection_note = "Kept the already confirmed legacy square."
+			elif base_deficit > MAX_BOUNDARY_BASE_SCORE_DEFICIT:
+				result.square_fit_selection_note = "Boundary square has too little original image evidence."
+			elif ranking_score < legacy_score + MIN_BOUNDARY_RANKING_ADVANTAGE:
+				result.square_fit_selection_note = "Legacy square still ranks higher after boundary support."
+			else:
+				# Select a better-supported alternative for preview without confirming its bounds.
+				best = suggested
+				result.square_fit_boundary_selected = true
+				result.square_fit_selection_note = "Selected transition-derived square provisionally."
+		else:
+			result.square_fit_selection_note = str(boundary_evaluation.get("reason", "No usable boundary square."))
+	else:
+		result.square_fit_selection_note = "Boundary-aware selection disabled."
+	
+	# Store the selected candidate geometry and evidence even if confirmation fails.
 	var left: int = int(best["left"])
 	var top: int = int(best["top"])
 	var cell_count: int = int(best["cell_count"])
@@ -118,7 +173,18 @@ func analyze(result: ScreenshotGridResult) -> bool:
 		float(best["coherent_outside_warm_coverage"])
 	])
 	
-	# Require independent boundary visibility, strong coverage, and a unique best fit.
+	# A boundary-derived candidate remains unconfirmed until acceptance checks pass.
+	# Visible-grid edges can lack observable evidence beyond the proposed boundary.
+	if result.square_fit_boundary_selected:
+		var candidate_info: Dictionary = result.square_fit_boundary_candidate
+		var provisional_note: String = " (visible-grid side is provisional)" if bool(candidate_info.get("provisional", false)) else ""
+		_set_unresolved(
+			result,
+			"Transition-derived square preferred for inspection%s; confirmation requires a separate acceptance check." % provisional_note
+		)
+		return true
+	
+	# Apply the exhaustive-search confirmation rules and runner-up score margin.
 	var rejection_reason: String = _get_rejection_reason(
 		best, second_best, column_count, row_count
 	)
@@ -144,6 +210,129 @@ func analyze(result: ScreenshotGridResult) -> bool:
 ## Requests cancellation at the next candidate-evaluation checkpoint.
 func request_cancel() -> void:
 	_cancel_requested = true
+
+#endregion
+
+
+#region Boundary-Aware Candidate Comparison
+
+## Summarizes a square candidate's grid position, dimensions, and image-evidence score.
+func _summarize_square_candidate(candidate: Dictionary) -> Dictionary:
+	return {
+		"left": int(candidate["left"]),
+		"top": int(candidate["top"]),
+		"cell_count": int(candidate["cell_count"]),
+		"score": float(candidate["score"]),
+	}
+
+
+## Compares exact visible-grid origins and sizes, not floating-point pixel rectangles.
+func _same_square(a: Dictionary, b: Dictionary) -> bool:
+	return (
+		int(a["left"]) == int(b["left"])
+		and int(a["top"]) == int(b["top"])
+		and int(a["cell_count"]) == int(b["cell_count"])
+	)
+
+
+## Scores the square implied by four independently detected transition positions.
+## Rejects inconsistent or unsupported geometry without deleting any observations.
+func _evaluate_transition_square(
+	result: ScreenshotGridResult, weights: Dictionary,
+	column_count: int, row_count: int
+) -> Dictionary:
+	var geometry: Dictionary = result.transition_span_geometry
+	if not bool(geometry.get("has_four_sides", false)) or not bool(geometry.get("valid", false)):
+		return {"reason": "Four usable transition sides are unavailable."}
+	if not bool(geometry.get("square", false)):
+		return {"reason": "Independent transitions do not form a square."}
+	
+	# Side order: left, right, top, bottom; use only rank-one hypotheses.
+	var positions := PackedInt32Array([-1, -1, -1, -1])
+	var hypothesis_score_total: float = 0.0
+	var hypothesis_count: int = 0
+	for hypothesis in result.boundary_hypotheses:
+		if int(hypothesis.get("rank", -1)) != 1:
+			continue
+		var side: int = int(hypothesis["side"])
+		if side < 0 or side >= 4 or positions[side] >= 0:
+			continue
+		positions[side] = int(hypothesis["line_index"])
+		hypothesis_score_total += clampf(float(hypothesis["score"]), 0.0, 1.0)
+		hypothesis_count += 1
+	if hypothesis_count != 4:
+		return {"reason": "Incomplete rank-one boundary hypotheses."}
+	
+	var left: int = positions[0]
+	var right: int = positions[1]
+	var top: int = positions[2]
+	var bottom: int = positions[3]
+	var cell_count: int = right - left
+	if cell_count < MIN_SQUARE_SIZE_CELLS or cell_count != bottom - top:
+		return {"reason": "Rank-one boundaries do not define a valid square."}
+	if left < 0 or top < 0 or right >= column_count or bottom >= row_count:
+		return {"reason": "Transition-derived square exceeds the visible grid."}
+	if cell_count != int(geometry["width_cells"]) or cell_count != int(geometry["height_cells"]):
+		return {"reason": "Full-span geometry disagrees with transition positions."}
+	
+	# Each edge must be measured between the same four proposed corners.
+	var side_seen := PackedByteArray([0, 0, 0, 0])
+	var supported_total: int = 0
+	var bands_total: int = 0
+	var contradicted_total: int = 0
+	for span in result.transition_full_span_evidence:
+		var side: int = int(span["side"])
+		if side < 0 or side >= 4 or side_seen[side] == 1:
+			continue
+		if int(span["line_index"]) != positions[side]:
+			continue
+		if int(span["total_bands"]) != cell_count:
+			continue
+		var supported: int = int(span["supported_bands"])
+		var contradicted: int = int(span["contradicted_bands"])
+		var support_ratio: float = float(supported) / float(cell_count)
+		if support_ratio < MIN_BOUNDARY_SIDE_SUPPORT_RATIO:
+			return {"reason": "A transition-derived side lacks sufficient observed support."}
+		if float(contradicted) / float(cell_count) > MAX_BOUNDARY_CONTRADICTION_RATIO:
+			return {"reason": "A transition-derived side has coherent contradictory evidence."}
+		side_seen[side] = 1
+		supported_total += supported
+		contradicted_total += contradicted
+		bands_total += cell_count
+	for seen in side_seen:
+		if seen == 0:
+			return {"reason": "Missing a matching corner-to-corner transition span."}
+	
+	# Require the candidate to satisfy the image-evidence checks for a playable square.
+	var square: Dictionary = _evaluate_candidate(
+		weights, column_count, row_count, left, top, cell_count
+	)
+	if square.is_empty():
+		return {"reason": "Boundary square fails the original warm-evidence candidate gates."}
+	
+	var support_ratio: float = float(supported_total) / float(bands_total)
+	var corner_ratio: float = clampf(float(geometry.get("corners_supported", 0)) / 4.0, 0.0, 1.0)
+	var provisional: bool = bool(geometry.get("provisional", false))
+	var bonus: float = (
+		BOUNDARY_SPAN_BONUS_WEIGHT * support_ratio
+		+ BOUNDARY_HYPOTHESIS_BONUS_WEIGHT * (hypothesis_score_total / 4.0)
+		+ BOUNDARY_CORNER_BONUS_WEIGHT * corner_ratio
+		- (BOUNDARY_PROVISIONAL_PENALTY if provisional else 0.0)
+	)
+	# Use transition support to rank candidates without changing confirmation status.
+	return {
+		"candidate": square,
+		"left": left,
+		"top": top,
+		"cell_count": cell_count,
+		"legacy_score": float(square["score"]),
+		"bonus": maxf(0.0, bonus),
+		"ranking_score": float(square["score"]) + maxf(0.0, bonus),
+		"support_ratio": support_ratio,
+		"contradicted_bands": contradicted_total,
+		"corners_supported": int(geometry.get("corners_supported", 0)),
+		"provisional": provisional,
+	}
 
 #endregion
 

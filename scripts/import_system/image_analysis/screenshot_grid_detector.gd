@@ -244,6 +244,8 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	result.status_message += "\n" + _format_transition_summary(result)
 	result.status_message += "\n" + _format_full_transition_span_summary(result)
 	result.status_message += "\n" + _format_boundary_aware_square_summary(result)
+	if not result.square_fit_confirmation_note.is_empty():
+		result.status_message += "\nSquare confirmation: " + result.square_fit_confirmation_note
 	
 	if _dim_red_detector != null:
 		result.status_message += "\nTentative dim-red grid lines (diagnostic only): %d raw; %d coherent." % [

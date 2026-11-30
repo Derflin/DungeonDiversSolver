@@ -83,6 +83,9 @@ var square_fit_boundary_candidate: Dictionary = {}
 var square_fit_boundary_selected: bool = false
 var square_fit_selection_note: String = ""
 
+# Explains whether the selected candidate passed the final acceptance checks.
+var square_fit_confirmation_note: String = ""
+
 var warnings: PackedStringArray = PackedStringArray()
 
 

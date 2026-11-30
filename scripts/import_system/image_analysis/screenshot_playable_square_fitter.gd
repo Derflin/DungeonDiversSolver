@@ -17,6 +17,20 @@ const BOUNDARY_HYPOTHESIS_BONUS_WEIGHT: float = 0.08
 const BOUNDARY_CORNER_BONUS_WEIGHT: float = 0.04
 const BOUNDARY_PROVISIONAL_PENALTY: float = 0.05
 
+# Enables conservative confirmation for selected squares derived from transition boundaries.
+# Existing exhaustive-search confirmation rules remain unchanged.
+const ENABLE_TRANSITION_CANDIDATE_CONFIRMATION: bool = true
+const MIN_TRANSITION_CONFIRMATION_RAW_SCORE: float = 0.60
+const MIN_TRANSITION_CONFIRMATION_TOTAL_SUPPORT: float = 0.80
+const MIN_TRANSITION_CONFIRMATION_SIDE_SUPPORT: float = 0.65
+const MIN_TRANSITION_CONFIRMATION_HYPOTHESIS_SCORE: float = 0.75
+const MIN_TRANSITION_CONFIRMATION_CORNERS: int = 2
+const MIN_TRANSITION_CONFIRMATION_INTERIOR_WARM: float = 0.28
+const MIN_TRANSITION_CONFIRMATION_SIDE_RED: float = 0.15
+const MAX_TRANSITION_CONFIRMATION_OUTSIDE_WARM: float = 0.20
+const MAX_TRANSITION_CONFIRMATION_RAW_DEFICIT: float = 0.03
+const MIN_TRANSITION_CONFIRMATION_RANK_ADVANTAGE: float = 0.15
+
 # Toggle for comparing legacy scoring against bounded warm color-quality weighting.
 const APPLY_WARM_COLOR_QUALITY: bool = true
 
@@ -66,6 +80,7 @@ func analyze(result: ScreenshotGridResult) -> bool:
 	result.square_fit_boundary_candidate.clear()
 	result.square_fit_boundary_selected = false
 	result.square_fit_selection_note = ""
+	result.square_fit_confirmation_note = ""
 	
 	var column_count: int = result.evidence_vertical_lines_px.size()
 	var row_count: int = result.evidence_horizontal_lines_px.size()
@@ -173,24 +188,29 @@ func analyze(result: ScreenshotGridResult) -> bool:
 		float(best["coherent_outside_warm_coverage"])
 	])
 	
-	# A boundary-derived candidate remains unconfirmed until acceptance checks pass.
-	# Visible-grid edges can lack observable evidence beyond the proposed boundary.
+	# Evaluate confirmation separately from candidate selection and ranking.
+	var rejection_reason: String = ""
 	if result.square_fit_boundary_selected:
-		var candidate_info: Dictionary = result.square_fit_boundary_candidate
-		var provisional_note: String = " (visible-grid side is provisional)" if bool(candidate_info.get("provisional", false)) else ""
-		_set_unresolved(
-			result,
-			"Transition-derived square preferred for inspection%s; confirmation requires a separate acceptance check." % provisional_note
+		if ENABLE_TRANSITION_CANDIDATE_CONFIRMATION:
+			rejection_reason = _get_transition_confirmation_rejection_reason(
+				result, best, legacy_best, column_count, row_count
+			)
+		else:
+			rejection_reason = "Transition-derived square requires separate confirmation."
+	else:
+		# Preserve the established exhaustive-search confirmation rules.
+		rejection_reason = _get_rejection_reason(
+			best, second_best, column_count, row_count
 		)
-		return true
-	
-	# Apply the exhaustive-search confirmation rules and runner-up score margin.
-	var rejection_reason: String = _get_rejection_reason(
-		best, second_best, column_count, row_count
-	)
 	if not rejection_reason.is_empty():
+		result.square_fit_confirmation_note = rejection_reason
 		_set_unresolved(result, rejection_reason)
 		return true
+	result.square_fit_confirmation_note = (
+		"Confirmed from matching image and transition evidence."
+		if result.square_fit_boundary_selected
+		else "Confirmed using exhaustive image-evidence checks."
+	)
 	
 	result.has_playable_bounds = true
 	result.playable_bounds_px = result.candidate_playable_bounds_px
@@ -280,6 +300,7 @@ func _evaluate_transition_square(
 	var supported_total: int = 0
 	var bands_total: int = 0
 	var contradicted_total: int = 0
+	var minimum_side_support_ratio: float = 1.0
 	for span in result.transition_full_span_evidence:
 		var side: int = int(span["side"])
 		if side < 0 or side >= 4 or side_seen[side] == 1:
@@ -296,6 +317,7 @@ func _evaluate_transition_square(
 		if float(contradicted) / float(cell_count) > MAX_BOUNDARY_CONTRADICTION_RATIO:
 			return {"reason": "A transition-derived side has coherent contradictory evidence."}
 		side_seen[side] = 1
+		minimum_side_support_ratio = minf(minimum_side_support_ratio, support_ratio)
 		supported_total += supported
 		contradicted_total += contradicted
 		bands_total += cell_count
@@ -329,10 +351,63 @@ func _evaluate_transition_square(
 		"bonus": maxf(0.0, bonus),
 		"ranking_score": float(square["score"]) + maxf(0.0, bonus),
 		"support_ratio": support_ratio,
+		"minimum_side_support_ratio": minimum_side_support_ratio,
+		"hypothesis_mean_score": hypothesis_score_total / 4.0,
 		"contradicted_bands": contradicted_total,
 		"corners_supported": int(geometry.get("corners_supported", 0)),
 		"provisional": provisional,
 	}
+
+
+## Returns the first unmet condition for confirming a selected transition-derived square.
+## Independent transition support reinforces image evidence but never replaces visibility checks.
+func _get_transition_confirmation_rejection_reason(
+	result: ScreenshotGridResult, selected: Dictionary, legacy_best: Dictionary,
+	column_count: int, row_count: int
+) -> String:
+	var boundary: Dictionary = result.square_fit_boundary_candidate
+	if not boundary.has("candidate"):
+		return "Independent transition geometry is unavailable for confirmation."
+	if bool(boundary.get("provisional", true)):
+		return "A proposed boundary reaches the visible-grid edge; manual verification is required."
+	
+	# An edge without observable grid cells beyond it cannot establish complete map bounds.
+	var left: int = int(selected["left"])
+	var top: int = int(selected["top"])
+	var right: int = left + int(selected["cell_count"])
+	var bottom: int = top + int(selected["cell_count"])
+	if left <= 0 or top <= 0 or right >= column_count - 1 or bottom >= row_count - 1:
+		return "The selected square lacks visible exterior grid cells on at least one side."
+	
+	if float(selected["score"]) < MIN_TRANSITION_CONFIRMATION_RAW_SCORE:
+		return "Original image evidence remains too weak to confirm the transition-derived square."
+	if float(selected["interior_warm_coverage"]) < MIN_TRANSITION_CONFIRMATION_INTERIOR_WARM:
+		return "The proposed playable interior lacks sufficient warm-grid evidence."
+	if float(selected["minimum_side_red_coverage"]) < MIN_TRANSITION_CONFIRMATION_SIDE_RED:
+		return "One side lacks sufficient directly classified red-line evidence."
+	if float(selected["outside_warm_coverage"]) > MAX_TRANSITION_CONFIRMATION_OUTSIDE_WARM:
+		return "Warm-grid observations outside the proposed square remain too strong."
+	
+	# Validate the complete four-sided boundary, not only its strongest supporting window.
+	if float(boundary.get("support_ratio", 0.0)) < MIN_TRANSITION_CONFIRMATION_TOTAL_SUPPORT:
+		return "Complete-boundary transition support is insufficient for confirmation."
+	if float(boundary.get("minimum_side_support_ratio", 0.0)) < MIN_TRANSITION_CONFIRMATION_SIDE_SUPPORT:
+		return "At least one full boundary side has insufficient measured support."
+	if float(boundary.get("hypothesis_mean_score", 0.0)) < MIN_TRANSITION_CONFIRMATION_HYPOTHESIS_SCORE:
+		return "The independent boundary hypotheses are not sufficiently consistent."
+	if int(boundary.get("contradicted_bands", 0)) > 0:
+		return "A proposed boundary contains coherent contradictory observations."
+	if int(result.transition_span_geometry.get("corners_contradicted", 0)) > 0:
+		return "Contradictory evidence is present near a proposed corner."
+	if int(boundary.get("corners_supported", 0)) < MIN_TRANSITION_CONFIRMATION_CORNERS:
+		return "Too few corners have independently supported neighboring segments."
+	
+	# A large original-evidence deficit cannot be overcome by a weighted boundary bonus.
+	if float(legacy_best["score"]) - float(selected["score"]) > MAX_TRANSITION_CONFIRMATION_RAW_DEFICIT:
+		return "Another square is appreciably stronger in the original image evidence."
+	if float(boundary.get("ranking_score", 0.0)) - float(legacy_best["score"]) < MIN_TRANSITION_CONFIRMATION_RANK_ADVANTAGE:
+		return "The transition-derived square is not sufficiently distinct from its strongest alternative."
+	return ""
 
 #endregion
 

@@ -7,6 +7,7 @@ signal review_cancelled()
 
 
 const MIN_PLAYABLE_SIZE_CELLS: int = 5
+const MAX_PLAYABLE_SIZE_CELLS: int = 99
 const MAX_SCROLL_HEIGHT: float = 560.0
 const MAX_SCROLL_VIEWPORT_RATIO: float = 0.50
 
@@ -14,6 +15,7 @@ const MAX_SCROLL_VIEWPORT_RATIO: float = 0.50
 var _result: ScreenshotGridResult = null
 var _candidates: Array[Dictionary] = []
 var _manual_option_index: int = -1
+var _preferred_inferred_index: int = -1
 var _updating_fields: bool = false
 var _draft_source: String = "manual"
 var _selected_candidate_provisional: bool = false
@@ -75,6 +77,8 @@ func open_for_result(
 		return
 	_result = result
 	_candidates = result.square_fit_review_candidates.duplicate(true)
+	_preferred_inferred_index = -1
+	_add_inferred_review_candidates()
 	_draft_source = "manual"
 	_selected_candidate_provisional = false
 	_validated_bounds = Rect2()
@@ -90,7 +94,9 @@ func open_for_result(
 			_select_manual_option()
 			_draft_source = "manual"
 	else:
-		var selected_index: int = _find_selected_candidate()
+		var selected_index: int = _preferred_inferred_index
+		if selected_index < 0:
+			selected_index = _find_selected_candidate()
 		if selected_index >= 0:
 			_select_candidate(selected_index)
 		elif not _candidates.is_empty():
@@ -123,6 +129,54 @@ func is_review_open() -> bool:
 
 #region Candidate Controls
 
+## Adds inferred logical squares without marking them as automatic detector selections.
+func _add_inferred_review_candidates() -> void:
+	# A confirmed complete square remains the default; tentative inference is optional.
+	if _result.has_playable_bounds:
+		return
+	var three_edge: Dictionary = _result.three_edge_inference
+	if bool(three_edge.get("available", false)) and not bool(three_edge.get("fully_measured", true)):
+		_preferred_inferred_index = _append_inferred_candidate(three_edge, "three_edge_inference")
+	var two_edge: Dictionary = _result.two_edge_inference
+	if bool(two_edge.get("available", false)):
+		var two_edge_index: int = _append_inferred_candidate(two_edge, "two_edge_inference")
+		if _preferred_inferred_index < 0:
+			_preferred_inferred_index = two_edge_index
+
+
+## Adds one inferred proposal, merging descriptions if its geometry already exists.
+func _append_inferred_candidate(inference: Dictionary, source_name: String) -> int:
+	var left: int = int(inference["left"])
+	var top: int = int(inference["top"])
+	var count: int = int(inference["cell_count"])
+	if not bool(ScreenshotGridBoundsGeometry.validate(_result, left, top, count).get("valid", false)):
+		return -1
+	for i in range(_candidates.size()):
+		var candidate: Dictionary = _candidates[i]
+		if int(candidate["left"]) != left or int(candidate["top"]) != top \
+				or int(candidate["cell_count"]) != count:
+			continue
+		var existing_sources: PackedStringArray = candidate.get("sources", PackedStringArray())
+		if not existing_sources.has(source_name):
+			existing_sources.append(source_name)
+		candidate["sources"] = existing_sources
+		candidate["provisional"] = true
+		candidate["requires_manual_alignment"] = bool(inference.get("requires_manual_alignment", false))
+		_candidates[i] = candidate
+		return i
+	_candidates.append({
+		"left": left,
+		"top": top,
+		"cell_count": count,
+		"sources": PackedStringArray([source_name]),
+		"selected": false,
+		"provisional": true,
+		"requires_manual_alignment": bool(inference.get("requires_manual_alignment", false)),
+		"placement_source": str(inference.get("placement_source", "")),
+	})
+	return _candidates.size() - 1
+
+
 ## Creates one choice for each distinct candidate and a manual-entry option.
 func _populate_candidates() -> void:
 	candidate_selector.clear()
@@ -135,26 +189,32 @@ func _populate_candidates() -> void:
 		]
 		if bool(candidate.get("selected", false)):
 			label += " (suggested)"
-		if bool(candidate.get("provisional", false)):
+		if bool(candidate.get("requires_manual_alignment", false)):
+			var placement: String = str(candidate.get("placement_source", "centered")).replace("_", " ")
+			label += " (position unverified; %s)" % placement
+		elif bool(candidate.get("provisional", false)):
 			label += " (provisional)"
 		candidate_selector.add_item(label)
 	_manual_option_index = _candidates.size()
 	candidate_selector.add_item("Custom grid-aligned bounds")
 
 
-## Restricts integer fields to the measurable grid without assuming a map origin.
+## Permits negative grid origins while bounding controls to squares with potential overlap.
 func _configure_field_limits() -> void:
 	var x_count: int = _result.evidence_vertical_lines_px.size()
 	var y_count: int = _result.evidence_horizontal_lines_px.size()
 	for spin in [origin_x_spin, origin_y_spin, size_spin]:
 		spin.step = 1.0
 		spin.rounded = true
-	origin_x_spin.min_value = 0.0
-	origin_y_spin.min_value = 0.0
-	origin_x_spin.max_value = float(maxi(0, x_count - 1))
-	origin_y_spin.max_value = float(maxi(0, y_count - 1))
+
+	# With at most MAX_PLAYABLE_SIZE_CELLS, a more negative start cannot overlap.
+	# A start past the last full measured cell cannot overlap regardless of size.
+	origin_x_spin.min_value = float(1 - MAX_PLAYABLE_SIZE_CELLS)
+	origin_y_spin.min_value = float(1 - MAX_PLAYABLE_SIZE_CELLS)
+	origin_x_spin.max_value = float(maxi(0, x_count - 2))
+	origin_y_spin.max_value = float(maxi(0, y_count - 2))
 	size_spin.min_value = float(MIN_PLAYABLE_SIZE_CELLS)
-	size_spin.max_value = float(maxi(MIN_PLAYABLE_SIZE_CELLS, mini(x_count, y_count) - 1))
+	size_spin.max_value = float(MAX_PLAYABLE_SIZE_CELLS)
 
 
 ## Finds the alternative currently preferred by the image-analysis pipeline.
@@ -225,50 +285,38 @@ func _on_field_changed(_value: float) -> void:
 
 #region Validation and Acceptance
 
-## Validates square geometry against measured grid lines and original image coordinates.
+## Validates a complete logical square, including its visible measured-cell intersection.
 func _validate_draft() -> Dictionary:
-	if _result == null or not _result.has_valid_source() or not _result.has_grid_geometry:
-		return {"valid": false, "message": "Grid geometry is not available for calibration."}
-	var x_lines: PackedFloat32Array = _result.evidence_vertical_lines_px
-	var y_lines: PackedFloat32Array = _result.evidence_horizontal_lines_px
 	var left: int = roundi(origin_x_spin.value)
 	var top: int = roundi(origin_y_spin.value)
-	var count: int = roundi(size_spin.value)
-	if count < MIN_PLAYABLE_SIZE_CELLS or left < 0 or top < 0:
-		return {"valid": false, "message": "Enter nonnegative grid coordinates and a valid square size."}
-	if left + count >= x_lines.size() or top + count >= y_lines.size():
-		return {"valid": false, "message": "The chosen square extends beyond the detected screenshot grid. Cropped or missing edges cannot be confirmed in this view."}
+	var cell_count: int = roundi(size_spin.value)
+	var geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(_result, left, top, cell_count)
+	if not bool(geometry.get("valid", false)):
+		return geometry
 
-	var source_left: float = float(x_lines[left])
-	var source_top: float = float(y_lines[top])
-	var source_right: float = float(x_lines[left + count])
-	var source_bottom: float = float(y_lines[top + count])
-	var bounds := Rect2(
-		Vector2(source_left, source_top),
-		Vector2(source_right - source_left, source_bottom - source_top),
+	var geometry_provisional: bool = bool(geometry.get("provisional", false))
+	var is_provisional: bool = (
+		geometry_provisional
+		or _selected_candidate_provisional or not _result.has_playable_bounds
 	)
-	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
-		return {"valid": false, "message": "The measured grid lines do not form a valid rectangle."}
-	if bounds.position.x < 0.0 or bounds.position.y < 0.0 or bounds.end.x > float(_result.source_size.x) + 1.0 or bounds.end.y > float(_result.source_size.y) + 1.0:
-		return {"valid": false, "message": "The proposed bounds extend outside the source image."}
-
-	var reaches_grid_limit: bool = (
-		left == 0 or top == 0
-		or left + count == x_lines.size() - 1
-		or top + count == y_lines.size() - 1
-	)
-	var is_provisional: bool = reaches_grid_limit or _selected_candidate_provisional
-	var status_message: String = "Grid-aligned bounds are valid. Confirm Bounds accepts these coordinates."
-	if reaches_grid_limit:
-		status_message = "This square touches the edge of the measured grid. Check that the yellow outline matches the playable map before confirming."
-	elif _selected_candidate_provisional:
-		status_message = "The detector could not confirm this candidate. Check that the yellow outline matches the playable map before confirming."
-	return {
-		"valid": true,
-		"bounds": bounds,
-		"provisional": is_provisional,
-		"message": status_message,
-	}
+	geometry["provisional"] = is_provisional
+	if _draft_source.contains("two_edge_inference"):
+		geometry["message"] = (
+			"Two observed opposite edges determine the map size, not its position. "
+			+ "Adjust the suggested offset if needed; %d measured cells overlap. "
+			+ "Confirm Bounds accepts the complete logical square."
+		) % int(geometry["visible_cell_count"])
+	elif _draft_source.contains("three_edge_inference"):
+		geometry["message"] = (
+			"Three observed edges imply an offscreen fourth boundary; "
+			+ "verify the full square before confirming."
+		)
+	elif is_provisional and not geometry_provisional:
+		geometry["message"] = (
+			"The automatic analysis did not confirm these coordinates. "
+			+ "Check the proposed square before accepting it."
+		)
+	return geometry
 
 
 ## Refreshes the live outline and prevents acceptance of invalid or unacknowledged bounds.
@@ -288,22 +336,17 @@ func _refresh_draft() -> void:
 	# Provisional bounds are accepted by the Confirm Bounds action itself.
 	confirm_button.disabled = not is_valid
 
-	# Retain the original selected candidate as a visual reference when edited bounds differ.
+	# The dashed reference remains the original detector choice, not a user draft.
 	var reference: Rect2 = Rect2()
 	var show_reference: bool = false
-	for candidate in _candidates:
+	for candidate in _result.square_fit_review_candidates:
 		if not bool(candidate.get("selected", false)):
 			continue
-		var left: int = int(candidate["left"])
-		var top: int = int(candidate["top"])
-		var count: int = int(candidate["cell_count"])
-		var x_lines: PackedFloat32Array = _result.evidence_vertical_lines_px
-		var y_lines: PackedFloat32Array = _result.evidence_horizontal_lines_px
-		if left >= 0 and top >= 0 and left + count < x_lines.size() and top + count < y_lines.size():
-			reference = Rect2(
-				Vector2(x_lines[left], y_lines[top]),
-				Vector2(x_lines[left + count] - x_lines[left], y_lines[top + count] - y_lines[top]),
-			)
+		var reference_geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(
+			_result, int(candidate["left"]), int(candidate["top"]), int(candidate["cell_count"])
+		)
+		if bool(reference_geometry.get("valid", false)):
+			reference = reference_geometry["bounds"]
 			show_reference = true
 		break
 	bounds_overlay.set_bounds(_validated_bounds, reference, show_reference)
@@ -321,6 +364,11 @@ func _on_confirm_pressed() -> void:
 	selection.grid_origin = Vector2i(roundi(origin_x_spin.value), roundi(origin_y_spin.value))
 	selection.grid_size = Vector2i.ONE * roundi(size_spin.value)
 	selection.source_bounds_px = validation["bounds"]
+	selection.visible_bounds_px = validation["visible_bounds_px"]
+	selection.visible_grid_cells = validation["visible_grid_cells"]
+	selection.visible_cell_count = int(validation["visible_cell_count"])
+	selection.extends_beyond_image = bool(validation["extends_beyond_image"])
+	selection.extends_beyond_measured_grid = bool(validation["extends_beyond_measured_grid"])
 	selection.selection_source = _draft_source
 	selection.was_provisional = bool(validation.get("provisional", false))
 	selection.confirmed_by_user = true

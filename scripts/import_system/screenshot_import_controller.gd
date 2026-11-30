@@ -62,8 +62,9 @@ func _set_input_active(active: bool) -> void:
 	screenshot_image_input.set_paste_enabled(active)
 
 
-## Disables screenshot input when the dialog has been dismissed.
+## Disables screenshot input and releases session-specific bounds when the dialog closes.
 func _on_dialog_closed() -> void:
+	_accepted_bounds_selection = null
 	_set_input_active(false)
 
 #endregion

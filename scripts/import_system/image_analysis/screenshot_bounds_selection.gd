@@ -10,3 +10,10 @@ var source_bounds_px: Rect2 = Rect2()
 var selection_source: String = "manual"
 var was_provisional: bool = false
 var confirmed_by_user: bool = false
+
+# Measured portion of the logical square; room analysis must not sample outside it.
+var visible_bounds_px: Rect2 = Rect2()
+var visible_grid_cells: Rect2i = Rect2i()
+var visible_cell_count: int = 0
+var extends_beyond_image: bool = false
+var extends_beyond_measured_grid: bool = false

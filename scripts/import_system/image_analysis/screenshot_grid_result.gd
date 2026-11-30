@@ -86,6 +86,12 @@ var square_fit_selection_note: String = ""
 # Explains whether the selected candidate passed the final acceptance checks.
 var square_fit_confirmation_note: String = ""
 
+# Stores distinct square alternatives for review when evidence cannot confirm bounds.
+# Review metadata does not modify the active map or override the selected candidate.
+var square_fit_review_candidates: Array[Dictionary] = []
+var square_fit_review_required: bool = false
+var square_fit_review_reason: String = ""
+
 var warnings: PackedStringArray = PackedStringArray()
 
 

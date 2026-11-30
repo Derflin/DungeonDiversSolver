@@ -246,6 +246,7 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	result.status_message += "\n" + _format_boundary_aware_square_summary(result)
 	if not result.square_fit_confirmation_note.is_empty():
 		result.status_message += "\nSquare confirmation: " + result.square_fit_confirmation_note
+	result.status_message += "\n" + _format_square_review_summary(result)
 	
 	if _dim_red_detector != null:
 		result.status_message += "\nTentative dim-red grid lines (diagnostic only): %d raw; %d coherent." % [
@@ -400,6 +401,27 @@ func _format_boundary_aware_square_summary(result: ScreenshotGridResult) -> Stri
 		int(boundary["corners_supported"]),
 		" (provisional edge)" if bool(boundary["provisional"]) else "",
 		result.square_fit_selection_note,
+	]
+
+
+## Formats distinct candidate alternatives without changing the image-analysis decision.
+func _format_square_review_summary(result: ScreenshotGridResult) -> String:
+	if not result.square_fit_review_required:
+		return "Square review: not required; selected bounds are confirmed."
+	var alternatives := PackedStringArray()
+	for candidate in result.square_fit_review_candidates:
+		var label: String = "%dx%d at (%d,%d)" % [
+			int(candidate["cell_count"]), int(candidate["cell_count"]),
+			int(candidate["left"]), int(candidate["top"]),
+		]
+		if bool(candidate["selected"]):
+			label += " (selected)"
+		if bool(candidate["provisional"]):
+			label += " (provisional)"
+		alternatives.append(label)
+	var details: String = "; ".join(alternatives) if not alternatives.is_empty() else "none"
+	return "Square review required: %s. Square candidates: %s." % [
+		result.square_fit_review_reason, details,
 	]
 
 #endregion

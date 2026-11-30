@@ -81,6 +81,9 @@ func analyze(result: ScreenshotGridResult) -> bool:
 	result.square_fit_boundary_selected = false
 	result.square_fit_selection_note = ""
 	result.square_fit_confirmation_note = ""
+	result.square_fit_review_candidates.clear()
+	result.square_fit_review_required = false
+	result.square_fit_review_reason = ""
 	
 	var column_count: int = result.evidence_vertical_lines_px.size()
 	var row_count: int = result.evidence_horizontal_lines_px.size()
@@ -221,6 +224,7 @@ func analyze(result: ScreenshotGridResult) -> bool:
 		+ 0.15 * float(best["inside_edge_warm_coverage"]),
 		0.0, 1.0
 	)
+	_update_review_metadata(result)
 	_set_status(result, "Playable square resolved: %d × %d cells (evidence score: %.0f%%)." % [
 		cell_count, cell_count, result.candidate_score * 100.0
 	])
@@ -894,9 +898,68 @@ func _get_rejection_reason(
 
 #region Result Reporting
 
+## Records viable square alternatives without changing the selected or confirmed bounds.
+func _update_review_metadata(result: ScreenshotGridResult) -> void:
+	result.square_fit_review_candidates.clear()
+	result.square_fit_review_required = not result.has_playable_bounds
+	result.square_fit_review_reason = ""
+	
+	var legacy: Dictionary = result.square_fit_legacy_candidate
+	if not legacy.is_empty():
+		_append_review_candidate(result, legacy, "exhaustive", not result.square_fit_boundary_selected)
+	
+	var boundary: Dictionary = result.square_fit_boundary_candidate
+	if boundary.has("candidate"):
+		var alternative: Dictionary = {
+			"left": int(boundary["left"]),
+			"top": int(boundary["top"]),
+			"cell_count": int(boundary["cell_count"]),
+			"score": float(boundary["legacy_score"]),
+			"provisional": bool(boundary.get("provisional", false)),
+		}
+		_append_review_candidate(result, alternative, "transition", result.square_fit_boundary_selected)
+	
+	if not result.square_fit_review_required:
+		return
+	if not result.has_playable_candidate:
+		result.square_fit_review_reason = "No usable playable-square candidate was identified."
+	elif result.square_fit_boundary_selected and bool(boundary.get("provisional", false)):
+		result.square_fit_review_reason = "A selected boundary reaches the visible grid limit."
+	elif result.square_fit_boundary_selected:
+		result.square_fit_review_reason = "The selected transition-derived square did not pass confirmation."
+	else:
+		result.square_fit_review_reason = "The selected image-evidence square did not pass confirmation."
+
+
+## Adds a reviewable candidate once for each unique grid origin and size.
+func _append_review_candidate(
+	result: ScreenshotGridResult, candidate: Dictionary, source: String, selected: bool
+) -> void:
+	var left: int = int(candidate["left"])
+	var top: int = int(candidate["top"])
+	var count: int = int(candidate["cell_count"])
+	for existing in result.square_fit_review_candidates:
+		if int(existing["left"]) == left and int(existing["top"]) == top and int(existing["cell_count"]) == count:
+			var sources: PackedStringArray = existing["sources"]
+			sources.append(source)
+			existing["sources"] = sources
+			existing["selected"] = bool(existing["selected"]) or selected
+			return
+	result.square_fit_review_candidates.append({
+		"left": left,
+		"top": top,
+		"cell_count": count,
+		"raw_score": float(candidate["score"]),
+		"sources": PackedStringArray([source]),
+		"selected": selected,
+		"provisional": bool(candidate.get("provisional", false)),
+	})
+
+
 ## Reports an unresolved candidate without modifying the screenshot's recognized map geometry.
 func _set_unresolved(result: ScreenshotGridResult, reason: String) -> void:
 	result.bounds_rejection_reason = reason
+	_update_review_metadata(result)
 	if result.has_playable_candidate:
 		var cells: int = result.candidate_playable_grid_size.x
 		_set_status(result, "Best square candidate: %d × %d cells (score: %.0f%%, warm captured: %.0f%%); unresolved. %s" % [

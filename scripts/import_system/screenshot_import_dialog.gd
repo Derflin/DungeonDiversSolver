@@ -25,23 +25,25 @@ var _ready_for_recognition: bool = false
 @onready var input_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer
 @onready var select_screenshot_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer/SelectScreenshotButton
 @onready var drop_target_title_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer/DropTargetPanel/DropTargetMargin/DropTargetContents/DropTargetTitleLabel
-@onready var overall_progress_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/OverallProgressLabel
-@onready var overall_progress_bar: ProgressBar = $CenterContainer/PanelContainer/MarginContainer/Contents/OverallProgressBar
-@onready var stage_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/StageLabel
-@onready var current_progress_detail_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/CurrentProgressDetailLabel
-@onready var cell_progress_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/CellProgressLabel
-@onready var progress_bar: ProgressBar = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressBar
-@onready var smooth_scroll_container: SmoothScrollContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer
-@onready var scroll_content: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent
-@onready var message_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/MessageLabel
-@onready var preview_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer
-@onready var preview_texture: TextureRect = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture
-@onready var preview_status_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewStatusLabel
-@onready var preview_mode_selector: OptionButton = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewModeSelector
-@onready var user_preview_overlay: ScreenshotImportPreviewOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture/UserPreviewOverlay
-@onready var diagnostics_toggle: CheckButton = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/DiagnosticsToggle
-@onready var diagnostic_details_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/DiagnosticDetailsLabel
-@onready var grid_debug_overlay: ScreenshotGridDebugOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture/GridDebugOverlay
+@onready var selection_status_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer/SelectionStatusLabel
+@onready var progress_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer
+@onready var overall_progress_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/OverallProgressLabel
+@onready var overall_progress_bar: ProgressBar = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/OverallProgressBar
+@onready var stage_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/StageLabel
+@onready var current_progress_detail_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/CurrentProgressDetailLabel
+@onready var cell_progress_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/CellProgressLabel
+@onready var current_progress_bar: ProgressBar = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/CurrentProgressBar
+@onready var smooth_scroll_container: SmoothScrollContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer
+@onready var scroll_content: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent
+@onready var message_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/MessageLabel
+@onready var preview_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer
+@onready var preview_texture: TextureRect = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture
+@onready var preview_status_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewStatusLabel
+@onready var preview_mode_selector: OptionButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewModeSelector
+@onready var user_preview_overlay: ScreenshotImportPreviewOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture/UserPreviewOverlay
+@onready var diagnostics_toggle: CheckButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/DiagnosticsToggle
+@onready var diagnostic_details_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/DiagnosticDetailsLabel
+@onready var grid_debug_overlay: ScreenshotGridDebugOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture/GridDebugOverlay
 @onready var close_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/CloseButton
 @onready var continue_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/ContinueButton
 @onready var review_bounds_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/ReviewBoundsButton
@@ -176,19 +178,22 @@ func _on_diagnostics_toggled(enabled: bool) -> void:
 
 #region Dialog Views
 
+## Switches the main dialog between image selection and processing feedback.
+func _set_progress_view_active(active: bool) -> void:
+	input_container.visible = not active
+	progress_container.visible = active
+	selection_status_label.visible = false
+
+
 ## Displays the screenshot selection controls and resets the previous result.
 func show_input() -> void:
 	_processing = false
 	visible = true
 	
-	# Show selection controls without presenting processing or result details.
-	input_container.visible = true
-	stage_label.visible = false
-	progress_bar.visible = false
-	message_label.visible = false
+	# Display input controls while keeping previous processing content hidden.
+	_set_progress_view_active(false)
 	preview_container.visible = false
 	preview_texture.texture = null
-	smooth_scroll_container.visible = false
 	smooth_scroll_container.scroll_vertical = 0
 	set_bounds_review_available(false)
 	
@@ -203,9 +208,6 @@ func show_input() -> void:
 	diagnostic_details_label.visible = false
 	continue_button.visible = false
 	cell_progress_label.visible = false
-	overall_progress_label.visible = false
-	overall_progress_bar.visible = false
-	current_progress_detail_label.visible = false
 	
 	# Reset the drop-target visuals whenever the selection view is shown.
 	_drop_hovered = false
@@ -227,11 +229,8 @@ func begin() -> void:
 	_processing = true
 	visible = true
 	
-	# Replace screenshot selection controls with processing feedback.
-	input_container.visible = false
-	overall_progress_label.visible = true
-	overall_progress_bar.visible = true
-	current_progress_detail_label.visible = true
+	# Replace screenshot selection controls with grouped processing feedback.
+	_set_progress_view_active(true)
 	_set_completed_stages(0)
 	_analysis_result = null
 	_effective_bounds = null
@@ -243,10 +242,6 @@ func begin() -> void:
 	diagnostic_details_label.visible = false
 	continue_button.visible = false
 	cell_progress_label.visible = false
-	stage_label.visible = true
-	progress_bar.visible = true
-	message_label.visible = true
-	smooth_scroll_container.visible = true
 	smooth_scroll_container.scroll_vertical = 0
 	set_bounds_review_available(false)
 	
@@ -256,10 +251,10 @@ func begin() -> void:
 	
 	stage_label.text = "Preparing screenshot"
 	message_label.text = "Reading the selected image."
-	progress_bar.indeterminate = true
-	progress_bar.min_value = 0.0
-	progress_bar.max_value = 1.0
-	progress_bar.value = 0.0
+	current_progress_bar.indeterminate = true
+	current_progress_bar.min_value = 0.0
+	current_progress_bar.max_value = 1.0
+	current_progress_bar.value = 0.0
 	preview_container.visible = false
 	preview_texture.texture = null
 	# Keep the preview overlay hidden until new diagnostic data is ready.
@@ -283,26 +278,19 @@ func set_stage(stage: String, completed: int, total: int, indeterminate: bool) -
 			clampi(completed, 0, total), total, roundi(float(clampi(completed, 0, total)) / float(total) * 100.0)
 		]
 	)
-	progress_bar.indeterminate = indeterminate or total <= 0
-	if not progress_bar.indeterminate:
-		progress_bar.min_value = 0.0
-		progress_bar.max_value = float(maxi(1, total))
-		progress_bar.value = float(clampi(completed, 0, total))
+	current_progress_bar.indeterminate = indeterminate or total <= 0
+	if not current_progress_bar.indeterminate:
+		current_progress_bar.min_value = 0.0
+		current_progress_bar.max_value = float(maxi(1, total))
+		current_progress_bar.value = float(clampi(completed, 0, total))
 
 
 ## Displays the decoded screenshot preview without modifying the active map.
 func show_prepared(image: Image, preview: Image, file_name: String) -> void:
 	_processing = false
 	
-	# Display the completed result instead of the screenshot selection view.
-	input_container.visible = false
-	overall_progress_label.visible = true
-	overall_progress_bar.visible = true
-	current_progress_detail_label.visible = true
-	stage_label.visible = true
-	progress_bar.visible = true
-	message_label.visible = true
-	smooth_scroll_container.visible = true
+	# Keep the grouped result view visible after processing finishes.
+	_set_progress_view_active(true)
 	set_bounds_review_available(false)
 	
 	# Reset the drop-target feedback after processing finishes.
@@ -314,9 +302,9 @@ func show_prepared(image: Image, preview: Image, file_name: String) -> void:
 		file_name, image.get_width(), image.get_height()
 	]
 	current_progress_detail_label.text = "Current operation complete"
-	progress_bar.indeterminate = false
-	progress_bar.max_value = 1.0
-	progress_bar.value = 1.0
+	current_progress_bar.indeterminate = false
+	current_progress_bar.max_value = 1.0
+	current_progress_bar.value = 1.0
 	if preview_texture.texture == null:
 		preview_texture.texture = ImageTexture.create_from_image(preview)
 	preview_container.visible = true
@@ -360,49 +348,11 @@ func show_cancelled() -> void:
 	set_bounds_review_available(false)
 
 
-## Displays a message with the screenshot selection controls available.
+## Displays an input-view error or cancellation message without stale results.
 func _show_selection_message(title: String, message: String) -> void:
-	_processing = false
-	visible = true
-	
-	# Restore the selection controls and hide any stale preview or progress bar.
-	input_container.visible = true
-	_analysis_result = null
-	_effective_bounds = null
-	_ready_for_recognition = false
-	user_preview_overlay.clear_preview()
-	grid_debug_overlay.clear_result()
-	diagnostics_toggle.button_pressed = false
-	diagnostics_toggle.visible = false
-	diagnostic_details_label.visible = false
-	continue_button.visible = false
-	overall_progress_label.visible = false
-	overall_progress_bar.visible = false
-	current_progress_detail_label.visible = false
-	cell_progress_label.visible = false
-	stage_label.visible = true
-	progress_bar.visible = false
-	message_label.visible = true
-	preview_container.visible = false
-	preview_texture.texture = null
-	smooth_scroll_container.visible = true
-	smooth_scroll_container.scroll_vertical = 0
-	
-	# Remove measurements from the previous screenshot when returning to selection.
-	grid_debug_overlay.clear_result()
-	
-	# Reset the drop target and present the result message.
-	_drop_hovered = false
-	_update_drop_target_state()
-	stage_label.text = title
-	message_label.text = message
-	progress_bar.indeterminate = false
-	progress_bar.value = 0.0
-	close_button.text = "Close"
-	close_button.disabled = false
-	
-	# Update scroll area after setting contents.
-	_queue_scroll_area_update()
+	show_input()
+	selection_status_label.text = "%s\n%s" % [title, message]
+	selection_status_label.visible = true
 
 
 ## Enables manual boundary review when reliable grid indices are available.
@@ -498,7 +448,7 @@ func _queue_scroll_area_update() -> void:
 ## Fits short content naturally and caps longer content to the current viewport.
 func _update_scroll_area() -> void:
 	_scroll_area_update_queued = false
-	if not is_node_ready() or not smooth_scroll_container.visible:
+	if not is_node_ready() or not smooth_scroll_container.is_visible_in_tree():
 		return
 
 	var max_height: float = minf(

@@ -107,48 +107,58 @@ text = "You can also copy and paste a screenshot with Ctrl+V."
 vertical_alignment = 1
 autowrap_mode = 3
 
-[node name="ProgressSeparator" type="HSeparator" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=673180249]
+[node name="SelectionStatusLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer" unique_id=905967912]
+visible = false
+layout_mode = 2
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="ProgressContainer" type="VBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=2058878691]
+visible = false
 layout_mode = 2
 
-[node name="OverallProgressLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1286388926]
+[node name="TitleSeparator" type="HSeparator" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer" unique_id=673180249]
+layout_mode = 2
+
+[node name="OverallProgressLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer" unique_id=1286388926]
 layout_mode = 2
 text = "Overall: 0 of 7 planned stages completed (0%)"
 vertical_alignment = 1
 autowrap_mode = 3
 
-[node name="OverallProgressBar" type="ProgressBar" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=143480428]
+[node name="OverallProgressBar" type="ProgressBar" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer" unique_id=143480428]
 custom_minimum_size = Vector2(0, 14)
 layout_mode = 2
 max_value = 7.0
 show_percentage = false
 
-[node name="StageLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1599433014]
+[node name="StageLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer" unique_id=1599433014]
 layout_mode = 2
 text = "Preparing screenshot"
 
-[node name="CurrentProgressDetailLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=2034516667]
+[node name="CurrentProgressDetailLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer" unique_id=2034516667]
 layout_mode = 2
 text = "Current operation: waiting"
 vertical_alignment = 1
 autowrap_mode = 3
 
-[node name="ProgressBar" type="ProgressBar" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=500883901]
+[node name="CurrentProgressBar" type="ProgressBar" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer" unique_id=500883901]
 custom_minimum_size = Vector2(0, 14)
 layout_mode = 2
 show_percentage = false
 indeterminate = true
 editor_preview_indeterminate = false
 
-[node name="CellProgressLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=386402170]
+[node name="CellProgressLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer" unique_id=386402170]
 visible = false
 layout_mode = 2
 vertical_alignment = 1
 autowrap_mode = 3
 
-[node name="PreviewSeparator" type="HSeparator" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=261382466]
+[node name="PreviewSeparator" type="HSeparator" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer" unique_id=261382466]
 layout_mode = 2
 
-[node name="SmoothScrollContainer" type="ScrollContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=122960081]
+[node name="SmoothScrollContainer" type="ScrollContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer" unique_id=122960081]
 custom_minimum_size = Vector2(0, 120)
 layout_mode = 2
 horizontal_scroll_mode = 0
@@ -156,40 +166,40 @@ script = ExtResource("2_oxchb")
 shift_wheel_scrolls_horizontally = false
 metadata/_custom_type_script = "uid://c300hvn4msg8b"
 
-[node name="ScrollContent" type="VBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer" unique_id=2025661344]
+[node name="ScrollContent" type="VBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer" unique_id=2025661344]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 10
 
-[node name="MessageLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent" unique_id=1395051776]
+[node name="MessageLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent" unique_id=1395051776]
 layout_mode = 2
 text = "Reading the selected image."
 autowrap_mode = 3
 
-[node name="PreviewContainer" type="VBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent" unique_id=1569330031]
+[node name="PreviewContainer" type="VBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent" unique_id=1569330031]
 visible = false
 layout_mode = 2
 
-[node name="PreviewLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=1645757752]
+[node name="PreviewLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=1645757752]
 layout_mode = 2
 text = "Screenshot preview"
 
-[node name="PreviewStatusLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=99599845]
+[node name="PreviewStatusLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=99599845]
 layout_mode = 2
 vertical_alignment = 1
 autowrap_mode = 3
 
-[node name="PreviewModeSelector" type="OptionButton" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=843239024]
+[node name="PreviewModeSelector" type="OptionButton" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=843239024]
 layout_mode = 2
 
-[node name="PreviewTexture" type="TextureRect" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=460447054]
+[node name="PreviewTexture" type="TextureRect" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=460447054]
 custom_minimum_size = Vector2(360, 200)
 layout_mode = 2
 mouse_filter = 2
 expand_mode = 1
 stretch_mode = 5
 
-[node name="UserPreviewOverlay" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture" unique_id=2039942333]
+[node name="UserPreviewOverlay" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture" unique_id=2039942333]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -199,7 +209,7 @@ grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("3_e0l12")
 
-[node name="GridDebugOverlay" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture" unique_id=922589973]
+[node name="GridDebugOverlay" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture" unique_id=922589973]
 visible = false
 layout_mode = 1
 anchors_preset = 15
@@ -210,12 +220,12 @@ grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("2_x40pi")
 
-[node name="DiagnosticsToggle" type="CheckButton" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=585195902]
+[node name="DiagnosticsToggle" type="CheckButton" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=585195902]
 visible = false
 layout_mode = 2
 text = "Show analysis diagnostics"
 
-[node name="DiagnosticDetailsLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent" unique_id=747247034]
+[node name="DiagnosticDetailsLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent" unique_id=747247034]
 visible = false
 layout_mode = 2
 vertical_alignment = 1

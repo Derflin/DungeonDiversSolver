@@ -2,9 +2,14 @@ class_name ScreenshotImportController
 extends Node
 
 
+# Retains explicit calibration separately from automatically detected bounds.
+var _accepted_bounds_selection: ScreenshotBoundsSelection = null
+
+
 @onready var screenshot_image_input: ScreenshotImageInput = $"../ScreenshotImageInput"
 @onready var screenshot_importer: ScreenshotImporter = $"../ScreenshotImporter"
 @onready var screenshot_import_dialog: ScreenshotImportDialog = $"../../HudLayer/HudRoot/ScreenshotImportDialog"
+@onready var bounds_review_dialog: ScreenshotBoundsReviewDialog = screenshot_import_dialog.get_node("ScreenshotBoundsReviewDialog") as ScreenshotBoundsReviewDialog
 
 
 #region Initialization
@@ -28,6 +33,8 @@ func _ready() -> void:
 	screenshot_import_dialog.paste_screenshot_requested.connect(_on_paste_screenshot_requested)
 	screenshot_import_dialog.cancel_requested.connect(screenshot_importer.request_cancel)
 	screenshot_import_dialog.close_requested.connect(_on_dialog_closed)
+	screenshot_import_dialog.review_bounds_requested.connect(_on_review_bounds_requested)
+	bounds_review_dialog.selection_accepted.connect(_on_bounds_selection_accepted)
 
 #endregion
 
@@ -87,6 +94,7 @@ func _on_image_file_selected(buffer: PackedByteArray, file_name: String) -> void
 	
 	# Disable additional input before reporting processing progress.
 	_set_input_active(false)
+	_accepted_bounds_selection = null
 	screenshot_import_dialog.begin()
 	await screenshot_importer.prepare_screenshot(buffer, file_name)
 
@@ -116,10 +124,18 @@ func _on_screenshot_prepared(image: Image, preview: Image, file_name: String) ->
 		screenshot_import_dialog.show_prepared(image, preview, file_name)
 
 
-## Displays grid diagnostics after the screenshot preview has been prepared.
+## Displays grid diagnostics and enables boundary review when grid geometry is available.
 func _on_grid_diagnostics_ready(result: ScreenshotGridResult) -> void:
 	if screenshot_import_dialog.visible:
 		screenshot_import_dialog.show_grid_diagnostics(result)
+	
+	# Enable manual calibration when the screenshot has sufficient grid geometry.
+	var can_review: bool = (
+		result != null and result.has_grid_geometry
+		and result.evidence_vertical_lines_px.size() >= 6
+		and result.evidence_horizontal_lines_px.size() >= 6
+	)
+	screenshot_import_dialog.set_bounds_review_available(can_review)
 
 
 ## Displays a screenshot preparation error and restores input availability.
@@ -138,5 +154,27 @@ func _on_import_cancelled() -> void:
 	
 	screenshot_import_dialog.show_cancelled()
 	_set_input_active(true)
+
+
+## Opens a local calibration draft for the most recently prepared screenshot.
+func _on_review_bounds_requested() -> void:
+	if screenshot_importer.is_import_in_progress():
+		return
+	var result: ScreenshotGridResult = screenshot_importer.grid_result
+	var preview: Image = screenshot_importer.preview_image
+	if result == null or preview == null or not result.has_grid_geometry:
+		return
+	bounds_review_dialog.open_for_result(preview, result, _accepted_bounds_selection)
+
+
+## Stores user-accepted geometry for later import stages without changing the map.
+func _on_bounds_selection_accepted(selection: ScreenshotBoundsSelection) -> void:
+	_accepted_bounds_selection = selection
+	screenshot_import_dialog.show_bounds_selection_acknowledged(selection)
+
+
+## Returns the user's accepted geometry, if any, without replacing detector output.
+func get_accepted_bounds_selection() -> ScreenshotBoundsSelection:
+	return _accepted_bounds_selection
 
 #endregion

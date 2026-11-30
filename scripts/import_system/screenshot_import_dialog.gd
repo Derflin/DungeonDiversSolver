@@ -6,6 +6,7 @@ signal cancel_requested()
 signal close_requested()
 signal select_screenshot_requested()
 signal paste_screenshot_requested()
+signal review_bounds_requested()
 
 
 const MAX_SCROLL_AREA_HEIGHT: float = 620.0
@@ -29,6 +30,8 @@ var _scroll_area_update_queued: bool = false
 @onready var preview_texture: TextureRect = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture
 @onready var grid_debug_overlay: ScreenshotGridDebugOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture/GridDebugOverlay
 @onready var close_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/CloseButton
+@onready var review_bounds_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/ReviewBoundsButton
+@onready var bounds_review_dialog: ScreenshotBoundsReviewDialog = $ScreenshotBoundsReviewDialog
 
 
 #region Initialization
@@ -40,6 +43,7 @@ func _ready() -> void:
 	# Connect the screenshot selection and dialog dismissal controls.
 	select_screenshot_button.pressed.connect(_on_select_screenshot_button_pressed)
 	close_button.pressed.connect(_on_close_button_pressed)
+	review_bounds_button.pressed.connect(_on_review_bounds_pressed)
 	
 	# Recompute the scroll viewport after window resizing or content relayout.
 	get_viewport().size_changed.connect(_queue_scroll_area_update)
@@ -66,6 +70,7 @@ func show_input() -> void:
 	preview_texture.texture = null
 	smooth_scroll_container.visible = false
 	smooth_scroll_container.scroll_vertical = 0
+	set_bounds_review_available(false)
 	
 	# Remove diagnostics belonging to an earlier screenshot.
 	grid_debug_overlay.clear_result()
@@ -97,6 +102,7 @@ func begin() -> void:
 	message_label.visible = true
 	smooth_scroll_container.visible = true
 	smooth_scroll_container.scroll_vertical = 0
+	set_bounds_review_available(false)
 	
 	# Clear the drop-target feedback while processing is active.
 	_drop_hovered = false
@@ -142,6 +148,7 @@ func show_prepared(image: Image, preview: Image, file_name: String) -> void:
 	progress_bar.visible = true
 	message_label.visible = true
 	smooth_scroll_container.visible = true
+	set_bounds_review_available(false)
 	
 	# Reset the drop-target feedback after processing finishes.
 	_drop_hovered = false
@@ -178,11 +185,13 @@ func show_grid_diagnostics(result: ScreenshotGridResult) -> void:
 ## Displays an error and keeps screenshot selection available for another attempt.
 func show_error(message: String) -> void:
 	_show_selection_message("Screenshot could not be prepared", message)
+	set_bounds_review_available(false)
 
 
 ## Displays the result of a cancelled screenshot preparation task.
 func show_cancelled() -> void:
 	_show_selection_message("Screenshot preparation cancelled", "The current map was not changed.")
+	set_bounds_review_available(false)
 
 
 ## Displays a message with the screenshot selection controls available.
@@ -216,6 +225,20 @@ func _show_selection_message(title: String, message: String) -> void:
 	# Update scroll area after setting contents.
 	_queue_scroll_area_update()
 
+
+## Enables manual boundary review when reliable grid indices are available.
+func set_bounds_review_available(available: bool) -> void:
+	review_bounds_button.visible = available
+	review_bounds_button.disabled = not available or _processing
+
+
+## Displays the accepted user selection without marking image analysis as confirmed.
+func show_bounds_selection_acknowledged(selection: ScreenshotBoundsSelection) -> void:
+	stage_label.text = "Bounds selected: %dx%d at (%d,%d) — map unchanged" % [
+		selection.grid_size.x, selection.grid_size.y,
+		selection.grid_origin.x, selection.grid_origin.y,
+	]
+
 #endregion
 
 
@@ -223,6 +246,9 @@ func _show_selection_message(title: String, message: String) -> void:
 
 ## Handles the cancel shortcut while the progress dialog is visible.
 func _unhandled_key_input(event: InputEvent) -> void:
+	if bounds_review_dialog.is_review_open():
+		return
+	
 	if not is_visible_in_tree() or event.is_echo() or not event.is_action_pressed("ui_cancel"):
 		return
 	
@@ -257,6 +283,9 @@ func _input(event: InputEvent) -> void:
 
 ## Cancels active processing or closes the completed dialog.
 func _on_close_button_pressed() -> void:
+	if bounds_review_dialog.is_review_open():
+		return
+	
 	if close_button.disabled:
 		return
 	
@@ -302,6 +331,13 @@ func _update_scroll_area() -> void:
 		var minimum_size: Vector2 = smooth_scroll_container.custom_minimum_size
 		minimum_size.y = desired_height
 		smooth_scroll_container.custom_minimum_size = minimum_size
+
+
+## Requests calibration only after screenshot processing has finished.
+func _on_review_bounds_pressed() -> void:
+	if _processing or not review_bounds_button.visible or bounds_review_dialog.is_review_open():
+		return
+	review_bounds_requested.emit()
 
 #endregion
 

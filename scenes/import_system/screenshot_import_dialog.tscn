@@ -3,6 +3,7 @@
 [ext_resource type="Script" uid="uid://b4n3rffd078fn" path="res://scripts/import_system/screenshot_import_dialog.gd" id="1_6xyqd"]
 [ext_resource type="Script" uid="uid://c300hvn4msg8b" path="res://scripts/ui/components/smooth_scroll_container.gd" id="2_oxchb"]
 [ext_resource type="Script" uid="uid://u3nmnw2bnymh" path="res://scripts/import_system/ui/screenshot_grid_debug_overlay.gd" id="2_x40pi"]
+[ext_resource type="PackedScene" path="res://scenes/import_system/screenshot_bounds_review_dialog.tscn" id="4_n3tcn"]
 
 [node name="ScreenshotImportDialog" type="Control" unique_id=29875892 groups=["blocks_map_result_tooltips"]]
 visible = false
@@ -29,6 +30,8 @@ layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
+offset_top = -729.0
+offset_bottom = 729.0
 grow_horizontal = 2
 grow_vertical = 2
 
@@ -161,6 +164,14 @@ grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("2_x40pi")
 
+[node name="ReviewBoundsButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1918981450]
+visible = false
+layout_mode = 2
+text = "Review Bounds"
+
 [node name="CloseButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=734472599]
 layout_mode = 2
 text = "Cancel"
+
+[node name="ScreenshotBoundsReviewDialog" parent="." unique_id=1236955981 instance=ExtResource("4_n3tcn")]
+layout_mode = 1

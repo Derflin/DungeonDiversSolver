@@ -223,7 +223,18 @@ script = ExtResource("2_x40pi")
 [node name="DiagnosticsToggle" type="CheckButton" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=585195902]
 visible = false
 layout_mode = 2
+
+[node name="DiagnosticsLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/DiagnosticsToggle" unique_id=461331039]
+layout_mode = 1
+anchors_preset = 4
+anchor_top = 0.5
+anchor_bottom = 0.5
+offset_top = -6.5
+offset_right = 150.0
+offset_bottom = 6.5
+grow_vertical = 2
 text = "Show analysis diagnostics"
+vertical_alignment = 1
 
 [node name="DiagnosticDetailsLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent" unique_id=747247034]
 visible = false

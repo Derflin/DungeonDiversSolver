@@ -17,6 +17,12 @@ const BOUNDARY_HYPOTHESIS_BONUS_WEIGHT: float = 0.08
 const BOUNDARY_CORNER_BONUS_WEIGHT: float = 0.04
 const BOUNDARY_PROVISIONAL_PENALTY: float = 0.05
 
+# Allows independently observed edges to break near-ties between existing visible squares.
+const ENABLE_THREE_EDGE_NEAR_TIE_SELECTION: bool = true
+const MAX_THREE_EDGE_RAW_SCORE_DEFICIT: float = 0.01
+const MIN_THREE_EDGE_HYPOTHESIS_SCORE: float = 0.70
+const MIN_THREE_EDGE_FULL_SPAN_SUPPORT: float = 0.75
+
 # Enables conservative confirmation for selected squares derived from transition boundaries.
 # Existing exhaustive-search confirmation rules remain unchanged.
 const ENABLE_TRANSITION_CANDIDATE_CONFIRMATION: bool = true
@@ -165,6 +171,22 @@ func analyze(result: ScreenshotGridResult) -> bool:
 	else:
 		result.square_fit_selection_note = "Boundary-aware selection disabled."
 	
+	# Resolve near-tied visible squares only when the four-sided route found no candidate.
+	if ENABLE_BOUNDARY_AWARE_CANDIDATE_SELECTION \
+			and ENABLE_THREE_EDGE_NEAR_TIE_SELECTION \
+			and not result.square_fit_boundary_candidate.has("candidate"):
+		var partial_evaluation: Dictionary = _evaluate_three_edge_near_tie(
+			result, legacy_best, second_best
+		)
+		if partial_evaluation.has("candidate"):
+			best = partial_evaluation["candidate"]
+			result.square_fit_boundary_candidate = partial_evaluation
+			result.square_fit_boundary_selected = true
+			result.square_fit_selection_note = (
+				"Selected a near-tied square matching three observed transitions; "
+				+ "the missing fourth boundary requires manual review."
+			)
+	
 	# Store the selected candidate geometry and evidence even if confirmation fails.
 	var left: int = int(best["left"])
 	var top: int = int(best["top"])
@@ -194,7 +216,12 @@ func analyze(result: ScreenshotGridResult) -> bool:
 	# Evaluate confirmation separately from candidate selection and ranking.
 	var rejection_reason: String = ""
 	if result.square_fit_boundary_selected:
-		if ENABLE_TRANSITION_CANDIDATE_CONFIRMATION:
+		if bool(result.square_fit_boundary_candidate.get("three_edge_near_tie", false)):
+			rejection_reason = (
+				"Three observed transitions support this square, but the fourth "
+				+ "boundary is unavailable; manual review is required."
+			)
+		elif ENABLE_TRANSITION_CANDIDATE_CONFIRMATION:
 			rejection_reason = _get_transition_confirmation_rejection_reason(
 				result, best, legacy_best, column_count, row_count
 			)
@@ -257,6 +284,91 @@ func _same_square(a: Dictionary, b: Dictionary) -> bool:
 		and int(a["top"]) == int(b["top"])
 		and int(a["cell_count"]) == int(b["cell_count"])
 	)
+
+
+## Checks whether a square's four grid indices agree with all available rank-one edges.
+func _matches_observed_transition_lines(
+	candidate: Dictionary, hypotheses: Array[Dictionary]
+) -> bool:
+	var left: int = int(candidate["left"])
+	var top: int = int(candidate["top"])
+	var count: int = int(candidate["cell_count"])
+	var candidate_lines := PackedInt32Array([left, left + count, top, top + count])
+
+	for side in range(4):
+		if hypotheses[side].is_empty():
+			continue
+		if int(hypotheses[side]["line_index"]) != candidate_lines[side]:
+			return false
+	return true
+
+
+## Finds an independently supported near-tied square without reconstructing offscreen edges.
+func _evaluate_three_edge_near_tie(
+	result: ScreenshotGridResult, raw_winner: Dictionary, runner_up: Dictionary
+) -> Dictionary:
+	if raw_winner.is_empty() or runner_up.is_empty():
+		return {}
+
+	var raw_deficit: float = float(raw_winner["score"]) - float(runner_up["score"])
+	if raw_deficit < 0.0 or raw_deficit > MAX_THREE_EDGE_RAW_SCORE_DEFICIT:
+		return {}
+
+	# Require exactly three independently detected rank-one transitions.
+	var hypotheses: Array[Dictionary] = [{}, {}, {}, {}]
+	for hypothesis in result.boundary_hypotheses:
+		if int(hypothesis.get("rank", -1)) != 1:
+			continue
+		var side: int = int(hypothesis.get("side", -1))
+		if side >= 0 and side < 4 and hypotheses[side].is_empty():
+			hypotheses[side] = hypothesis
+
+	var observed_count: int = 0
+	for hypothesis in hypotheses:
+		if hypothesis.is_empty():
+			continue
+		observed_count += 1
+		if float(hypothesis.get("score", 0.0)) < MIN_THREE_EDGE_HYPOTHESIS_SCORE:
+			return {}
+	if observed_count != 3:
+		return {}
+
+	# The runner-up must explain all three edges; the raw winner must not.
+	if not _matches_observed_transition_lines(runner_up, hypotheses):
+		return {}
+	if _matches_observed_transition_lines(raw_winner, hypotheses):
+		return {}
+
+	# Require a supported, non-contradicted full-span observation on at least one edge.
+	var has_supported_span: bool = false
+	for span in result.transition_full_span_evidence:
+		var side: int = int(span.get("side", -1))
+		if side < 0 or side >= 4 or hypotheses[side].is_empty():
+			continue
+		if int(span.get("line_index", -1)) != int(hypotheses[side]["line_index"]):
+			continue
+		var total: int = int(span.get("total_bands", 0))
+		if total != int(runner_up["cell_count"]) or total <= 0:
+			continue
+		if int(span.get("contradicted_bands", 0)) != 0:
+			continue
+		if float(span.get("supported_bands", 0)) / float(total) >= MIN_THREE_EDGE_FULL_SPAN_SUPPORT:
+			has_supported_span = true
+			break
+	if not has_supported_span:
+		return {}
+
+	# Report a provisional alternative without modifying original image-evidence scores.
+	return {
+		"candidate": runner_up,
+		"left": int(runner_up["left"]),
+		"top": int(runner_up["top"]),
+		"cell_count": int(runner_up["cell_count"]),
+		"legacy_score": float(runner_up["score"]),
+		"ranking_score": float(runner_up["score"]),
+		"provisional": true,
+		"three_edge_near_tie": true,
+	}
 
 
 ## Scores the square implied by four independently detected transition positions.
@@ -923,6 +1035,11 @@ func _update_review_metadata(result: ScreenshotGridResult) -> void:
 		return
 	if not result.has_playable_candidate:
 		result.square_fit_review_reason = "No usable playable-square candidate was identified."
+	elif result.square_fit_boundary_selected and bool(boundary.get("three_edge_near_tie", false)):
+		result.square_fit_review_reason = (
+			"Three observed transitions support the selected square, "
+			+ "but the fourth boundary is unavailable."
+		)
 	elif result.square_fit_boundary_selected and bool(boundary.get("provisional", false)):
 		result.square_fit_review_reason = "A selected boundary reaches the visible grid limit."
 	elif result.square_fit_boundary_selected:

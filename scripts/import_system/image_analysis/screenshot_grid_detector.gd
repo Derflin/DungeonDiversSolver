@@ -377,17 +377,32 @@ func _format_full_transition_span_summary(result: ScreenshotGridResult) -> Strin
 func _format_boundary_aware_square_summary(result: ScreenshotGridResult) -> String:
 	var baseline: Dictionary = result.square_fit_legacy_candidate
 	var boundary: Dictionary = result.square_fit_boundary_candidate
+	
 	if baseline.is_empty():
 		return "Square comparison: no legacy candidate was available."
+	
 	var legacy_text: String = "legacy %dx%d at (%d,%d), raw %.0f%%" % [
 		int(baseline["cell_count"]), int(baseline["cell_count"]),
 		int(baseline["left"]), int(baseline["top"]),
 		float(baseline["score"]) * 100.0,
 	]
+	
 	if not boundary.has("candidate"):
 		return "Square comparison: %s; boundary alternative unavailable (%s)." % [
 			legacy_text, result.square_fit_selection_note,
 		]
+	
+	# Report three-edge selections separately from complete four-sided boundary comparisons.
+	if bool(boundary.get("three_edge_near_tie", false)):
+		return ("Square comparison: %s | three-edge near-tie %dx%d at (%d,%d), "
+			+ "raw %.2f%%, selected provisionally; %s") % [
+			legacy_text,
+			int(boundary["cell_count"]), int(boundary["cell_count"]),
+			int(boundary["left"]), int(boundary["top"]),
+			float(boundary["legacy_score"]) * 100.0,
+			result.square_fit_selection_note,
+		]
+	
 	return ("Square comparison: %s | transition %dx%d at (%d,%d), raw %.0f%%, "
 		+ "boundary bonus %.0f points, rank %.0f%%, supported %.0f%%, "
 		+ "corners %d/4%s; %s") % [

@@ -4,6 +4,7 @@ extends Node
 
 signal session_started(session: ScreenshotImportSession)
 signal session_closed(session_id: int)
+signal bounds_ready_for_recognition(bounds: ScreenshotEffectiveBounds, session_id: int, attempt_id: int)
 
 
 # Owns one workflow session, independently of the importer worker and UI nodes.
@@ -26,8 +27,8 @@ func _ready() -> void:
 	screenshot_image_input.file_error.connect(_on_image_input_error)
 	screenshot_image_input.drop_hover_changed.connect(_on_drop_hover_changed)
 	
-	# Forward analysis progress and completion to the import dialog.
-	screenshot_importer.progress_changed.connect(screenshot_import_dialog.set_stage)
+	# Forward real processing events through the session's structured progress contract.
+	screenshot_importer.preview_available.connect(_on_preview_available)
 	# Capture structured workflow events while preserving the existing progress UI.
 	screenshot_importer.progress_changed.connect(_on_operation_progress)
 	screenshot_importer.grid_analysis_started.connect(_on_grid_analysis_started)
@@ -42,6 +43,7 @@ func _ready() -> void:
 	screenshot_import_dialog.cancel_requested.connect(screenshot_importer.request_cancel)
 	screenshot_import_dialog.close_requested.connect(_on_dialog_closed)
 	screenshot_import_dialog.review_bounds_requested.connect(_on_review_bounds_requested)
+	screenshot_import_dialog.continue_requested.connect(_on_continue_requested)
 	bounds_review_dialog.selection_accepted.connect(_on_bounds_selection_accepted)
 
 #endregion
@@ -57,6 +59,9 @@ func open_dialog() -> void:
 	# Start a fresh session before exposing the new input selection view.
 	_next_session_id += 1
 	_session = ScreenshotImportSession.new(_next_session_id)
+	_session.stage_changed.connect(screenshot_import_dialog.set_workflow_stage)
+	_session.operation_progress_changed.connect(_on_session_operation_progress)
+	_session.effective_bounds_changed.connect(screenshot_import_dialog.set_effective_bounds)
 	session_started.emit(_session)
 	screenshot_import_dialog.show_input()
 	_set_input_active(true)
@@ -153,10 +158,35 @@ func _on_grid_analysis_started() -> void:
 
 #region Preparation Results
 
+## Presents the decoded preview before the grid detector has finished.
+func _on_preview_available(preview: Image) -> void:
+	if screenshot_import_dialog.visible and _session != null:
+		screenshot_import_dialog.show_processing_preview(preview)
+
+
+## Forwards a measured operation count from the current session to the dialog.
+func _on_session_operation_progress(
+	_stage: int, label: String, completed: int, total: int, indeterminate: bool
+) -> void:
+	if screenshot_import_dialog.visible:
+		screenshot_import_dialog.set_stage(label, completed, total, indeterminate)
+
+
 ## Displays the decoded screenshot preview after successful preparation.
 func _on_screenshot_prepared(image: Image, preview: Image, file_name: String) -> void:
 	if screenshot_import_dialog.visible:
 		screenshot_import_dialog.show_prepared(image, preview, file_name)
+
+
+## Advances only with validated effective bounds; recognition is added in Milestone 3.
+func _on_continue_requested() -> void:
+	if _session == null or _session.stage != ScreenshotImportSession.Stage.AWAITING_BOUNDS:
+		return
+	var bounds: ScreenshotEffectiveBounds = _session.get_effective_bounds()
+	if bounds == null:
+		return
+	screenshot_import_dialog.show_ready_for_recognition(bounds)
+	bounds_ready_for_recognition.emit(bounds, _session.session_id, _session.attempt_id)
 
 
 ## Displays grid diagnostics and enables boundary review when grid geometry is available.

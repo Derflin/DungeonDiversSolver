@@ -4,6 +4,7 @@ extends Node
 
 signal progress_changed(stage: String, completed: int, total: int, indeterminate: bool)
 signal screenshot_prepared(source_image: Image, preview_image: Image, file_name: String)
+signal preview_available(preview_image: Image)
 signal grid_diagnostics_ready(result: ScreenshotGridResult)
 signal grid_analysis_started()
 signal import_failed(message: String)
@@ -134,6 +135,9 @@ func prepare_screenshot(buffer: PackedByteArray, file_name: String) -> void:
 	
 	if _finish_if_cancelled():
 		return
+	
+	# Show the immutable preview while the full-resolution grid is still being analyzed.
+	preview_available.emit(sample)
 	
 	# Initialize grid diagnostics using the full-resolution screenshot.
 	progress_changed.emit("initializing grid diagnostics", 0, 0, true)

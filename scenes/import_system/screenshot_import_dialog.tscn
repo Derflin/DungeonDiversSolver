@@ -3,7 +3,8 @@
 [ext_resource type="Script" uid="uid://b4n3rffd078fn" path="res://scripts/import_system/screenshot_import_dialog.gd" id="1_6xyqd"]
 [ext_resource type="Script" uid="uid://c300hvn4msg8b" path="res://scripts/ui/components/smooth_scroll_container.gd" id="2_oxchb"]
 [ext_resource type="Script" uid="uid://u3nmnw2bnymh" path="res://scripts/import_system/ui/screenshot_grid_debug_overlay.gd" id="2_x40pi"]
-[ext_resource type="PackedScene" path="res://scenes/import_system/screenshot_bounds_review_dialog.tscn" id="4_n3tcn"]
+[ext_resource type="Script" uid="uid://8ptruxv0li" path="res://scripts/import_system/ui/screenshot_import_preview_overlay.gd" id="3_e0l12"]
+[ext_resource type="PackedScene" uid="uid://bjdxb27pyaqgh" path="res://scenes/import_system/screenshot_bounds_review_dialog.tscn" id="4_n3tcn"]
 
 [node name="ScreenshotImportDialog" type="Control" unique_id=29875892 groups=["blocks_map_result_tooltips"]]
 visible = false
@@ -106,19 +107,46 @@ text = "You can also copy and paste a screenshot with Ctrl+V."
 vertical_alignment = 1
 autowrap_mode = 3
 
-[node name="ProgressSeparator" type="HSeparator" parent="CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer" unique_id=473284083]
+[node name="ProgressSeparator" type="HSeparator" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=673180249]
 layout_mode = 2
+
+[node name="OverallProgressLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1286388926]
+layout_mode = 2
+text = "Overall: 0 of 7 planned stages completed (0%)"
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="OverallProgressBar" type="ProgressBar" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=143480428]
+custom_minimum_size = Vector2(0, 14)
+layout_mode = 2
+max_value = 7.0
+show_percentage = false
 
 [node name="StageLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1599433014]
 layout_mode = 2
 text = "Preparing screenshot"
 
+[node name="CurrentProgressDetailLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=2034516667]
+layout_mode = 2
+text = "Current operation: waiting"
+vertical_alignment = 1
+autowrap_mode = 3
+
 [node name="ProgressBar" type="ProgressBar" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=500883901]
-custom_minimum_size = Vector2(0, 18)
+custom_minimum_size = Vector2(0, 14)
 layout_mode = 2
 show_percentage = false
 indeterminate = true
 editor_preview_indeterminate = false
+
+[node name="CellProgressLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=386402170]
+visible = false
+layout_mode = 2
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="PreviewSeparator" type="HSeparator" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=261382466]
+layout_mode = 2
 
 [node name="SmoothScrollContainer" type="ScrollContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=122960081]
 custom_minimum_size = Vector2(0, 120)
@@ -146,12 +174,30 @@ layout_mode = 2
 layout_mode = 2
 text = "Screenshot preview"
 
+[node name="PreviewStatusLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=99599845]
+layout_mode = 2
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="PreviewModeSelector" type="OptionButton" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=843239024]
+layout_mode = 2
+
 [node name="PreviewTexture" type="TextureRect" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=460447054]
 custom_minimum_size = Vector2(360, 200)
 layout_mode = 2
 mouse_filter = 2
 expand_mode = 1
 stretch_mode = 5
+
+[node name="UserPreviewOverlay" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture" unique_id=2039942333]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("3_e0l12")
 
 [node name="GridDebugOverlay" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture" unique_id=922589973]
 visible = false
@@ -164,12 +210,36 @@ grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("2_x40pi")
 
-[node name="ReviewBoundsButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1918981450]
+[node name="DiagnosticsToggle" type="CheckButton" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=585195902]
+visible = false
+layout_mode = 2
+text = "Show analysis diagnostics"
+
+[node name="DiagnosticDetailsLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent" unique_id=747247034]
+visible = false
+layout_mode = 2
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="ActionsSeparator" type="HSeparator" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=473284083]
+layout_mode = 2
+
+[node name="Actions" type="HBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=830725389]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="ReviewBoundsButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=1918981450]
 visible = false
 layout_mode = 2
 text = "Review Bounds"
 
-[node name="CloseButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=734472599]
+[node name="ContinueButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=922160898]
+visible = false
+layout_mode = 2
+disabled = true
+text = "Continue"
+
+[node name="CloseButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=734472599]
 layout_mode = 2
 text = "Cancel"
 

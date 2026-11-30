@@ -7,6 +7,7 @@ signal close_requested()
 signal select_screenshot_requested()
 signal paste_screenshot_requested()
 signal review_bounds_requested()
+signal continue_requested()
 
 
 const MAX_SCROLL_AREA_HEIGHT: float = 620.0
@@ -16,21 +17,34 @@ const MAX_SCROLL_VIEWPORT_RATIO: float = 0.65
 var _processing: bool = false
 var _drop_hovered: bool = false
 var _scroll_area_update_queued: bool = false
+var _analysis_result: ScreenshotGridResult = null
+var _effective_bounds: ScreenshotEffectiveBounds = null
+var _ready_for_recognition: bool = false
 
 
 @onready var input_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer
 @onready var select_screenshot_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer/SelectScreenshotButton
 @onready var drop_target_title_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer/DropTargetPanel/DropTargetMargin/DropTargetContents/DropTargetTitleLabel
+@onready var overall_progress_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/OverallProgressLabel
+@onready var overall_progress_bar: ProgressBar = $CenterContainer/PanelContainer/MarginContainer/Contents/OverallProgressBar
 @onready var stage_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/StageLabel
+@onready var current_progress_detail_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/CurrentProgressDetailLabel
+@onready var cell_progress_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/CellProgressLabel
 @onready var progress_bar: ProgressBar = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressBar
 @onready var smooth_scroll_container: SmoothScrollContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer
 @onready var scroll_content: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent
 @onready var message_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/MessageLabel
 @onready var preview_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer
 @onready var preview_texture: TextureRect = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture
+@onready var preview_status_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewStatusLabel
+@onready var preview_mode_selector: OptionButton = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewModeSelector
+@onready var user_preview_overlay: ScreenshotImportPreviewOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture/UserPreviewOverlay
+@onready var diagnostics_toggle: CheckButton = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/DiagnosticsToggle
+@onready var diagnostic_details_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/DiagnosticDetailsLabel
 @onready var grid_debug_overlay: ScreenshotGridDebugOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture/GridDebugOverlay
-@onready var close_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/CloseButton
-@onready var review_bounds_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/ReviewBoundsButton
+@onready var close_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/CloseButton
+@onready var continue_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/ContinueButton
+@onready var review_bounds_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/ReviewBoundsButton
 @onready var bounds_review_dialog: ScreenshotBoundsReviewDialog = $ScreenshotBoundsReviewDialog
 
 
@@ -45,11 +59,117 @@ func _ready() -> void:
 	close_button.pressed.connect(_on_close_button_pressed)
 	review_bounds_button.pressed.connect(_on_review_bounds_pressed)
 	
+	continue_button.pressed.connect(_on_continue_pressed)
+	diagnostics_toggle.toggled.connect(_on_diagnostics_toggled)
+	preview_mode_selector.clear()
+	preview_mode_selector.add_item("Screenshot overlay")
+	preview_mode_selector.add_item("Reconstructed map (available after occupancy)")
+	preview_mode_selector.set_item_disabled(1, true)
+	preview_mode_selector.select(0)
+	
 	# Recompute the scroll viewport after window resizing or content relayout.
 	get_viewport().size_changed.connect(_queue_scroll_area_update)
 	scroll_content.resized.connect(_queue_scroll_area_update)
 	
 	visible = false
+
+#endregion
+
+
+#region Workflow Presentation
+
+## Updates the overall stage-count indicator without estimating elapsed work time.
+func set_workflow_stage(stage: int) -> void:
+	match stage:
+		ScreenshotImportSession.Stage.PREPARING_IMAGE:
+			_set_completed_stages(0)
+		ScreenshotImportSession.Stage.ANALYZING_GRID:
+			_set_completed_stages(1)
+		ScreenshotImportSession.Stage.AWAITING_BOUNDS:
+			_refresh_checkpoint()
+		_:
+			pass
+
+
+## Updates the boundary checkpoint only from a validated session resolution.
+func set_effective_bounds(bounds: ScreenshotEffectiveBounds) -> void:
+	_effective_bounds = bounds
+	_ready_for_recognition = false
+	user_preview_overlay.set_effective_bounds(bounds)
+	_refresh_checkpoint()
+
+
+## Displays an image as soon as its preview is decoded, before grid analysis ends.
+func show_processing_preview(preview: Image) -> void:
+	if not _processing or preview == null or preview.is_empty():
+		return
+	if preview_texture.texture == null:
+		preview_texture.texture = ImageTexture.create_from_image(preview)
+	preview_container.visible = true
+	preview_status_label.text = "Screenshot decoded; grid analysis in progress."
+	_queue_scroll_area_update()
+
+
+## Advances the UI to the next-workflow checkpoint without inventing room results.
+func show_ready_for_recognition(bounds: ScreenshotEffectiveBounds) -> void:
+	if bounds == null:
+		return
+	_ready_for_recognition = true
+	stage_label.text = "Playable bounds accepted"
+	message_label.text = (
+		"Bounds are ready for room recognition. That processing stage is not implemented yet; "
+		+ "no changes have been applied to the map."
+	)
+	continue_button.disabled = true
+	_refresh_checkpoint()
+
+
+## Shows how many of the seven planned workflow stages have actually completed.
+func _set_completed_stages(count: int) -> void:
+	const PLANNED_STAGES: int = 7
+	var done: int = clampi(count, 0, PLANNED_STAGES)
+	overall_progress_bar.min_value = 0.0
+	overall_progress_bar.max_value = float(PLANNED_STAGES)
+	overall_progress_bar.value = float(done)
+	overall_progress_label.text = "Overall: %d of %d planned stages completed (%d%% of stages)" % [
+		done, PLANNED_STAGES, roundi(float(done) / float(PLANNED_STAGES) * 100.0)
+	]
+
+
+## Refreshes controls and restrained status from the current effective bounds.
+func _refresh_checkpoint() -> void:
+	if _analysis_result == null:
+		return
+	var has_bounds: bool = _effective_bounds != null
+	_set_completed_stages(2 if has_bounds else 1)
+	continue_button.visible = true
+	continue_button.disabled = not has_bounds or _processing or _ready_for_recognition
+	if not has_bounds:
+		if not _analysis_result.has_grid_geometry:
+			preview_status_label.text = "Grid geometry unavailable; boundary confirmation is not possible."
+			message_label.text = "No usable grid geometry was detected. The current map is unchanged."
+		else:
+			preview_status_label.text = "Yellow dashed: unconfirmed proposal. Review Bounds to continue."
+			message_label.text = "Playable bounds require review. The current map is unchanged."
+		return
+
+	var origin: Vector2i = _effective_bounds.grid_origin
+	var count: int = _effective_bounds.grid_size.x
+	var origin_name: String = "Manually accepted" if _effective_bounds.source == ScreenshotEffectiveBounds.Source.USER_ACCEPTED else "Automatically confirmed"
+	preview_status_label.text = "%s: %dx%d at (%d,%d)%s" % [
+		origin_name, count, count, origin.x, origin.y,
+		" — some cells extend outside the screenshot" if _effective_bounds.extends_beyond_image else ""
+	]
+	if not _ready_for_recognition:
+		message_label.text = "Playable bounds resolved. Continue is available; no rooms have been analyzed yet."
+
+
+## Makes the heavy diagnostic overlay and detailed text explicitly opt-in.
+func _on_diagnostics_toggled(enabled: bool) -> void:
+	user_preview_overlay.visible = not enabled
+	grid_debug_overlay.visible = enabled and _analysis_result != null
+	diagnostic_details_label.visible = enabled and _analysis_result != null
+	_queue_scroll_area_update()
 
 #endregion
 
@@ -72,8 +192,20 @@ func show_input() -> void:
 	smooth_scroll_container.scroll_vertical = 0
 	set_bounds_review_available(false)
 	
-	# Remove diagnostics belonging to an earlier screenshot.
+	# Remove presentation and session results belonging to an earlier screenshot.
+	_analysis_result = null
+	_effective_bounds = null
+	_ready_for_recognition = false
+	user_preview_overlay.clear_preview()
 	grid_debug_overlay.clear_result()
+	diagnostics_toggle.button_pressed = false
+	diagnostics_toggle.visible = false
+	diagnostic_details_label.visible = false
+	continue_button.visible = false
+	cell_progress_label.visible = false
+	overall_progress_label.visible = false
+	overall_progress_bar.visible = false
+	current_progress_detail_label.visible = false
 	
 	# Reset the drop-target visuals whenever the selection view is shown.
 	_drop_hovered = false
@@ -97,6 +229,20 @@ func begin() -> void:
 	
 	# Replace screenshot selection controls with processing feedback.
 	input_container.visible = false
+	overall_progress_label.visible = true
+	overall_progress_bar.visible = true
+	current_progress_detail_label.visible = true
+	_set_completed_stages(0)
+	_analysis_result = null
+	_effective_bounds = null
+	_ready_for_recognition = false
+	user_preview_overlay.clear_preview()
+	grid_debug_overlay.clear_result()
+	diagnostics_toggle.button_pressed = false
+	diagnostics_toggle.visible = false
+	diagnostic_details_label.visible = false
+	continue_button.visible = false
+	cell_progress_label.visible = false
 	stage_label.visible = true
 	progress_bar.visible = true
 	message_label.visible = true
@@ -131,6 +277,12 @@ func set_stage(stage: String, completed: int, total: int, indeterminate: bool) -
 		return
 	
 	stage_label.text = stage
+	current_progress_detail_label.text = (
+		"Current operation: working (count unavailable)" if indeterminate or total <= 0
+		else "%d / %d completed (%d%% of measured work)" % [
+			clampi(completed, 0, total), total, roundi(float(clampi(completed, 0, total)) / float(total) * 100.0)
+		]
+	)
 	progress_bar.indeterminate = indeterminate or total <= 0
 	if not progress_bar.indeterminate:
 		progress_bar.min_value = 0.0
@@ -144,6 +296,9 @@ func show_prepared(image: Image, preview: Image, file_name: String) -> void:
 	
 	# Display the completed result instead of the screenshot selection view.
 	input_container.visible = false
+	overall_progress_label.visible = true
+	overall_progress_bar.visible = true
+	current_progress_detail_label.visible = true
 	stage_label.visible = true
 	progress_bar.visible = true
 	message_label.visible = true
@@ -154,12 +309,16 @@ func show_prepared(image: Image, preview: Image, file_name: String) -> void:
 	_drop_hovered = false
 	_update_drop_target_state()
 	
-	stage_label.text = "Screenshot ready"
-	message_label.text = "%s — %d × %d pixels\nThe current map was not changed." % [file_name, image.get_width(), image.get_height()]
+	stage_label.text = "Grid analysis finished"
+	message_label.text = "%s — %d × %d pixels. No changes were made to the map." % [
+		file_name, image.get_width(), image.get_height()
+	]
+	current_progress_detail_label.text = "Current operation complete"
 	progress_bar.indeterminate = false
 	progress_bar.max_value = 1.0
 	progress_bar.value = 1.0
-	preview_texture.texture = ImageTexture.create_from_image(preview)
+	if preview_texture.texture == null:
+		preview_texture.texture = ImageTexture.create_from_image(preview)
 	preview_container.visible = true
 	close_button.text = "Close"
 	close_button.disabled = false
@@ -173,13 +332,20 @@ func show_grid_diagnostics(result: ScreenshotGridResult) -> void:
 	if result == null or _processing or not preview_container.visible:
 		return
 	
-	# Attach image-space measurements to the overlay after the preview texture exists.
+	# Keep diagnostic evidence optional; the normal preview shows only grid/bounds.
+	_analysis_result = result
 	grid_debug_overlay.set_result(result)
-	message_label.text += "\n" + result.status_message
-	
-	# Report unresolved observations without treating them as confirmed map data.
+	user_preview_overlay.set_analysis_result(result)
+	user_preview_overlay.set_effective_bounds(_effective_bounds)
+	# The debug component makes itself visible in set_result(); restore the
+	# normal uncluttered mode unless diagnostics were explicitly requested.
+	grid_debug_overlay.visible = diagnostics_toggle.button_pressed
+	user_preview_overlay.visible = not diagnostics_toggle.button_pressed
+	diagnostic_details_label.text = result.status_message
 	if not result.warnings.is_empty():
-		message_label.text += "\nWarnings:\n" + "\n".join(result.warnings)
+		diagnostic_details_label.text += "\nWarnings:\n" + "\n".join(result.warnings)
+	diagnostics_toggle.visible = true
+	_refresh_checkpoint()
 
 
 ## Displays an error and keeps screenshot selection available for another attempt.
@@ -201,6 +367,19 @@ func _show_selection_message(title: String, message: String) -> void:
 	
 	# Restore the selection controls and hide any stale preview or progress bar.
 	input_container.visible = true
+	_analysis_result = null
+	_effective_bounds = null
+	_ready_for_recognition = false
+	user_preview_overlay.clear_preview()
+	grid_debug_overlay.clear_result()
+	diagnostics_toggle.button_pressed = false
+	diagnostics_toggle.visible = false
+	diagnostic_details_label.visible = false
+	continue_button.visible = false
+	overall_progress_label.visible = false
+	overall_progress_bar.visible = false
+	current_progress_detail_label.visible = false
+	cell_progress_label.visible = false
 	stage_label.visible = true
 	progress_bar.visible = false
 	message_label.visible = true
@@ -234,10 +413,10 @@ func set_bounds_review_available(available: bool) -> void:
 
 ## Displays the accepted user selection without marking image analysis as confirmed.
 func show_bounds_selection_acknowledged(selection: ScreenshotBoundsSelection) -> void:
-	stage_label.text = "Bounds selected: %dx%d at (%d,%d) — map unchanged" % [
-		selection.grid_size.x, selection.grid_size.y,
-		selection.grid_origin.x, selection.grid_origin.y,
-	]
+	# The controller updates the effective-bounds snapshot first; it is the
+	# only trusted source for the main preview and Continue availability.
+	if _effective_bounds != null:
+		_refresh_checkpoint()
 
 #endregion
 
@@ -338,6 +517,13 @@ func _on_review_bounds_pressed() -> void:
 	if _processing or not review_bounds_button.visible or bounds_review_dialog.is_review_open():
 		return
 	review_bounds_requested.emit()
+
+
+## Requests progression only after the session has valid effective bounds.
+func _on_continue_pressed() -> void:
+	if _processing or _ready_for_recognition or _effective_bounds == null:
+		return
+	continue_requested.emit()
 
 #endregion
 

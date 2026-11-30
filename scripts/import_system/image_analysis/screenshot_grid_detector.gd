@@ -243,6 +243,7 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	# Report detected transition indices independently from the selected square.
 	result.status_message += "\n" + _format_transition_summary(result)
 	result.status_message += "\n" + _format_full_transition_span_summary(result)
+	result.status_message += "\n" + _format_three_edge_inference_summary(result)
 	result.status_message += "\n" + _format_boundary_aware_square_summary(result)
 	if not result.square_fit_confirmation_note.is_empty():
 		result.status_message += "\nSquare confirmation: " + result.square_fit_confirmation_note
@@ -372,6 +373,33 @@ func _format_full_transition_span_summary(result: ScreenshotGridResult) -> Strin
 	]
 
 
+## Reports the inferred fourth edge without presenting it as an observed transition.
+func _format_three_edge_inference_summary(result: ScreenshotGridResult) -> String:
+	var inference: Dictionary = result.three_edge_inference
+	if not bool(inference.get("available", false)):
+		return "Three-edge inference: unavailable (%s)." % str(inference.get("reason", "No valid three-edge geometry."))
+	var side_labels := PackedStringArray(["left", "right", "top", "bottom"])
+	var missing_side: int = int(inference["missing_side"])
+	var weak_hint: Dictionary = inference.get("weak_side_hint", {})
+	var weak_hint_text: String = ""
+	if not weak_hint.is_empty():
+		weak_hint_text = " Weak edge hint #%d (%.0f%%), %s inferred position." % [
+			int(weak_hint.get("line_index", -1)),
+			float(weak_hint.get("score", 0.0)) * 100.0,
+			"agrees with" if bool(weak_hint.get("agrees_with_inference", false)) else "differs from",
+		]
+	return ("Three-edge inference: %dx%d at (%d,%d), unverified %s line #%d inferred, "
+		+ "cross-edge support %.0f%%, %d visible grid cells; %s; provisional.%s") % [
+		int(inference["cell_count"]), int(inference["cell_count"]),
+		int(inference["left"]), int(inference["top"]),
+		side_labels[missing_side], int(inference["inferred_line_index"]),
+		float(inference["cross_edge_support_ratio"]) * 100.0,
+		int(inference["visible_cell_count"]),
+		"fully measurable" if bool(inference["fully_measured"]) else "partially offscreen (not selectable until D4D)",
+		weak_hint_text,
+	]
+
+
 ## Compares the selected square with the highest-scoring exhaustive-search candidate.
 ## Values are heuristic ranking diagnostics, not calibrated probabilities.
 func _format_boundary_aware_square_summary(result: ScreenshotGridResult) -> String:
@@ -390,6 +418,16 @@ func _format_boundary_aware_square_summary(result: ScreenshotGridResult) -> Stri
 	if not boundary.has("candidate"):
 		return "Square comparison: %s; boundary alternative unavailable (%s)." % [
 			legacy_text, result.square_fit_selection_note,
+		]
+	
+	if bool(boundary.get("three_edge_reconstructed", false)):
+		return ("Square comparison: %s | three-edge reconstructed %dx%d at (%d,%d), "
+			+ "raw %.2f%%, selected provisionally; %s") % [
+			legacy_text,
+			int(boundary["cell_count"]), int(boundary["cell_count"]),
+			int(boundary["left"]), int(boundary["top"]),
+			float(boundary["legacy_score"]) * 100.0,
+			result.square_fit_selection_note,
 		]
 	
 	# Report three-edge selections separately from complete four-sided boundary comparisons.

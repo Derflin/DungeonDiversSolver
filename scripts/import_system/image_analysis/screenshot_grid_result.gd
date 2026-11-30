@@ -46,6 +46,10 @@ var boundary_hypotheses: Array[Dictionary] = []
 var transition_full_span_evidence: Array[Dictionary] = []
 var transition_span_geometry: Dictionary = {}
 
+# Provisional logical square inferred from three independent measured transitions.
+# Offscreen indices remain logical and are never mistaken for sampled grid lines.
+var three_edge_inference: Dictionary = {}
+
 # Keep experimental dim-red observations independent of classified red segments.
 var tentative_dim_red_evidence: Array[Dictionary] = []
 var dim_red_raw_candidate_count: int = 0

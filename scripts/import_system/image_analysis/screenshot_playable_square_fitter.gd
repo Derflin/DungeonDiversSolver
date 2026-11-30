@@ -23,6 +23,11 @@ const MAX_THREE_EDGE_RAW_SCORE_DEFICIT: float = 0.01
 const MIN_THREE_EDGE_HYPOTHESIS_SCORE: float = 0.70
 const MIN_THREE_EDGE_FULL_SPAN_SUPPORT: float = 0.75
 
+# Select a reconstructed three-edge candidate only when it can be scored fully.
+const ENABLE_THREE_EDGE_RECONSTRUCTED_SELECTION: bool = true
+const MAX_RECONSTRUCTED_RAW_SCORE_DEFICIT: float = 0.12
+const MIN_RECONSTRUCTED_CAPTURED_WARM_RELATIVE: float = 0.80
+
 # Enables conservative confirmation for selected squares derived from transition boundaries.
 # Existing exhaustive-search confirmation rules remain unchanged.
 const ENABLE_TRANSITION_CANDIDATE_CONFIRMATION: bool = true
@@ -90,9 +95,12 @@ func analyze(result: ScreenshotGridResult) -> bool:
 	result.square_fit_review_candidates.clear()
 	result.square_fit_review_required = false
 	result.square_fit_review_reason = ""
+	result.three_edge_inference.clear()
 	
 	var column_count: int = result.evidence_vertical_lines_px.size()
 	var row_count: int = result.evidence_horizontal_lines_px.size()
+	# Preserve three-edge logical geometry independently of visible-square fitting.
+	result.three_edge_inference = ScreenshotThreeEdgeSquareInference.infer(result)
 	var max_size: int = mini(column_count - 1, row_count - 1)
 	if max_size < MIN_SQUARE_SIZE_CELLS:
 		_set_unresolved(result, "Too few complete grid cells are visible to fit a square.")
@@ -187,6 +195,44 @@ func analyze(result: ScreenshotGridResult) -> bool:
 				+ "the missing fourth boundary requires manual review."
 			)
 	
+	# Compare an inferred square only when all of its grid lines were measured.
+	# Offscreen geometry remains separate metadata until calibration supports it.
+	var reconstruction: Dictionary = result.three_edge_inference
+	if ENABLE_THREE_EDGE_RECONSTRUCTED_SELECTION \
+			and bool(reconstruction.get("available", false)) \
+			and bool(reconstruction.get("fully_measured", false)) \
+			and not result.square_fit_boundary_selected \
+			and not result.square_fit_boundary_candidate.has("candidate") \
+			and not legacy_rejection.is_empty():
+		var reconstructed: Dictionary = _evaluate_candidate(
+			evidence_grids, column_count, row_count,
+			int(reconstruction["left"]), int(reconstruction["top"]),
+			int(reconstruction["cell_count"])
+		)
+		if not reconstructed.is_empty():
+			var raw_deficit: float = float(legacy_best["score"]) - float(reconstructed["score"])
+			var captured_ratio: float = float(reconstructed["captured_warm_ratio"]) / maxf(
+				0.001, float(legacy_best["captured_warm_ratio"])
+			)
+			if raw_deficit <= MAX_RECONSTRUCTED_RAW_SCORE_DEFICIT \
+					and captured_ratio >= MIN_RECONSTRUCTED_CAPTURED_WARM_RELATIVE:
+				best = reconstructed
+				result.square_fit_boundary_candidate = {
+					"candidate": reconstructed,
+					"left": int(reconstruction["left"]),
+					"top": int(reconstruction["top"]),
+					"cell_count": int(reconstruction["cell_count"]),
+					"legacy_score": float(reconstructed["score"]),
+					"ranking_score": float(reconstructed["score"]),
+					"provisional": true,
+					"three_edge_reconstructed": true,
+				}
+				result.square_fit_boundary_selected = true
+				result.square_fit_selection_note = (
+					"Selected a three-edge reconstructed square provisionally; "
+					+ "the missing fourth boundary requires manual review."
+				)
+	
 	# Store the selected candidate geometry and evidence even if confirmation fails.
 	var left: int = int(best["left"])
 	var top: int = int(best["top"])
@@ -220,6 +266,11 @@ func analyze(result: ScreenshotGridResult) -> bool:
 			rejection_reason = (
 				"Three observed transitions support this square, but the fourth "
 				+ "boundary is unavailable; manual review is required."
+			)
+		elif bool(result.square_fit_boundary_candidate.get("three_edge_reconstructed", false)):
+			rejection_reason = (
+				"Three measured transitions imply this square, but the fourth "
+				+ "boundary is inferred; manual review is required."
 			)
 		elif ENABLE_TRANSITION_CANDIDATE_CONFIRMATION:
 			rejection_reason = _get_transition_confirmation_rejection_reason(
@@ -1039,6 +1090,11 @@ func _update_review_metadata(result: ScreenshotGridResult) -> void:
 		result.square_fit_review_reason = (
 			"Three observed transitions support the selected square, "
 			+ "but the fourth boundary is unavailable."
+		)
+	elif result.square_fit_boundary_selected and bool(boundary.get("three_edge_reconstructed", false)):
+		result.square_fit_review_reason = (
+			"Three independently observed transitions imply this square; "
+			+ "the remaining edge was inferred and requires manual review."
 		)
 	elif result.square_fit_boundary_selected and bool(boundary.get("provisional", false)):
 		result.square_fit_review_reason = "A selected boundary reaches the visible grid limit."

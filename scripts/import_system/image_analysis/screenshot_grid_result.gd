@@ -50,6 +50,10 @@ var transition_span_geometry: Dictionary = {}
 # Offscreen indices remain logical and are never mistaken for sampled grid lines.
 var three_edge_inference: Dictionary = {}
 
+# Provisional size and draft placement derived from two opposite observed edges.
+# The missing-axis offset remains unresolved until explicitly reviewed.
+var two_edge_inference: Dictionary = {}
+
 # Keep experimental dim-red observations independent of classified red segments.
 var tentative_dim_red_evidence: Array[Dictionary] = []
 var dim_red_raw_candidate_count: int = 0

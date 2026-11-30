@@ -96,11 +96,15 @@ func analyze(result: ScreenshotGridResult) -> bool:
 	result.square_fit_review_required = false
 	result.square_fit_review_reason = ""
 	result.three_edge_inference.clear()
+	result.two_edge_inference.clear()
 	
 	var column_count: int = result.evidence_vertical_lines_px.size()
 	var row_count: int = result.evidence_horizontal_lines_px.size()
 	# Preserve three-edge logical geometry independently of visible-square fitting.
 	result.three_edge_inference = ScreenshotThreeEdgeSquareInference.infer(result)
+	# Retain a suggested logical square even when the missing-axis offset is unknown.
+	# This must not replace the image-evidence winner or an automatically confirmed square.
+	result.two_edge_inference = ScreenshotTwoEdgeSquareInference.infer(result)
 	var max_size: int = mini(column_count - 1, row_count - 1)
 	if max_size < MIN_SQUARE_SIZE_CELLS:
 		_set_unresolved(result, "Too few complete grid cells are visible to fit a square.")

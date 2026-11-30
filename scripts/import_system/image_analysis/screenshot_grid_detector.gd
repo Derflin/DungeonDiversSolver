@@ -244,6 +244,7 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	result.status_message += "\n" + _format_transition_summary(result)
 	result.status_message += "\n" + _format_full_transition_span_summary(result)
 	result.status_message += "\n" + _format_three_edge_inference_summary(result)
+	result.status_message += "\n" + _format_two_edge_inference_summary(result)
 	result.status_message += "\n" + _format_boundary_aware_square_summary(result)
 	if not result.square_fit_confirmation_note.is_empty():
 		result.status_message += "\nSquare confirmation: " + result.square_fit_confirmation_note
@@ -397,6 +398,34 @@ func _format_three_edge_inference_summary(result: ScreenshotGridResult) -> Strin
 		int(inference["visible_cell_count"]),
 		"fully measurable" if bool(inference["fully_measured"]) else "partially offscreen (not selectable until D4D)",
 		weak_hint_text,
+	]
+
+
+## Reports the size inferred from opposite boundaries without claiming the missing position is verified.
+func _format_two_edge_inference_summary(result: ScreenshotGridResult) -> String:
+	var inference: Dictionary = result.two_edge_inference
+	if not bool(inference.get("available", false)):
+		return "Two-edge inference: unavailable (%s)." % str(inference.get("reason", "No valid opposite-edge pair."))
+
+	var known_edges: PackedInt32Array = inference["observed_lines"]
+	var pair_text: String = (
+		"L #%d / R #%d" % [known_edges[0], known_edges[1]]
+		if str(inference["orientation"]) == "left_right"
+		else "T #%d / B #%d" % [known_edges[2], known_edges[3]]
+	)
+	var placement_text: String = str(inference["placement_source"]).replace("_", " ")
+	var extent_text: String = (
+		"fully measured" if bool(inference["fully_measured"])
+		else "partially offscreen"
+	)
+	return ("Two-edge inference: %s implies %dx%d; suggested (%d,%d) from %s "
+		+ "(%d weak hints); %s, %d visible cells; placement unresolved, "
+		+ "diagnostic only until manual offscreen review.") % [
+		pair_text,
+		int(inference["cell_count"]), int(inference["cell_count"]),
+		int(inference["left"]), int(inference["top"]),
+		placement_text, (inference["weak_hints"] as Array).size(),
+		extent_text, int(inference["visible_cell_count"]),
 	]
 
 

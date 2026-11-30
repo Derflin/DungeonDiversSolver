@@ -2,8 +2,13 @@ class_name ScreenshotImportController
 extends Node
 
 
-# Retains explicit calibration separately from automatically detected bounds.
-var _accepted_bounds_selection: ScreenshotBoundsSelection = null
+signal session_started(session: ScreenshotImportSession)
+signal session_closed(session_id: int)
+
+
+# Owns one workflow session, independently of the importer worker and UI nodes.
+var _session: ScreenshotImportSession = null
+var _next_session_id: int = 0
 
 
 @onready var screenshot_image_input: ScreenshotImageInput = $"../ScreenshotImageInput"
@@ -23,6 +28,9 @@ func _ready() -> void:
 	
 	# Forward analysis progress and completion to the import dialog.
 	screenshot_importer.progress_changed.connect(screenshot_import_dialog.set_stage)
+	# Capture structured workflow events while preserving the existing progress UI.
+	screenshot_importer.progress_changed.connect(_on_operation_progress)
+	screenshot_importer.grid_analysis_started.connect(_on_grid_analysis_started)
 	screenshot_importer.screenshot_prepared.connect(_on_screenshot_prepared)
 	screenshot_importer.grid_diagnostics_ready.connect(_on_grid_diagnostics_ready)
 	screenshot_importer.import_failed.connect(_on_import_failed)
@@ -46,7 +54,10 @@ func open_dialog() -> void:
 	if screenshot_import_dialog.visible or screenshot_importer.is_import_in_progress():
 		return
 	
-	# Prepare the selection view and activate its supported input methods.
+	# Start a fresh session before exposing the new input selection view.
+	_next_session_id += 1
+	_session = ScreenshotImportSession.new(_next_session_id)
+	session_started.emit(_session)
 	screenshot_import_dialog.show_input()
 	_set_input_active(true)
 
@@ -64,7 +75,11 @@ func _set_input_active(active: bool) -> void:
 
 ## Disables screenshot input and releases session-specific bounds when the dialog closes.
 func _on_dialog_closed() -> void:
-	_accepted_bounds_selection = null
+	if _session != null:
+		var closed_id: int = _session.session_id
+		_session.close()
+		_session = null
+		session_closed.emit(closed_id)
 	_set_input_active(false)
 
 #endregion
@@ -93,9 +108,12 @@ func _on_image_file_selected(buffer: PackedByteArray, file_name: String) -> void
 	if not screenshot_import_dialog.is_waiting_for_input() or screenshot_importer.is_import_in_progress():
 		return
 	
-	# Disable additional input before reporting processing progress.
+	if _session == null:
+		return
+	
+	# Each newly selected image creates a new attempt, even at identical dimensions.
+	_session.begin_preparation(file_name)
 	_set_input_active(false)
-	_accepted_bounds_selection = null
 	screenshot_import_dialog.begin()
 	await screenshot_importer.prepare_screenshot(buffer, file_name)
 
@@ -117,6 +135,22 @@ func _on_drop_hover_changed(is_hovering: bool) -> void:
 #endregion
 
 
+#region Workflow Reporting
+
+## Copies measured operation progress into the current session.
+func _on_operation_progress(label: String, completed: int, total: int, indeterminate: bool) -> void:
+	if _session != null:
+		_session.report_operation(label, completed, total, indeterminate)
+
+
+## Moves the session into grid analysis when the importer starts that phase.
+func _on_grid_analysis_started() -> void:
+	if _session != null:
+		_session.begin_grid_analysis()
+
+#endregion
+
+
 #region Preparation Results
 
 ## Displays the decoded screenshot preview after successful preparation.
@@ -127,6 +161,14 @@ func _on_screenshot_prepared(image: Image, preview: Image, file_name: String) ->
 
 ## Displays grid diagnostics and enables boundary review when grid geometry is available.
 func _on_grid_diagnostics_ready(result: ScreenshotGridResult) -> void:
+	# Commit analysis data only when the current session is awaiting this result.
+	if _session != null:
+		if not _session.set_prepared_result(
+			screenshot_importer.source_image, screenshot_importer.preview_image, result
+		):
+			push_warning("Screenshot grid result does not match the active import session.")
+			return
+	
 	if screenshot_import_dialog.visible:
 		screenshot_import_dialog.show_grid_diagnostics(result)
 	
@@ -141,6 +183,9 @@ func _on_grid_diagnostics_ready(result: ScreenshotGridResult) -> void:
 
 ## Displays a screenshot preparation error and restores input availability.
 func _on_import_failed(message: String) -> void:
+	if _session != null:
+		_session.fail(message)
+	
 	if not screenshot_import_dialog.visible:
 		return
 	
@@ -150,6 +195,9 @@ func _on_import_failed(message: String) -> void:
 
 ## Restores screenshot selection after preparation is cancelled.
 func _on_import_cancelled() -> void:
+	if _session != null:
+		_session.cancel()
+	
 	if not screenshot_import_dialog.visible:
 		return
 	
@@ -159,23 +207,40 @@ func _on_import_cancelled() -> void:
 
 ## Opens a local calibration draft for the most recently prepared screenshot.
 func _on_review_bounds_requested() -> void:
-	if screenshot_importer.is_import_in_progress():
+	if screenshot_importer.is_import_in_progress() or _session == null:
 		return
-	var result: ScreenshotGridResult = screenshot_importer.grid_result
-	var preview: Image = screenshot_importer.preview_image
+	if _session.stage != ScreenshotImportSession.Stage.AWAITING_BOUNDS:
+		return
+	var result: ScreenshotGridResult = _session.grid_result
+	var preview: Image = _session.preview_image
+	
 	if result == null or preview == null or not result.has_grid_geometry:
 		return
-	bounds_review_dialog.open_for_result(preview, result, _accepted_bounds_selection)
+	
+	bounds_review_dialog.open_for_result(preview, result, _session.get_accepted_bounds_selection(), _session.session_id, _session.attempt_id)
 
 
 ## Stores user-accepted geometry for later import stages without changing the map.
 func _on_bounds_selection_accepted(selection: ScreenshotBoundsSelection) -> void:
-	_accepted_bounds_selection = selection
+	if _session == null or not _session.accept_bounds(selection):
+		push_warning("Screenshot bounds were not accepted for the current import attempt.")
+		return
+	
 	screenshot_import_dialog.show_bounds_selection_acknowledged(selection)
 
 
 ## Returns the user's accepted geometry, if any, without replacing detector output.
 func get_accepted_bounds_selection() -> ScreenshotBoundsSelection:
-	return _accepted_bounds_selection
+	return _session.get_accepted_bounds_selection() if _session != null else null
+
+
+## Returns the validated effective square or null when manual review is required.
+func get_effective_bounds() -> ScreenshotEffectiveBounds:
+	return _session.get_effective_bounds() if _session != null else null
+
+
+## Exposes the current read-only-by-convention session to future workflow consumers.
+func get_import_session() -> ScreenshotImportSession:
+	return _session
 
 #endregion

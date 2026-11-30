@@ -5,6 +5,7 @@ extends Node
 signal progress_changed(stage: String, completed: int, total: int, indeterminate: bool)
 signal screenshot_prepared(source_image: Image, preview_image: Image, file_name: String)
 signal grid_diagnostics_ready(result: ScreenshotGridResult)
+signal grid_analysis_started()
 signal import_failed(message: String)
 signal import_cancelled()
 
@@ -139,6 +140,9 @@ func prepare_screenshot(buffer: PackedByteArray, file_name: String) -> void:
 	await get_tree().process_frame
 	if _finish_if_cancelled():
 		return
+	
+	# Announce the actual analysis phase without interpreting display labels.
+	grid_analysis_started.emit()
 	
 	var analysis_result: ScreenshotGridResult = await _grid_detector.analyze(image)
 	if _finish_if_cancelled():

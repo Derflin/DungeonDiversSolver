@@ -13,6 +13,8 @@ const MAX_SCROLL_VIEWPORT_RATIO: float = 0.50
 
 
 var _result: ScreenshotGridResult = null
+var _source_session_id: int = -1
+var _source_attempt_id: int = -1
 var _candidates: Array[Dictionary] = []
 var _manual_option_index: int = -1
 var _preferred_inferred_index: int = -1
@@ -71,11 +73,15 @@ func _update_scroll_height() -> void:
 func open_for_result(
 	preview_image: Image,
 	result: ScreenshotGridResult,
-	prior_selection: ScreenshotBoundsSelection = null
+	prior_selection: ScreenshotBoundsSelection = null,
+	source_session_id: int = -1,
+	source_attempt_id: int = -1,
 ) -> void:
 	if preview_image == null or preview_image.is_empty() or result == null:
 		return
 	_result = result
+	_source_session_id = source_session_id
+	_source_attempt_id = source_attempt_id
 	_candidates = result.square_fit_review_candidates.duplicate(true)
 	_preferred_inferred_index = -1
 	_add_inferred_review_candidates()
@@ -88,7 +94,10 @@ func open_for_result(
 	_configure_field_limits()
 
 	# Reopen the user's accepted draft when it belongs to the current screenshot.
-	if prior_selection != null and prior_selection.source_image_size == result.source_size:
+	if prior_selection != null \
+			and prior_selection.session_id == _source_session_id \
+			and prior_selection.attempt_id == _source_attempt_id \
+			and prior_selection.source_image_size == result.source_size:
 		_select_matching_or_manual(prior_selection.grid_origin, prior_selection.grid_size.x)
 		if prior_selection.selection_source == "manual":
 			_select_manual_option()
@@ -360,6 +369,8 @@ func _on_confirm_pressed() -> void:
 		return
 
 	var selection := ScreenshotBoundsSelection.new()
+	selection.session_id = _source_session_id
+	selection.attempt_id = _source_attempt_id
 	selection.source_image_size = _result.source_size
 	selection.grid_origin = Vector2i(roundi(origin_x_spin.value), roundi(origin_y_spin.value))
 	selection.grid_size = Vector2i.ONE * roundi(size_spin.value)

@@ -2,6 +2,10 @@ class_name ScreenshotBoundsSelection
 extends RefCounted
 
 
+# Identifies the exact dialog session and image attempt that produced this acceptance.
+var session_id: int = -1
+var attempt_id: int = -1
+
 # Describes an explicitly accepted, grid-aligned playable region without mutating analysis results.
 var source_image_size: Vector2i = Vector2i.ZERO
 var grid_origin: Vector2i = Vector2i.ZERO

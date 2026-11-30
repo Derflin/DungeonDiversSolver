@@ -1,0 +1,229 @@
+class_name ScreenshotImportSession
+extends RefCounted
+
+
+signal stage_changed(stage: int)
+signal operation_progress_changed(stage: int, operation: String, completed: int, total: int, indeterminate: bool)
+signal effective_bounds_changed(bounds: ScreenshotEffectiveBounds)
+
+
+enum Stage {
+	AWAITING_INPUT,
+	PREPARING_IMAGE,
+	ANALYZING_GRID,
+	AWAITING_BOUNDS,
+	CANCELLED,
+	FAILED,
+	CLOSED,
+}
+
+
+# One dialog session can contain multiple sequential screenshot attempts.
+# A new attempt invalidates all data from the preceding source, even at the same image size.
+var session_id: int = -1
+var attempt_id: int = 0
+var stage: Stage = Stage.AWAITING_INPUT
+var file_name: String = ""
+var source_image: Image = null
+var preview_image: Image = null
+var grid_result: ScreenshotGridResult = null
+var failure_message: String = ""
+var operation_label: String = ""
+var operation_completed: int = 0
+var operation_total: int = 0
+var operation_indeterminate: bool = true
+
+var _accepted_selection: ScreenshotBoundsSelection = null
+
+
+#region Lifecycle
+
+## Creates a session with an identity assigned by the owning controller.
+func _init(id: int = -1) -> void:
+	session_id = id
+
+
+## Starts a new screenshot attempt and clears all prior-source data.
+func begin_preparation(next_file_name: String) -> void:
+	attempt_id += 1
+	file_name = next_file_name
+	source_image = null
+	preview_image = null
+	grid_result = null
+	failure_message = ""
+	_accepted_selection = null
+	operation_label = ""
+	operation_completed = 0
+	operation_total = 0
+	operation_indeterminate = true
+	_set_stage(Stage.PREPARING_IMAGE)
+	effective_bounds_changed.emit(null)
+
+
+## Marks the start of actual grid analysis, independently of display text.
+func begin_grid_analysis() -> void:
+	if stage == Stage.PREPARING_IMAGE:
+		_set_stage(Stage.ANALYZING_GRID)
+
+
+## Retains completed analysis for the current attempt and enables bounds resolution.
+func set_prepared_result(source: Image, preview: Image, result: ScreenshotGridResult) -> bool:
+	if stage != Stage.ANALYZING_GRID or source == null or preview == null or result == null:
+		return false
+	if source.is_empty() or preview.is_empty() or result.source_size != source.get_size():
+		return false
+	if not result.has_valid_source():
+		return false
+
+	source_image = source
+	preview_image = preview
+	grid_result = result
+	_set_stage(Stage.AWAITING_BOUNDS)
+	effective_bounds_changed.emit(get_effective_bounds())
+	return true
+
+
+## Preserves the failure state without storing partially decoded map data.
+func fail(message: String) -> void:
+	failure_message = message
+	_set_stage(Stage.FAILED)
+
+
+## Marks the interrupted attempt without altering the existing game state.
+func cancel() -> void:
+	_set_stage(Stage.CANCELLED)
+
+
+## Ends this session so that its bounds cannot be reused by the next dialog.
+func close() -> void:
+	_accepted_selection = null
+	_set_stage(Stage.CLOSED)
+	effective_bounds_changed.emit(null)
+
+
+## Stores operation counts separately from the workflow lifecycle stage.
+func report_operation(label: String, completed: int, total: int, indeterminate: bool) -> void:
+	if stage != Stage.PREPARING_IMAGE and stage != Stage.ANALYZING_GRID:
+		return
+	operation_label = label
+	operation_total = maxi(0, total)
+	operation_completed = clampi(completed, 0, operation_total) if operation_total > 0 else 0
+	operation_indeterminate = indeterminate or operation_total <= 0
+	operation_progress_changed.emit(
+		stage, operation_label, operation_completed, operation_total, operation_indeterminate
+	)
+
+
+## Changes the workflow stage only when a real transition occurs.
+func _set_stage(next_stage: Stage) -> void:
+	if stage == next_stage:
+		return
+	stage = next_stage
+	stage_changed.emit(stage)
+
+#endregion
+
+
+#region Effective Bounds
+
+## Validates and snapshots an explicitly confirmed selection for this attempt.
+func accept_bounds(selection: ScreenshotBoundsSelection) -> bool:
+	if stage != Stage.AWAITING_BOUNDS or grid_result == null or selection == null:
+		return false
+	if not selection.confirmed_by_user or selection.source_image_size != grid_result.source_size:
+		return false
+	if selection.session_id != session_id or selection.attempt_id != attempt_id:
+		return false
+	if selection.grid_size.x != selection.grid_size.y:
+		return false
+
+	var resolved := ScreenshotEffectiveBounds.create(
+		grid_result, selection.grid_origin, selection.grid_size.x,
+		ScreenshotEffectiveBounds.Source.USER_ACCEPTED, session_id, attempt_id
+	)
+	if resolved == null or not _rect_near(selection.source_bounds_px, resolved.source_bounds_px):
+		return false
+
+	# Store a canonical copy so stale pixel/intersection values cannot be retained.
+	_accepted_selection = _copy_selection(selection)
+	_accepted_selection.source_bounds_px = resolved.source_bounds_px
+	_accepted_selection.visible_bounds_px = resolved.visible_bounds_px
+	_accepted_selection.visible_grid_cells = resolved.visible_measured_grid_cells
+	_accepted_selection.visible_cell_count = resolved.visible_cell_count
+	_accepted_selection.extends_beyond_image = resolved.extends_beyond_image
+	_accepted_selection.extends_beyond_measured_grid = resolved.extends_beyond_measured_grid
+	resolved.was_provisional = selection.was_provisional or resolved.was_provisional
+	effective_bounds_changed.emit(resolved)
+	return true
+
+
+## Returns a copy of the explicitly accepted selection, when one exists.
+func get_accepted_bounds_selection() -> ScreenshotBoundsSelection:
+	return _copy_selection(_accepted_selection)
+
+
+## Resolves the only square that downstream recognition is permitted to use.
+## Two/three-edge proposals remain suggestions until the user accepts them.
+func get_effective_bounds() -> ScreenshotEffectiveBounds:
+	if stage != Stage.AWAITING_BOUNDS or grid_result == null:
+		return null
+
+	if _accepted_selection != null:
+		var accepted: ScreenshotEffectiveBounds = ScreenshotEffectiveBounds.create(
+			grid_result, _accepted_selection.grid_origin, _accepted_selection.grid_size.x,
+			ScreenshotEffectiveBounds.Source.USER_ACCEPTED, session_id, attempt_id
+		)
+		if accepted != null:
+			accepted.was_provisional = _accepted_selection.was_provisional or accepted.was_provisional
+		return accepted
+
+	if not grid_result.has_playable_bounds or not grid_result.playable_bounds_px.has_area():
+		return null
+
+	# Do not infer the origin from the occupied cells or a provisional suggestion.
+	# Only the selected, pixel-matching automatically confirmed candidate is eligible.
+	for candidate in grid_result.square_fit_review_candidates:
+		if not bool(candidate.get("selected", false)):
+			continue
+		var count: int = int(candidate.get("cell_count", 0))
+		if grid_result.playable_grid_size != Vector2i(count, count):
+			continue
+		var origin := Vector2i(int(candidate.get("left", 0)), int(candidate.get("top", 0)))
+		var resolved := ScreenshotEffectiveBounds.create(
+			grid_result, origin, count,
+			ScreenshotEffectiveBounds.Source.AUTOMATIC_CONFIRMED, session_id, attempt_id
+		)
+		if resolved != null and _rect_near(resolved.source_bounds_px, grid_result.playable_bounds_px):
+			return resolved
+	return null
+
+
+## Compares source-pixel bounds to avoid trusting stale or inconsistent metadata.
+static func _rect_near(first: Rect2, second: Rect2) -> bool:
+	const TOLERANCE_PX: float = 1.5
+	return first.position.distance_to(second.position) <= TOLERANCE_PX \
+		and first.size.distance_to(second.size) <= TOLERANCE_PX
+
+
+## Copies the accepted selection while retaining measured intersection metadata.
+static func _copy_selection(selection: ScreenshotBoundsSelection) -> ScreenshotBoundsSelection:
+	if selection == null:
+		return null
+	var copy := ScreenshotBoundsSelection.new()
+	copy.session_id = selection.session_id
+	copy.attempt_id = selection.attempt_id
+	copy.source_image_size = selection.source_image_size
+	copy.grid_origin = selection.grid_origin
+	copy.grid_size = selection.grid_size
+	copy.source_bounds_px = selection.source_bounds_px
+	copy.selection_source = selection.selection_source
+	copy.was_provisional = selection.was_provisional
+	copy.confirmed_by_user = selection.confirmed_by_user
+	copy.visible_bounds_px = selection.visible_bounds_px
+	copy.visible_grid_cells = selection.visible_grid_cells
+	copy.visible_cell_count = selection.visible_cell_count
+	copy.extends_beyond_image = selection.extends_beyond_image
+	copy.extends_beyond_measured_grid = selection.extends_beyond_measured_grid
+	return copy
+
+#endregion

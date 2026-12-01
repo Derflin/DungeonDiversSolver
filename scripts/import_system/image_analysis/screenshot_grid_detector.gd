@@ -299,6 +299,10 @@ func request_cancel() -> void:
 	if _dim_red_detector != null:
 		_dim_red_detector.request_cancel()
 
+#endregion
+
+
+#region Diagnostic Summaries
 
 ## Summarizes the strongest transition on each side using zero-based visible-grid indices.
 func _format_transition_summary(result: ScreenshotGridResult) -> String:

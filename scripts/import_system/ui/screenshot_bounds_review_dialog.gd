@@ -57,6 +57,10 @@ func _ready() -> void:
 	scroll_container.shift_wheel_scrolls_horizontally = false
 	_update_scroll_height()
 
+#endregion
+
+
+#region Review Layout
 
 ## Prevents the review panel from extending beyond the available window height.
 func _update_scroll_height() -> void:
@@ -276,23 +280,6 @@ func _set_fields(left: int, top: int, cell_count: int) -> void:
 	size_spin.value = float(cell_count)
 	_updating_fields = false
 
-
-## Loads the selected candidate or retains a manually editable draft.
-func _on_candidate_selected(index: int) -> void:
-	if index == _manual_option_index:
-		_select_manual_option()
-	else:
-		_select_candidate(index)
-	_refresh_draft()
-
-
-## Treats edited grid coordinates as a custom draft, not an automatic detection.
-func _on_field_changed(_value: float) -> void:
-	if _updating_fields:
-		return
-	_select_manual_option()
-	_refresh_draft()
-
 #endregion
 
 
@@ -390,6 +377,27 @@ func _on_confirm_pressed() -> void:
 	selection.confirmed_by_user = true
 	visible = false
 	selection_accepted.emit(selection)
+
+#endregion
+
+
+#region Input Events
+
+## Loads the selected candidate or retains a manually editable draft.
+func _on_candidate_selected(index: int) -> void:
+	if index == _manual_option_index:
+		_select_manual_option()
+	else:
+		_select_candidate(index)
+	_refresh_draft()
+
+
+## Treats edited grid coordinates as a custom draft, not an automatic detection.
+func _on_field_changed(_value: float) -> void:
+	if _updating_fields:
+		return
+	_select_manual_option()
+	_refresh_draft()
 
 
 ## Cancels the active review without affecting other screenshot shortcuts.

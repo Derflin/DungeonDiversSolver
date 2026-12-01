@@ -155,6 +155,14 @@ func _on_grid_analysis_started() -> void:
 	if _session != null:
 		_session.begin_grid_analysis()
 
+
+## Forwards a measured operation count from the current session to the dialog.
+func _on_session_operation_progress(
+	_stage: int, label: String, completed: int, total: int, indeterminate: bool
+) -> void:
+	if screenshot_import_dialog.visible:
+		screenshot_import_dialog.set_stage(label, completed, total, indeterminate)
+
 #endregion
 
 
@@ -166,29 +174,10 @@ func _on_preview_available(preview: Image) -> void:
 		screenshot_import_dialog.show_processing_preview(preview)
 
 
-## Forwards a measured operation count from the current session to the dialog.
-func _on_session_operation_progress(
-	_stage: int, label: String, completed: int, total: int, indeterminate: bool
-) -> void:
-	if screenshot_import_dialog.visible:
-		screenshot_import_dialog.set_stage(label, completed, total, indeterminate)
-
-
 ## Displays the decoded screenshot preview after successful preparation.
 func _on_screenshot_prepared(image: Image, preview: Image, file_name: String) -> void:
 	if screenshot_import_dialog.visible:
 		screenshot_import_dialog.show_prepared(image, preview, file_name)
-
-
-## Advances only with validated effective bounds; recognition is added in Milestone 3.
-func _on_continue_requested() -> void:
-	if _session == null or _session.stage != ScreenshotImportSession.Stage.AWAITING_BOUNDS:
-		return
-	var bounds: ScreenshotEffectiveBounds = _session.get_effective_bounds()
-	if bounds == null:
-		return
-	screenshot_import_dialog.show_ready_for_recognition(bounds)
-	bounds_ready_for_recognition.emit(bounds, _session.session_id, _session.attempt_id)
 
 
 ## Displays grid diagnostics and enables boundary review when grid geometry is available.
@@ -236,6 +225,10 @@ func _on_import_cancelled() -> void:
 	screenshot_import_dialog.show_cancelled()
 	_set_input_active(true)
 
+#endregion
+
+
+#region Bounds Review and Continuation
 
 ## Opens a local calibration draft for the most recently prepared screenshot.
 func _on_review_bounds_requested() -> void:
@@ -260,6 +253,21 @@ func _on_bounds_selection_accepted(selection: ScreenshotBoundsSelection) -> void
 	
 	screenshot_import_dialog.show_bounds_selection_acknowledged(selection)
 
+
+## Advances only with validated effective bounds; recognition is added in Milestone 3.
+func _on_continue_requested() -> void:
+	if _session == null or _session.stage != ScreenshotImportSession.Stage.AWAITING_BOUNDS:
+		return
+	var bounds: ScreenshotEffectiveBounds = _session.get_effective_bounds()
+	if bounds == null:
+		return
+	screenshot_import_dialog.show_ready_for_recognition(bounds)
+	bounds_ready_for_recognition.emit(bounds, _session.session_id, _session.attempt_id)
+
+#endregion
+
+
+#region Session Accessors
 
 ## Returns the user's accepted geometry, if any, without replacing detector output.
 func get_accepted_bounds_selection() -> ScreenshotBoundsSelection:

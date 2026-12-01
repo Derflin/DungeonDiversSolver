@@ -108,17 +108,6 @@ func set_effective_bounds(bounds: ScreenshotEffectiveBounds) -> void:
 	_refresh_checkpoint()
 
 
-## Displays an image as soon as its preview is decoded, before grid analysis ends.
-func show_processing_preview(preview: Image) -> void:
-	if not _processing or preview == null or preview.is_empty():
-		return
-	if preview_texture.texture == null:
-		preview_texture.texture = ImageTexture.create_from_image(preview)
-	preview_container.visible = true
-	preview_status_label.text = "Screenshot decoded; grid analysis in progress."
-	_queue_scroll_area_update()
-
-
 ## Advances the UI to the next-workflow checkpoint without inventing room results.
 func show_ready_for_recognition(bounds: ScreenshotEffectiveBounds) -> void:
 	if bounds == null:
@@ -171,6 +160,42 @@ func _refresh_checkpoint() -> void:
 	]
 	if not _ready_for_recognition:
 		message_label.text = "Playable bounds resolved. Continue is available; no rooms have been analyzed yet."
+
+#endregion
+
+
+#region Preview and Diagnostics
+
+## Displays an image as soon as its preview is decoded, before grid analysis ends.
+func show_processing_preview(preview: Image) -> void:
+	if not _processing or preview == null or preview.is_empty():
+		return
+	if preview_texture.texture == null:
+		preview_texture.texture = ImageTexture.create_from_image(preview)
+	preview_container.visible = true
+	preview_status_label.text = "Screenshot decoded; grid analysis in progress."
+	_queue_scroll_area_update()
+
+
+## Displays screenshot grid diagnostics over the prepared image preview.
+func show_grid_diagnostics(result: ScreenshotGridResult) -> void:
+	if result == null or _processing or not preview_container.visible:
+		return
+	
+	# Keep diagnostic evidence optional; the normal preview shows only grid/bounds.
+	_analysis_result = result
+	grid_debug_overlay.set_result(result)
+	user_preview_overlay.set_analysis_result(result)
+	user_preview_overlay.set_effective_bounds(_effective_bounds)
+	# The debug component makes itself visible in set_result(); restore the
+	# normal uncluttered mode unless diagnostics were explicitly requested.
+	grid_debug_overlay.visible = diagnostics_toggle.button_pressed
+	user_preview_overlay.visible = not diagnostics_toggle.button_pressed
+	diagnostic_details_label.text = result.status_message
+	if not result.warnings.is_empty():
+		diagnostic_details_label.text += "\nWarnings:\n" + "\n".join(result.warnings)
+	diagnostics_toggle.visible = true
+	_refresh_checkpoint()
 
 
 ## Makes the heavy diagnostic overlay and detailed text explicitly opt-in.
@@ -322,27 +347,6 @@ func show_prepared(image: Image, preview: Image, file_name: String) -> void:
 	_queue_scroll_area_update()
 
 
-## Displays screenshot grid diagnostics over the prepared image preview.
-func show_grid_diagnostics(result: ScreenshotGridResult) -> void:
-	if result == null or _processing or not preview_container.visible:
-		return
-	
-	# Keep diagnostic evidence optional; the normal preview shows only grid/bounds.
-	_analysis_result = result
-	grid_debug_overlay.set_result(result)
-	user_preview_overlay.set_analysis_result(result)
-	user_preview_overlay.set_effective_bounds(_effective_bounds)
-	# The debug component makes itself visible in set_result(); restore the
-	# normal uncluttered mode unless diagnostics were explicitly requested.
-	grid_debug_overlay.visible = diagnostics_toggle.button_pressed
-	user_preview_overlay.visible = not diagnostics_toggle.button_pressed
-	diagnostic_details_label.text = result.status_message
-	if not result.warnings.is_empty():
-		diagnostic_details_label.text += "\nWarnings:\n" + "\n".join(result.warnings)
-	diagnostics_toggle.visible = true
-	_refresh_checkpoint()
-
-
 ## Displays an error and keeps screenshot selection available for another attempt.
 func show_error(message: String) -> void:
 	_show_selection_message("Screenshot could not be prepared", message)
@@ -444,6 +448,24 @@ func _on_select_screenshot_button_pressed() -> void:
 	select_screenshot_requested.emit()
 
 
+## Requests calibration only after screenshot processing has finished.
+func _on_review_bounds_pressed() -> void:
+	if _processing or not review_bounds_button.visible or bounds_review_dialog.is_review_open():
+		return
+	review_bounds_requested.emit()
+
+
+## Requests progression only after the session has valid effective bounds.
+func _on_continue_pressed() -> void:
+	if _processing or _ready_for_recognition or _effective_bounds == null:
+		return
+	continue_requested.emit()
+
+#endregion
+
+
+#region Scroll Layout
+
 ## Defers scroll sizing until the label and preview have completed their layout.
 func _queue_scroll_area_update() -> void:
 	if _scroll_area_update_queued:
@@ -467,20 +489,6 @@ func _update_scroll_area() -> void:
 		var minimum_size: Vector2 = smooth_scroll_container.custom_minimum_size
 		minimum_size.y = desired_height
 		smooth_scroll_container.custom_minimum_size = minimum_size
-
-
-## Requests calibration only after screenshot processing has finished.
-func _on_review_bounds_pressed() -> void:
-	if _processing or not review_bounds_button.visible or bounds_review_dialog.is_review_open():
-		return
-	review_bounds_requested.emit()
-
-
-## Requests progression only after the session has valid effective bounds.
-func _on_continue_pressed() -> void:
-	if _processing or _ready_for_recognition or _effective_bounds == null:
-		return
-	continue_requested.emit()
 
 #endregion
 

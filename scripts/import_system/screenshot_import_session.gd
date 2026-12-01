@@ -6,6 +6,7 @@ signal stage_changed(stage: int)
 signal operation_progress_changed(stage: int, operation: String, completed: int, total: int, indeterminate: bool)
 signal effective_bounds_changed(bounds: ScreenshotEffectiveBounds)
 signal cell_visibility_changed(grid: ScreenshotCellGrid)
+signal occupancy_recognition_ready(grid: ScreenshotCellGrid)
 
 
 enum Stage {
@@ -13,6 +14,8 @@ enum Stage {
 	PREPARING_IMAGE,
 	ANALYZING_GRID,
 	AWAITING_BOUNDS,
+	ANALYZING_OCCUPANCY,
+	OCCUPANCY_READY,
 	CANCELLED,
 	FAILED,
 	CLOSED,
@@ -43,8 +46,8 @@ var operation_indeterminate: bool = true
 # remain part of the analyzer result and are resolved when requested.
 var _accepted_selection: ScreenshotBoundsSelection = null
 
-# Visibility-only cell snapshot for the current accepted bounds. No occupancy
-# classification is stored until Milestone 3A.2 supplies real image evidence.
+# Current accepted attempt's logical cell grid. Occupancy fields are filled only
+# after the occupancy detector finishes successfully.
 var _cell_grid: ScreenshotCellGrid = null
 
 
@@ -119,7 +122,7 @@ func close() -> void:
 
 ## Stores operation counts separately from the workflow lifecycle stage.
 func report_operation(label: String, completed: int, total: int, indeterminate: bool) -> void:
-	if stage != Stage.PREPARING_IMAGE and stage != Stage.ANALYZING_GRID:
+	if stage != Stage.PREPARING_IMAGE and stage != Stage.ANALYZING_GRID and stage != Stage.ANALYZING_OCCUPANCY:
 		return
 	operation_label = label
 	operation_total = maxi(0, total)
@@ -185,7 +188,7 @@ func get_accepted_bounds_selection() -> ScreenshotBoundsSelection:
 ## Resolves the only square that downstream recognition is permitted to use.
 ## Two/three-edge proposals remain suggestions until the user accepts them.
 func get_effective_bounds() -> ScreenshotEffectiveBounds:
-	if stage != Stage.AWAITING_BOUNDS or grid_result == null:
+	if (stage != Stage.AWAITING_BOUNDS and stage != Stage.ANALYZING_OCCUPANCY and stage != Stage.OCCUPANCY_READY) or grid_result == null:
 		return null
 	
 	if _accepted_selection != null:
@@ -261,6 +264,29 @@ func set_cell_grid(grid: ScreenshotCellGrid) -> bool:
 		return false
 	_cell_grid = grid
 	cell_visibility_changed.emit(_cell_grid)
+	return true
+
+
+## Enters actual occupancy analysis only after visibility and bounds are validated.
+func begin_occupancy_analysis() -> bool:
+	if stage != Stage.AWAITING_BOUNDS or _cell_grid == null:
+		return false
+	var bounds: ScreenshotEffectiveBounds = get_effective_bounds()
+	if bounds == null or not _cell_grid.matches_bounds(bounds):
+		return false
+	_set_stage(Stage.ANALYZING_OCCUPANCY)
+	return true
+
+
+## Publishes completed occupancy only for this still-active screenshot attempt.
+func finish_occupancy_analysis() -> bool:
+	if stage != Stage.ANALYZING_OCCUPANCY or _cell_grid == null:
+		return false
+	for cell in _cell_grid.get_cells():
+		if cell.has_visible_pixels() and cell.occupancy == ScreenshotCellObservation.Occupancy.NOT_ANALYZED:
+			return false
+	_set_stage(Stage.OCCUPANCY_READY)
+	occupancy_recognition_ready.emit(_cell_grid)
 	return true
 
 

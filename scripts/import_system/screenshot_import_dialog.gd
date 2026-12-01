@@ -94,6 +94,10 @@ func set_workflow_stage(stage: int) -> void:
 			_set_completed_stages(0)
 		ScreenshotImportSession.Stage.ANALYZING_GRID:
 			_set_completed_stages(1)
+		ScreenshotImportSession.Stage.ANALYZING_OCCUPANCY:
+			_set_completed_stages(2)
+		ScreenshotImportSession.Stage.OCCUPANCY_READY:
+			_set_completed_stages(3)
 		ScreenshotImportSession.Stage.AWAITING_BOUNDS:
 			_refresh_checkpoint()
 		_:
@@ -120,6 +124,62 @@ func show_ready_for_recognition(bounds: ScreenshotEffectiveBounds) -> void:
 	)
 	continue_button.disabled = true
 	_refresh_checkpoint()
+
+
+## Starts occupancy recognition without displaying fabricated per-cell results.
+func show_occupancy_processing(grid: ScreenshotCellGrid) -> void:
+	if grid == null:
+		return
+	_processing = true
+	_ready_for_recognition = true
+	_set_progress_view_active(true)
+	_set_completed_stages(2)
+	stage_label.text = "Analyzing room occupancy"
+	message_label.text = "Examining visible cells. No changes are being made to the map."
+	cell_progress_label.visible = true
+	cell_progress_label.text = "Preparing cell observations..."
+	continue_button.disabled = true
+	review_bounds_button.disabled = true
+	close_button.text = "Cancel"
+	close_button.disabled = false
+	current_progress_bar.indeterminate = true
+	current_progress_detail_label.text = "Preparing cell analysis"
+	_queue_scroll_area_update()
+
+
+## Shows which logical cell is being processed, not yet its classification.
+func set_active_occupancy_cell(map_cell: Vector2i) -> void:
+	if not _processing:
+		return
+	cell_progress_label.text = "Analyzing map cell (%d, %d)" % [map_cell.x, map_cell.y]
+
+
+## Finishes recognition with an evidence summary; color overlays follow in 3A.3.
+func show_occupancy_complete(grid: ScreenshotCellGrid) -> void:
+	if grid == null:
+		return
+	_processing = false
+	_ready_for_recognition = true
+	_set_completed_stages(3)
+	var counts: Dictionary = grid.get_occupancy_counts()
+	stage_label.text = "Cell occupancy analysis finished"
+	message_label.text = (
+		"Tentative occupancy: %d room, %d empty, %d checked, %d uncertain, "
+		+ "%d not analyzed (including offscreen). No map changes were made."
+	) % [counts["room"], counts["empty"], counts["checked_empty"],
+		counts["uncertain"], counts["not_analyzed"]]
+	cell_progress_label.visible = true
+	cell_progress_label.text = "Cell analysis complete; visual overlays follow in Milestone 3A.3"
+	current_progress_detail_label.text = "Current operation complete"
+	current_progress_bar.indeterminate = false
+	current_progress_bar.min_value = 0.0
+	current_progress_bar.max_value = 1.0
+	current_progress_bar.value = 1.0
+	close_button.text = "Close"
+	close_button.disabled = false
+	continue_button.disabled = true
+	review_bounds_button.disabled = true
+	_queue_scroll_area_update()
 
 
 ## Shows how many of the seven planned workflow stages have actually completed.
@@ -347,6 +407,11 @@ func show_error(message: String) -> void:
 func show_cancelled() -> void:
 	_show_selection_message("Screenshot preparation cancelled", "The current map was not changed.")
 	set_bounds_review_available(false)
+
+
+## Displays a cancellation message specific to the occupancy stage.
+func show_occupancy_cancelled() -> void:
+	_show_selection_message("Cell occupancy analysis cancelled", "The current map was not changed.")
 
 
 ## Displays an input-view error or cancellation message without stale results.

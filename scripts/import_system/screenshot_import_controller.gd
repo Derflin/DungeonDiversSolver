@@ -6,12 +6,14 @@ signal session_started(session: ScreenshotImportSession)
 signal session_closed(session_id: int)
 signal bounds_ready_for_recognition(bounds: ScreenshotEffectiveBounds, session_id: int, attempt_id: int)
 signal cell_visibility_ready(grid: ScreenshotCellGrid, session_id: int, attempt_id: int)
+signal cell_occupancy_ready(grid: ScreenshotCellGrid, session_id: int, attempt_id: int)
 
 
 # Owns the current workflow session, not image-analysis algorithms or map state.
 # Session and attempt identities prevent stale calibration data from being reused.
 var _session: ScreenshotImportSession = null
 var _next_session_id: int = 0
+var _occupancy_detector: ScreenshotCellOccupancyDetector = null
 
 
 # Collaborators: platform input, import worker, main dialog and review modal.
@@ -43,11 +45,18 @@ func _ready() -> void:
 	# Route dialog actions to their corresponding input or processing operations.
 	screenshot_import_dialog.select_screenshot_requested.connect(_on_select_screenshot_requested)
 	screenshot_import_dialog.paste_screenshot_requested.connect(_on_paste_screenshot_requested)
-	screenshot_import_dialog.cancel_requested.connect(screenshot_importer.request_cancel)
+	screenshot_import_dialog.cancel_requested.connect(_on_cancel_requested)
 	screenshot_import_dialog.close_requested.connect(_on_dialog_closed)
 	screenshot_import_dialog.review_bounds_requested.connect(_on_review_bounds_requested)
 	screenshot_import_dialog.continue_requested.connect(_on_continue_requested)
 	bounds_review_dialog.selection_accepted.connect(_on_bounds_selection_accepted)
+	
+	# The recognition worker has no dependency on the screenshot dialog or map state.
+	_occupancy_detector = ScreenshotCellOccupancyDetector.new()
+	_occupancy_detector.name = "ScreenshotCellOccupancyDetector"
+	add_child(_occupancy_detector)
+	_occupancy_detector.progress_changed.connect(_on_occupancy_progress)
+	_occupancy_detector.cell_started.connect(_on_occupancy_cell_started)
 
 #endregion
 
@@ -79,6 +88,14 @@ func is_dialog_open() -> bool:
 func _set_input_active(active: bool) -> void:
 	screenshot_image_input.set_drop_enabled(active)
 	screenshot_image_input.set_paste_enabled(active)
+
+
+## Routes cancellation to the currently running operation, if any.
+func _on_cancel_requested() -> void:
+	if _occupancy_detector != null and _occupancy_detector.is_analyzing():
+		_occupancy_detector.request_cancel()
+	else:
+		screenshot_importer.request_cancel()
 
 
 ## Disables screenshot input and releases session-specific bounds when the dialog closes.
@@ -256,16 +273,15 @@ func _on_bounds_selection_accepted(selection: ScreenshotBoundsSelection) -> void
 	# through its signal connection, so no additional UI refresh is needed.
 
 
-## Prepares a visibility-only cell grid after validated bounds are continued.
-## Room occupancy detection and live cell overlays are added in later 3A steps.
+## Builds visibility records, then classifies usable cells without modifying the map.
 func _on_continue_requested() -> void:
 	if _session == null or _session.stage != ScreenshotImportSession.Stage.AWAITING_BOUNDS:
 		return
 	var bounds: ScreenshotEffectiveBounds = _session.get_effective_bounds()
-	if bounds == null:
+	if bounds == null or _occupancy_detector == null or _occupancy_detector.is_analyzing():
 		return
 	
-	# Use the original detector geometry; never infer empty cells from missing pixels.
+	# Preserve 3A.1's complete logical grid, including offscreen cells.
 	var grid: ScreenshotCellGrid = ScreenshotCellVisibilityAnalyzer.analyze(
 		_session.grid_result, bounds
 	)
@@ -273,10 +289,51 @@ func _on_continue_requested() -> void:
 		push_warning("Could not build cell visibility for the current screenshot attempt.")
 		return
 	
-	# Keep Preparation B's checkpoint unchanged; only expose structured data.
-	screenshot_import_dialog.show_ready_for_recognition(bounds)
-	bounds_ready_for_recognition.emit(bounds, _session.session_id, _session.attempt_id)
-	cell_visibility_ready.emit(grid, _session.session_id, _session.attempt_id)
+	# Capture session identity across awaits, so an old worker can never
+	# publish its result to a newly opened screenshot attempt.
+	var active_session: ScreenshotImportSession = _session
+	var current_attempt: int = active_session.attempt_id
+	bounds_ready_for_recognition.emit(bounds, active_session.session_id, current_attempt)
+	cell_visibility_ready.emit(grid, active_session.session_id, current_attempt)
+	if not active_session.begin_occupancy_analysis():
+		return
+	
+	screenshot_import_dialog.show_occupancy_processing(grid)
+	var succeeded: bool = await _occupancy_detector.analyze(
+		active_session.source_image, active_session.grid_result, grid
+	)
+	if _session != active_session or active_session.attempt_id != current_attempt:
+		return
+	if not succeeded:
+		var error: String = _occupancy_detector.get_last_error()
+		if error == "cancelled":
+			active_session.cancel()
+			screenshot_import_dialog.show_occupancy_cancelled()
+		else:
+			active_session.fail(error)
+			screenshot_import_dialog.show_error(error)
+		_set_input_active(true)
+		return
+	if not active_session.finish_occupancy_analysis():
+		active_session.fail("Cell occupancy results could not be completed.")
+		screenshot_import_dialog.show_error("Cell occupancy results could not be completed.")
+		_set_input_active(true)
+		return
+	
+	screenshot_import_dialog.show_occupancy_complete(grid)
+	cell_occupancy_ready.emit(grid, active_session.session_id, current_attempt)
+
+
+## Forwards measured occupancy progress to the existing current-stage indicator.
+func _on_occupancy_progress(operation: String, completed: int, total: int) -> void:
+	if _session != null and _session.stage == ScreenshotImportSession.Stage.ANALYZING_OCCUPANCY:
+		_session.report_operation(operation, completed, total, total <= 0)
+
+
+## Displays the coordinate currently being inspected; per-cell colors follow in 3A.3.
+func _on_occupancy_cell_started(cell: ScreenshotCellObservation, _completed: int, _total: int) -> void:
+	if _session != null and _session.stage == ScreenshotImportSession.Stage.ANALYZING_OCCUPANCY:
+		screenshot_import_dialog.set_active_occupancy_cell(cell.map_cell)
 
 #endregion
 
@@ -293,7 +350,7 @@ func get_effective_bounds() -> ScreenshotEffectiveBounds:
 	return _session.get_effective_bounds() if _session != null else null
 
 
-## Returns the visibility-only cell grid for the current accepted bounds.
+## Returns the active logical cell grid, including completed occupancy results.
 func get_cell_grid() -> ScreenshotCellGrid:
 	return _session.get_cell_grid() if _session != null else null
 

@@ -94,6 +94,31 @@ func get_visibility_counts() -> Dictionary:
 	return counts
 
 
+## Counts classification outcomes independently of geometric visibility.
+## NOT_ANALYZED includes deliberately skipped offscreen cells.
+func get_occupancy_counts() -> Dictionary:
+	var counts: Dictionary = {
+		"room": 0,
+		"empty": 0,
+		"checked_empty": 0,
+		"uncertain": 0,
+		"not_analyzed": 0,
+	}
+	for cell in _cells:
+		match cell.occupancy:
+			ScreenshotCellObservation.Occupancy.ROOM:
+				counts["room"] += 1
+			ScreenshotCellObservation.Occupancy.EMPTY:
+				counts["empty"] += 1
+			ScreenshotCellObservation.Occupancy.CHECKED_EMPTY:
+				counts["checked_empty"] += 1
+			ScreenshotCellObservation.Occupancy.UNCERTAIN:
+				counts["uncertain"] += 1
+			_:
+				counts["not_analyzed"] += 1
+	return counts
+
+
 ## Checks that this grid belongs to the exact accepted screenshot attempt.
 func matches_bounds(bounds: ScreenshotEffectiveBounds) -> bool:
 	if bounds == null:

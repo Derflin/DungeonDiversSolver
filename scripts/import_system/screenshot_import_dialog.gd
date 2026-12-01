@@ -27,6 +27,9 @@ var _ready_for_recognition: bool = false
 # Presentation-only reference; the session remains the source of truth.
 var _occupancy_grid: ScreenshotCellGrid = null
 
+# Inspector state is local to presentation and never edits the cell grid.
+var _inspected_cell: ScreenshotCellObservation = null
+
 
 # Selection view and its input-status feedback.
 @onready var input_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer
@@ -51,6 +54,8 @@ var _occupancy_grid: ScreenshotCellGrid = null
 @onready var preview_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewLabel
 @onready var reconstructed_preview: ScreenshotImportReconstructedPreview = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/ReconstructedPreview
 @onready var occupancy_legend_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/OccupancyLegendLabel
+@onready var cell_inspection_toggle: CheckButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/CellInspectionToggle
+@onready var cell_inspection_details_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/CellInspectionDetailsLabel
 @onready var user_preview_overlay: ScreenshotImportPreviewOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture/UserPreviewOverlay
 @onready var diagnostics_toggle: CheckButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/DiagnosticsToggle
 @onready var diagnostic_details_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/DiagnosticDetailsLabel
@@ -76,6 +81,9 @@ func _ready() -> void:
 	
 	continue_button.pressed.connect(_on_continue_pressed)
 	diagnostics_toggle.toggled.connect(_on_diagnostics_toggled)
+	cell_inspection_toggle.toggled.connect(_on_cell_inspection_toggled)
+	preview_texture.gui_input.connect(_on_screenshot_preview_gui_input)
+	reconstructed_preview.gui_input.connect(_on_reconstructed_preview_gui_input)
 	preview_mode_selector.clear()
 	preview_mode_selector.add_item("Screenshot overlay")
 	preview_mode_selector.add_item("Reconstructed occupancy map")
@@ -140,6 +148,7 @@ func show_occupancy_processing(grid: ScreenshotCellGrid) -> void:
 	_processing = true
 	_ready_for_recognition = true
 	_occupancy_grid = grid
+	_clear_cell_inspection()
 	user_preview_overlay.set_cell_grid(grid)
 	reconstructed_preview.set_cell_grid(grid)
 	preview_mode_selector.set_item_disabled(1, true)
@@ -207,6 +216,7 @@ func show_occupancy_complete(grid: ScreenshotCellGrid) -> void:
 	user_preview_overlay.clear_active_cell()
 	reconstructed_preview.clear_active_cell()
 	preview_mode_selector.set_item_disabled(1, false)
+	cell_inspection_toggle.visible = true
 	diagnostics_toggle.disabled = false
 	current_progress_detail_label.text = "Current operation complete"
 	current_progress_bar.indeterminate = false
@@ -298,6 +308,12 @@ func show_grid_diagnostics(result: ScreenshotGridResult) -> void:
 
 ## Makes the heavy diagnostic overlay and detailed text explicitly opt-in.
 func _on_diagnostics_toggled(enabled: bool) -> void:
+	# Grid-analysis diagnostics and per-cell selection are independent modes;
+	# the heavy grid debug overlay should not cover an inspected occupancy cell.
+	if enabled and cell_inspection_toggle.button_pressed:
+		cell_inspection_toggle.set_pressed_no_signal(false)
+		_set_cell_inspection_active(false)
+	
 	# Detailed grid evidence is only meaningful over the source screenshot.
 	if enabled and preview_mode_selector.selected == 1:
 		preview_mode_selector.select(0)
@@ -322,6 +338,82 @@ func _on_preview_mode_selected(index: int) -> void:
 #endregion
 
 
+#region Cell Inspection
+
+## Enables click-to-inspect after classification without changing the cell grid.
+func _on_cell_inspection_toggled(enabled: bool) -> void:
+	if enabled and diagnostics_toggle.button_pressed:
+		diagnostics_toggle.set_pressed_no_signal(false)
+		_on_diagnostics_toggled(false)
+	_set_cell_inspection_active(enabled)
+
+
+## Changes preview click handling and clears stale selections on deactivation.
+func _set_cell_inspection_active(enabled: bool) -> void:
+	var active: bool = enabled and _occupancy_grid != null and not _processing
+	preview_texture.mouse_filter = Control.MOUSE_FILTER_PASS if active else Control.MOUSE_FILTER_IGNORE
+	reconstructed_preview.mouse_filter = Control.MOUSE_FILTER_PASS if active else Control.MOUSE_FILTER_IGNORE
+	if active:
+		cell_inspection_details_label.visible = true
+		if _inspected_cell == null:
+			cell_inspection_details_label.text = "Click any visible screenshot cell or any reconstructed-map cell to inspect its evidence."
+	else:
+		_inspected_cell = null
+		cell_inspection_details_label.visible = false
+		user_preview_overlay.set_inspected_cell(Vector2i(-1, -1))
+		reconstructed_preview.set_inspected_cell(Vector2i(-1, -1))
+	_queue_scroll_area_update()
+
+
+## Resets the optional inspector between screenshots and processing attempts.
+func _clear_cell_inspection() -> void:
+	cell_inspection_toggle.set_pressed_no_signal(false)
+	cell_inspection_toggle.visible = false
+	_set_cell_inspection_active(false)
+
+
+## Selects a screenshot-visible cell using the exact overlay projection.
+func _on_screenshot_preview_gui_input(event: InputEvent) -> void:
+	if not _is_inspection_click(event):
+		return
+	var button_event: InputEventMouseButton = event as InputEventMouseButton
+	_inspect_cell(user_preview_overlay.get_cell_at_local_position(button_event.position))
+
+
+## Selects any logical cell, including offscreen cells, in the reconstructed view.
+func _on_reconstructed_preview_gui_input(event: InputEvent) -> void:
+	if not _is_inspection_click(event):
+		return
+	var button_event: InputEventMouseButton = event as InputEventMouseButton
+	_inspect_cell(reconstructed_preview.get_cell_at_local_position(button_event.position))
+
+
+## Accepts only an intentional left-click after the completed occupancy stage.
+func _is_inspection_click(event: InputEvent) -> bool:
+	if _processing or _occupancy_grid == null or not cell_inspection_toggle.button_pressed:
+		return false
+	if not (event is InputEventMouseButton):
+		return false
+	var button_event: InputEventMouseButton = event as InputEventMouseButton
+	return button_event.pressed and button_event.button_index == MOUSE_BUTTON_LEFT
+
+
+## Shows a read-only report for the exact shared observation instance.
+func _inspect_cell(cell: ScreenshotCellObservation) -> void:
+	if cell == null or _occupancy_grid == null:
+		return
+	if _occupancy_grid.get_cell(cell.map_cell) != cell:
+		return
+	_inspected_cell = cell
+	cell_inspection_details_label.text = ScreenshotCellInspectionFormatter.format_cell(cell)
+	cell_inspection_details_label.visible = true
+	user_preview_overlay.set_inspected_cell(cell.map_cell)
+	reconstructed_preview.set_inspected_cell(cell.map_cell)
+	_queue_scroll_area_update()
+
+#endregion
+
+
 #region Dialog Views
 
 ## Switches the main dialog between image selection and processing feedback.
@@ -339,6 +431,7 @@ func _clear_import_presentation() -> void:
 	_effective_bounds = null
 	_ready_for_recognition = false
 	_occupancy_grid = null
+	_clear_cell_inspection()
 	
 	# Clear the displayed screenshot and both independent overlay layers.
 	preview_container.visible = false

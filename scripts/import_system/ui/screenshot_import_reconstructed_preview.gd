@@ -14,11 +14,13 @@ const EMPTY_COLOR: Color = Color(0.47, 0.23, 0.27, 0.92)
 const CHECKED_COLOR: Color = Color(0.58, 0.25, 0.30, 0.96)
 const UNCERTAIN_COLOR: Color = Color(0.68, 0.46, 0.20, 0.95)
 const ACTIVE_COLOR: Color = Color(1.0, 0.39, 0.72, 1.0)
+const INSPECTED_COLOR: Color = Color(1.0, 0.93, 0.42, 1.0)
 const MARGIN: float = 12.0
 
 
 var _cell_grid: ScreenshotCellGrid = null
 var _active_cell: Vector2i = Vector2i(-1, -1)
+var _inspected_cell: Vector2i = Vector2i(-1, -1)
 
 
 #region Lifecycle
@@ -33,6 +35,7 @@ func _ready() -> void:
 func clear_preview() -> void:
 	_cell_grid = null
 	_active_cell = Vector2i(-1, -1)
+	_inspected_cell = Vector2i(-1, -1)
 	queue_redraw()
 
 
@@ -40,6 +43,7 @@ func clear_preview() -> void:
 func set_cell_grid(grid: ScreenshotCellGrid) -> void:
 	_cell_grid = grid
 	_active_cell = Vector2i(-1, -1)
+	_inspected_cell = Vector2i(-1, -1)
 	queue_redraw()
 
 
@@ -59,6 +63,35 @@ func clear_active_cell() -> void:
 func notify_cell_classified(cell: ScreenshotCellObservation) -> void:
 	if _cell_grid != null and _cell_grid.get_cell(cell.map_cell) == cell:
 		queue_redraw()
+
+
+## Outlines the inspected logical cell in the reconstructed preview.
+func set_inspected_cell(map_cell: Vector2i) -> void:
+	_inspected_cell = map_cell
+	queue_redraw()
+
+
+## Maps a displayed position to a logical cell using the exact drawing geometry.
+func get_cell_at_local_position(local_position: Vector2) -> ScreenshotCellObservation:
+	if _cell_grid == null or not _cell_grid.is_complete():
+		return null
+	if _cell_grid.grid_size.x <= 0 or _cell_grid.grid_size.y <= 0:
+		return null
+	var available: Vector2 = size - Vector2.ONE * (MARGIN * 2.0)
+	if available.x <= 0.0 or available.y <= 0.0:
+		return null
+	var cell_side: float = minf(
+		available.x / float(_cell_grid.grid_size.x),
+		available.y / float(_cell_grid.grid_size.y)
+	)
+	var board_size: Vector2 = Vector2(_cell_grid.grid_size) * cell_side
+	var board_origin: Vector2 = (size - board_size) * 0.5
+	var board_rect: Rect2 = Rect2(board_origin, board_size)
+	if not board_rect.has_point(local_position):
+		return null
+	var relative: Vector2 = local_position - board_origin
+	var map_cell: Vector2i = Vector2i(floori(relative.x / cell_side), floori(relative.y / cell_side))
+	return _cell_grid.get_cell(map_cell)
 
 #endregion
 
@@ -93,6 +126,12 @@ func _draw() -> void:
 		if active != null:
 			var active_origin: Vector2 = board_origin + Vector2(active.map_cell) * cell_side
 			draw_rect(Rect2(active_origin, Vector2.ONE * cell_side), ACTIVE_COLOR, false, 2.6)
+	
+	if _inspected_cell.x >= 0:
+		var inspected: ScreenshotCellObservation = _cell_grid.get_cell(_inspected_cell)
+		if inspected != null:
+			var inspected_origin: Vector2 = board_origin + Vector2(inspected.map_cell) * cell_side
+			draw_rect(Rect2(inspected_origin, Vector2.ONE * cell_side), INSPECTED_COLOR, false, 2.6)
 
 
 ## Renders one occupancy classification without changing the observation.

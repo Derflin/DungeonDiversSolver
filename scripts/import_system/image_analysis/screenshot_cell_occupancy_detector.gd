@@ -174,6 +174,7 @@ func _classify_cell(
 			return
 		cell.occupancy = ScreenshotCellObservation.Occupancy.CHECKED_EMPTY
 		cell.occupancy_confidence = verified
+		cell.occupancy_evidence["reason"] = "verified_checked_marker"
 		return
 	if suspected > 0.0:
 		cell.occupancy_evidence["reason"] = "suspected_checked_marker"
@@ -188,11 +189,14 @@ func _classify_cell(
 		cell.occupancy_confidence = maxf(room_score, 0.65) if bright_interior_support else room_score
 		if bright_interior_support and not structural_room_support:
 			cell.occupancy_evidence["reason"] = "strong_interior_without_border"
+		else:
+			cell.occupancy_evidence["reason"] = "structural_room_support"
 	elif room_score <= EMPTY_SCORE_MAX and border_score <= BORDER_EMPTY_MAX \
 			and interior_score <= INTERIOR_EMPTY_MAX \
 			and interior_spread <= MAX_EMPTY_INTERIOR_SPREAD and background_like_luma:
 		cell.occupancy = ScreenshotCellObservation.Occupancy.EMPTY
 		cell.occupancy_confidence = 1.0 - room_score
+		cell.occupancy_evidence["reason"] = "background_like_empty"
 	else:
 		cell.occupancy_evidence["reason"] = "ambiguous_structure"
 

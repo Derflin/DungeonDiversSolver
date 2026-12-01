@@ -18,6 +18,7 @@ const CHECKED_FILL: Color = Color(0.92, 0.28, 0.32, 0.28)
 const UNCERTAIN_FILL: Color = Color(0.97, 0.67, 0.22, 0.32)
 const CHECKED_STRIPE: Color = Color(0.97, 0.26, 0.32, 0.76)
 const ACTIVE_COLOR: Color = Color(1.0, 0.39, 0.72, 0.98)
+const INSPECTED_COLOR: Color = Color(1.0, 0.93, 0.42, 1.0)
 
 
 var _result: ScreenshotGridResult = null
@@ -28,6 +29,7 @@ var _has_suggestion: bool = false
 # The grid owns per-cell results; this overlay only reads them and requests redraws.
 var _cell_grid: ScreenshotCellGrid = null
 var _active_cell: Vector2i = Vector2i(-1, -1)
+var _inspected_cell: Vector2i = Vector2i(-1, -1)
 
 
 #region Lifecycle
@@ -46,6 +48,7 @@ func clear_preview() -> void:
 	_has_suggestion = false
 	_cell_grid = null
 	_active_cell = Vector2i(-1, -1)
+	_inspected_cell = Vector2i(-1, -1)
 	queue_redraw()
 
 
@@ -72,6 +75,7 @@ func set_effective_bounds(bounds: ScreenshotEffectiveBounds) -> void:
 func set_cell_grid(grid: ScreenshotCellGrid) -> void:
 	_cell_grid = grid
 	_active_cell = Vector2i(-1, -1)
+	_inspected_cell = Vector2i(-1, -1)
 	queue_redraw()
 
 
@@ -91,6 +95,39 @@ func clear_active_cell() -> void:
 func notify_cell_classified(cell: ScreenshotCellObservation) -> void:
 	if _cell_grid != null and _cell_grid.get_cell(cell.map_cell) == cell:
 		queue_redraw()
+
+
+## Outlines the inspected cell independently from the pink processing marker.
+func set_inspected_cell(map_cell: Vector2i) -> void:
+	_inspected_cell = map_cell
+	queue_redraw()
+
+
+## Returns the cell under a displayed screenshot pixel, respecting letterboxing.
+## Caller supplies a position local to PreviewTexture (same size as this overlay).
+func get_cell_at_local_position(local_position: Vector2) -> ScreenshotCellObservation:
+	if _cell_grid == null or _result == null or not _result.has_valid_source():
+		return null
+	var texture_rect: TextureRect = get_parent() as TextureRect
+	if texture_rect == null or texture_rect.texture == null:
+		return null
+	var texture_size: Vector2 = texture_rect.texture.get_size()
+	if texture_size.x <= 0.0 or texture_size.y <= 0.0 or size.x <= 0.0 or size.y <= 0.0:
+		return null
+	var scale_factor: float = minf(size.x / texture_size.x, size.y / texture_size.y)
+	var displayed_size: Vector2 = texture_size * scale_factor
+	var image_rect: Rect2 = Rect2((size - displayed_size) * 0.5, displayed_size)
+	if not image_rect.has_point(local_position):
+		return null
+	var source_size: Vector2 = Vector2(_result.source_size)
+	var source_position: Vector2 = Vector2(
+		(local_position.x - image_rect.position.x) / image_rect.size.x * source_size.x,
+		(local_position.y - image_rect.position.y) / image_rect.size.y * source_size.y
+	)
+	for cell in _cell_grid.get_cells():
+		if cell.has_visible_pixels() and cell.visible_rect_px.has_point(source_position):
+			return cell
+	return null
 
 #endregion
 
@@ -180,6 +217,14 @@ func _draw() -> void:
 			var clipped: Rect2 = active.visible_rect_px.intersection(focus_rect)
 			if clipped.has_area():
 				draw_rect(_project_rect(clipped, image_rect, source_size), ACTIVE_COLOR, false, 2.5)
+	
+	# A selected cell remains highlighted after processing has finished.
+	if _cell_grid != null and _inspected_cell.x >= 0:
+		var inspected: ScreenshotCellObservation = _cell_grid.get_cell(_inspected_cell)
+		if inspected != null and inspected.has_visible_pixels():
+			var visible_part: Rect2 = inspected.visible_rect_px.intersection(focus_rect)
+			if visible_part.has_area():
+				draw_rect(_project_rect(visible_part, image_rect, source_size), INSPECTED_COLOR, false, 2.5)
 
 
 ## Draws per-cell occupancy over the screenshot without editing its texture.

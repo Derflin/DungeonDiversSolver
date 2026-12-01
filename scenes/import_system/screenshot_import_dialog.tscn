@@ -200,6 +200,11 @@ text = "Blue: room | Red: empty | Red stripes: checked | Amber: uncertain | Pink
 vertical_alignment = 1
 autowrap_mode = 3
 
+[node name="CellInspectionToggle" type="CheckButton" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=1232712609]
+visible = false
+layout_mode = 2
+text = "Inspect cell evidence (click a cell)"
+
 [node name="PreviewTexture" type="TextureRect" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=460447054]
 custom_minimum_size = Vector2(360, 200)
 layout_mode = 2
@@ -234,6 +239,12 @@ custom_minimum_size = Vector2(360, 360)
 layout_mode = 2
 mouse_filter = 2
 script = ExtResource("5_0fuul")
+
+[node name="CellInspectionDetailsLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=1070299547]
+visible = false
+layout_mode = 2
+vertical_alignment = 1
+autowrap_mode = 3
 
 [node name="DiagnosticsToggle" type="CheckButton" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=585195902]
 visible = false

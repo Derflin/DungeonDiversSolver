@@ -24,6 +24,9 @@ var _analysis_result: ScreenshotGridResult = null
 var _effective_bounds: ScreenshotEffectiveBounds = null
 var _ready_for_recognition: bool = false
 
+# Presentation-only reference; the session remains the source of truth.
+var _occupancy_grid: ScreenshotCellGrid = null
+
 
 # Selection view and its input-status feedback.
 @onready var input_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer
@@ -45,6 +48,9 @@ var _ready_for_recognition: bool = false
 @onready var preview_texture: TextureRect = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture
 @onready var preview_status_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewStatusLabel
 @onready var preview_mode_selector: OptionButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewModeSelector
+@onready var preview_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewLabel
+@onready var reconstructed_preview: ScreenshotImportReconstructedPreview = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/ReconstructedPreview
+@onready var occupancy_legend_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/OccupancyLegendLabel
 @onready var user_preview_overlay: ScreenshotImportPreviewOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture/UserPreviewOverlay
 @onready var diagnostics_toggle: CheckButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/DiagnosticsToggle
 @onready var diagnostic_details_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/DiagnosticDetailsLabel
@@ -72,9 +78,10 @@ func _ready() -> void:
 	diagnostics_toggle.toggled.connect(_on_diagnostics_toggled)
 	preview_mode_selector.clear()
 	preview_mode_selector.add_item("Screenshot overlay")
-	preview_mode_selector.add_item("Reconstructed map (available after occupancy)")
+	preview_mode_selector.add_item("Reconstructed occupancy map")
 	preview_mode_selector.set_item_disabled(1, true)
 	preview_mode_selector.select(0)
+	preview_mode_selector.item_selected.connect(_on_preview_mode_selected)
 	
 	# Recompute the scroll viewport after window resizing or content relayout.
 	get_viewport().size_changed.connect(_queue_scroll_area_update)
@@ -132,6 +139,21 @@ func show_occupancy_processing(grid: ScreenshotCellGrid) -> void:
 		return
 	_processing = true
 	_ready_for_recognition = true
+	_occupancy_grid = grid
+	user_preview_overlay.set_cell_grid(grid)
+	reconstructed_preview.set_cell_grid(grid)
+	preview_mode_selector.set_item_disabled(1, true)
+	preview_mode_selector.select(0)
+	preview_texture.visible = true
+	reconstructed_preview.visible = false
+	occupancy_legend_label.visible = true
+	# Begin recognition in the normal user-facing overlay, even if diagnostics
+	# were opened while reviewing the playable bounds.
+	diagnostics_toggle.set_pressed_no_signal(false)
+	diagnostics_toggle.disabled = true
+	user_preview_overlay.visible = true
+	grid_debug_overlay.visible = false
+	diagnostic_details_label.visible = false
 	_set_progress_view_active(true)
 	_set_completed_stages(2)
 	stage_label.text = "Analyzing room occupancy"
@@ -147,14 +169,26 @@ func show_occupancy_processing(grid: ScreenshotCellGrid) -> void:
 	_queue_scroll_area_update()
 
 
-## Shows which logical cell is being processed, not yet its classification.
+## Highlights the logical cell currently being inspected in the live preview.
 func set_active_occupancy_cell(map_cell: Vector2i) -> void:
 	if not _processing:
 		return
 	cell_progress_label.text = "Analyzing map cell (%d, %d)" % [map_cell.x, map_cell.y]
+	user_preview_overlay.set_active_cell(map_cell)
+	reconstructed_preview.set_active_cell(map_cell)
 
 
-## Finishes recognition with an evidence summary; color overlays follow in 3A.3.
+## Displays the completed classification without regenerating the screenshot.
+func set_occupancy_cell_result(cell: ScreenshotCellObservation) -> void:
+	if not _processing or _occupancy_grid == null:
+		return
+	if _occupancy_grid.get_cell(cell.map_cell) != cell:
+		return
+	user_preview_overlay.notify_cell_classified(cell)
+	reconstructed_preview.notify_cell_classified(cell)
+
+
+## Finishes recognition with a summary and enables the reconstructed occupancy view.
 func show_occupancy_complete(grid: ScreenshotCellGrid) -> void:
 	if grid == null:
 		return
@@ -169,7 +203,11 @@ func show_occupancy_complete(grid: ScreenshotCellGrid) -> void:
 	) % [counts["room"], counts["empty"], counts["checked_empty"],
 		counts["uncertain"], counts["not_analyzed"]]
 	cell_progress_label.visible = true
-	cell_progress_label.text = "Cell analysis complete; visual overlays follow in Milestone 3A.3"
+	cell_progress_label.text = "Occupancy colors are provisional. Switch preview modes to inspect them."
+	user_preview_overlay.clear_active_cell()
+	reconstructed_preview.clear_active_cell()
+	preview_mode_selector.set_item_disabled(1, false)
+	diagnostics_toggle.disabled = false
 	current_progress_detail_label.text = "Current operation complete"
 	current_progress_bar.indeterminate = false
 	current_progress_bar.min_value = 0.0
@@ -260,9 +298,25 @@ func show_grid_diagnostics(result: ScreenshotGridResult) -> void:
 
 ## Makes the heavy diagnostic overlay and detailed text explicitly opt-in.
 func _on_diagnostics_toggled(enabled: bool) -> void:
+	# Detailed grid evidence is only meaningful over the source screenshot.
+	if enabled and preview_mode_selector.selected == 1:
+		preview_mode_selector.select(0)
+		_on_preview_mode_selected(0)
 	user_preview_overlay.visible = not enabled
 	grid_debug_overlay.visible = enabled and _analysis_result != null
 	diagnostic_details_label.visible = enabled and _analysis_result != null
+	_queue_scroll_area_update()
+
+
+## Switches between two read-only views of the same classified cell grid.
+func _on_preview_mode_selected(index: int) -> void:
+	var reconstructed: bool = index == 1 and _occupancy_grid != null and not _processing
+	if reconstructed and diagnostics_toggle.button_pressed:
+		diagnostics_toggle.set_pressed_no_signal(false)
+		_on_diagnostics_toggled(false)
+	preview_texture.visible = not reconstructed
+	reconstructed_preview.visible = reconstructed
+	preview_label.text = "Reconstructed occupancy preview" if reconstructed else "Screenshot preview"
 	_queue_scroll_area_update()
 
 #endregion
@@ -284,12 +338,20 @@ func _clear_import_presentation() -> void:
 	_analysis_result = null
 	_effective_bounds = null
 	_ready_for_recognition = false
+	_occupancy_grid = null
 	
 	# Clear the displayed screenshot and both independent overlay layers.
 	preview_container.visible = false
 	preview_texture.texture = null
 	smooth_scroll_container.scroll_vertical = 0
 	user_preview_overlay.clear_preview()
+	reconstructed_preview.clear_preview()
+	preview_texture.visible = true
+	reconstructed_preview.visible = false
+	preview_mode_selector.select(0)
+	preview_mode_selector.set_item_disabled(1, true)
+	occupancy_legend_label.visible = false
+	diagnostics_toggle.disabled = false
 	grid_debug_overlay.clear_result()
 	
 	# Reset optional diagnostics, review actions and future cell-status controls.

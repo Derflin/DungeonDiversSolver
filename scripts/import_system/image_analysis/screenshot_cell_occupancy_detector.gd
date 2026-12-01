@@ -89,12 +89,16 @@ func analyze(source: Image, result: ScreenshotGridResult, grid: ScreenshotCellGr
 			return false
 		var cell: ScreenshotCellObservation = eligible[index]
 		cell_started.emit(cell, index, total)
+		# One frame yield per cell makes the next pink processing marker visible.
+		# The previous completed classification is drawn during that same frame.
+		await get_tree().process_frame
+		if _cancel_requested:
+			_last_error = "cancelled"
+			_analyzing = false
+			return false
 		_classify_cell(source, result, cell, background_luma)
 		progress_changed.emit("Analyzing room occupancy", index + 1, total)
 		cell_classified.emit(cell, index + 1, total)
-		# Yield once after each processed cell. Stage 3A.3 will use the same
-		# signals to repaint lightweight overlays; never regenerate the image.
-		await get_tree().process_frame
 	
 	_analyzing = false
 	if _cancel_requested:

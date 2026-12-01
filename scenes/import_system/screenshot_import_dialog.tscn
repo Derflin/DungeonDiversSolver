@@ -5,6 +5,7 @@
 [ext_resource type="Script" uid="uid://u3nmnw2bnymh" path="res://scripts/import_system/ui/screenshot_grid_debug_overlay.gd" id="2_x40pi"]
 [ext_resource type="Script" uid="uid://8ptruxv0li" path="res://scripts/import_system/ui/screenshot_import_preview_overlay.gd" id="3_e0l12"]
 [ext_resource type="PackedScene" uid="uid://bjdxb27pyaqgh" path="res://scenes/import_system/screenshot_bounds_review_dialog.tscn" id="4_n3tcn"]
+[ext_resource type="Script" uid="uid://cjc5rct2xindx" path="res://scripts/import_system/ui/screenshot_import_reconstructed_preview.gd" id="5_0fuul"]
 
 [node name="ScreenshotImportDialog" type="Control" unique_id=29875892 groups=["blocks_map_result_tooltips"]]
 visible = false
@@ -192,6 +193,13 @@ autowrap_mode = 3
 [node name="PreviewModeSelector" type="OptionButton" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=843239024]
 layout_mode = 2
 
+[node name="OccupancyLegendLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=571021596]
+visible = false
+layout_mode = 2
+text = "Blue: room | Red: empty | Red stripes: checked | Amber: uncertain | Pink: processing | Gray cross: offscreen"
+vertical_alignment = 1
+autowrap_mode = 3
+
 [node name="PreviewTexture" type="TextureRect" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=460447054]
 custom_minimum_size = Vector2(360, 200)
 layout_mode = 2
@@ -219,6 +227,13 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 script = ExtResource("2_x40pi")
+
+[node name="ReconstructedPreview" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=1377281409]
+visible = false
+custom_minimum_size = Vector2(360, 360)
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("5_0fuul")
 
 [node name="DiagnosticsToggle" type="CheckButton" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=585195902]
 visible = false

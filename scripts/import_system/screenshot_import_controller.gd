@@ -57,6 +57,7 @@ func _ready() -> void:
 	add_child(_occupancy_detector)
 	_occupancy_detector.progress_changed.connect(_on_occupancy_progress)
 	_occupancy_detector.cell_started.connect(_on_occupancy_cell_started)
+	_occupancy_detector.cell_classified.connect(_on_occupancy_cell_classified)
 
 #endregion
 
@@ -334,6 +335,12 @@ func _on_occupancy_progress(operation: String, completed: int, total: int) -> vo
 func _on_occupancy_cell_started(cell: ScreenshotCellObservation, _completed: int, _total: int) -> void:
 	if _session != null and _session.stage == ScreenshotImportSession.Stage.ANALYZING_OCCUPANCY:
 		screenshot_import_dialog.set_active_occupancy_cell(cell.map_cell)
+
+
+## Repaints the completed cell using the result already stored in the shared grid.
+func _on_occupancy_cell_classified(cell: ScreenshotCellObservation, _completed: int, _total: int) -> void:
+	if _session != null and _session.stage == ScreenshotImportSession.Stage.ANALYZING_OCCUPANCY:
+		screenshot_import_dialog.set_occupancy_cell_result(cell)
 
 #endregion
 

@@ -11,11 +11,23 @@ const ACCEPTED_COLOR: Color = Color(0.35, 0.95, 0.68, 0.98)
 const OUTLINE_SHADOW: Color = Color(0.06, 0.08, 0.12, 0.94)
 const OFFSCREEN_FILL: Color = Color(0.98, 0.78, 0.26, 0.08)
 
+# Shared occupancy colors. These are visual classifications, not calibrated probabilities.
+const ROOM_FILL: Color = Color(0.20, 0.61, 0.96, 0.34)
+const EMPTY_FILL: Color = Color(0.84, 0.30, 0.30, 0.20)
+const CHECKED_FILL: Color = Color(0.92, 0.28, 0.32, 0.28)
+const UNCERTAIN_FILL: Color = Color(0.97, 0.67, 0.22, 0.32)
+const CHECKED_STRIPE: Color = Color(0.97, 0.26, 0.32, 0.76)
+const ACTIVE_COLOR: Color = Color(1.0, 0.39, 0.72, 0.98)
+
 
 var _result: ScreenshotGridResult = null
 var _effective_bounds: ScreenshotEffectiveBounds = null
 var _suggested_bounds: Rect2 = Rect2()
 var _has_suggestion: bool = false
+
+# The grid owns per-cell results; this overlay only reads them and requests redraws.
+var _cell_grid: ScreenshotCellGrid = null
+var _active_cell: Vector2i = Vector2i(-1, -1)
 
 
 #region Lifecycle
@@ -32,6 +44,8 @@ func clear_preview() -> void:
 	_effective_bounds = null
 	_suggested_bounds = Rect2()
 	_has_suggestion = false
+	_cell_grid = null
+	_active_cell = Vector2i(-1, -1)
 	queue_redraw()
 
 
@@ -52,6 +66,31 @@ func set_analysis_result(result: ScreenshotGridResult) -> void:
 func set_effective_bounds(bounds: ScreenshotEffectiveBounds) -> void:
 	_effective_bounds = bounds
 	queue_redraw()
+
+
+## Attaches the attempt-scoped grid without copying or mutating cell observations.
+func set_cell_grid(grid: ScreenshotCellGrid) -> void:
+	_cell_grid = grid
+	_active_cell = Vector2i(-1, -1)
+	queue_redraw()
+
+
+## Highlights the next logical cell during cooperative analysis.
+func set_active_cell(map_cell: Vector2i) -> void:
+	_active_cell = map_cell
+	queue_redraw()
+
+
+## Ends the processing highlight while keeping all classification fills visible.
+func clear_active_cell() -> void:
+	_active_cell = Vector2i(-1, -1)
+	queue_redraw()
+
+
+## Repaints the updated observation; no screenshot texture is regenerated.
+func notify_cell_classified(cell: ScreenshotCellObservation) -> void:
+	if _cell_grid != null and _cell_grid.get_cell(cell.map_cell) == cell:
+		queue_redraw()
 
 #endregion
 
@@ -101,7 +140,7 @@ static func _validate_inference(result: ScreenshotGridResult, inference: Diction
 
 #region Drawing
 
-## Draws a subtle measured grid and only genuine visible edges of the square.
+## Draws screenshot-aligned occupancy, measured grid, and genuine square edges.
 func _draw() -> void:
 	if _result == null or not _result.has_valid_source() or not _result.has_grid_geometry:
 		return
@@ -122,6 +161,10 @@ func _draw() -> void:
 	elif _has_suggestion:
 		focus_rect = _suggested_bounds.intersection(focus_rect)
 	
+	# Occupancy is shown over original pixels; incomplete/offscreen cells are
+	# never painted as empty, and rendering is clipped to the actual screenshot.
+	if _cell_grid != null and focus_rect.has_area():
+		_draw_occupancy_cells(image_rect, source_size, focus_rect)
 	if focus_rect.has_area():
 		_draw_clipped_grid(image_rect, source_size, focus_rect)
 	
@@ -129,6 +172,57 @@ func _draw() -> void:
 		_draw_source_square(_effective_bounds.source_bounds_px, image_rect, source_size, ACCEPTED_COLOR, false)
 	elif _has_suggestion:
 		_draw_source_square(_suggested_bounds, image_rect, source_size, PROPOSAL_COLOR, true)
+	
+	# Keep the pink processing outline above the fills and grid lines.
+	if _cell_grid != null and _active_cell.x >= 0:
+		var active: ScreenshotCellObservation = _cell_grid.get_cell(_active_cell)
+		if active != null and active.has_visible_pixels():
+			var clipped: Rect2 = active.visible_rect_px.intersection(focus_rect)
+			if clipped.has_area():
+				draw_rect(_project_rect(clipped, image_rect, source_size), ACTIVE_COLOR, false, 2.5)
+
+
+## Draws per-cell occupancy over the screenshot without editing its texture.
+func _draw_occupancy_cells(image_rect: Rect2, source_size: Vector2, clip_rect: Rect2) -> void:
+	for cell in _cell_grid.get_cells():
+		if not cell.has_visible_pixels() or cell.occupancy == ScreenshotCellObservation.Occupancy.NOT_ANALYZED:
+			continue
+		var clipped: Rect2 = cell.visible_rect_px.intersection(clip_rect)
+		if not clipped.has_area():
+			continue
+		var local_rect: Rect2 = _project_rect(clipped, image_rect, source_size)
+		match cell.occupancy:
+			ScreenshotCellObservation.Occupancy.ROOM:
+				draw_rect(local_rect, ROOM_FILL, true)
+			ScreenshotCellObservation.Occupancy.EMPTY:
+				draw_rect(local_rect, EMPTY_FILL, true)
+			ScreenshotCellObservation.Occupancy.CHECKED_EMPTY:
+				draw_rect(local_rect, CHECKED_FILL, true)
+				_draw_checked_stripes(local_rect, CHECKED_STRIPE)
+			ScreenshotCellObservation.Occupancy.UNCERTAIN:
+				draw_rect(local_rect, UNCERTAIN_FILL, true)
+
+
+## Draws a compact checked-cell pattern distinct from plain empty cells.
+func _draw_checked_stripes(rect: Rect2, color: Color) -> void:
+	if rect.size.x < 5.0 or rect.size.y < 5.0:
+		return
+	var stripe_count: int = 3
+	for index in range(stripe_count):
+		var fraction: float = float(index + 1) / float(stripe_count + 1)
+		var center: Vector2 = rect.position + rect.size * fraction
+		var radius: float = minf(rect.size.x, rect.size.y) * 0.16
+		draw_line(
+			center + Vector2(-radius, -radius),
+			center + Vector2(radius, radius), color, 1.6
+		)
+
+
+## Converts a clipped source-pixel rectangle into preview-local coordinates.
+func _project_rect(rect: Rect2, image_rect: Rect2, source_size: Vector2) -> Rect2:
+	var first: Vector2 = _to_local(rect.position, image_rect, source_size)
+	var last: Vector2 = _to_local(rect.end, image_rect, source_size)
+	return Rect2(first, last - first)
 
 
 ## Restricts grid lines to the current playable proposal after bounds detection.

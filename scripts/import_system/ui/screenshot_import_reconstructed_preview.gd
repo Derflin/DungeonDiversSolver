@@ -1,0 +1,134 @@
+class_name ScreenshotImportReconstructedPreview
+extends Control
+
+
+# This occupancy-only reconstruction is deliberately independent of the source
+# screenshot. Later milestones can add room properties without re-running analysis.
+const BACKGROUND_COLOR: Color = Color(0.10, 0.13, 0.17, 1.0)
+const UNPROCESSED_FILL: Color = Color(0.18, 0.22, 0.27, 1.0)
+const OFFSCREEN_FILL: Color = Color(0.13, 0.14, 0.16, 1.0)
+const GRID_STROKE: Color = Color(0.45, 0.56, 0.65, 0.65)
+const PARTIAL_STROKE: Color = Color(0.98, 0.80, 0.33, 1.0)
+const ROOM_COLOR: Color = Color(0.24, 0.57, 0.83, 0.95)
+const EMPTY_COLOR: Color = Color(0.47, 0.23, 0.27, 0.92)
+const CHECKED_COLOR: Color = Color(0.58, 0.25, 0.30, 0.96)
+const UNCERTAIN_COLOR: Color = Color(0.68, 0.46, 0.20, 0.95)
+const ACTIVE_COLOR: Color = Color(1.0, 0.39, 0.72, 1.0)
+const MARGIN: float = 12.0
+
+
+var _cell_grid: ScreenshotCellGrid = null
+var _active_cell: Vector2i = Vector2i(-1, -1)
+
+
+#region Lifecycle
+
+## Initializes a passive read-only visualization of the logical map.
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	resized.connect(queue_redraw)
+
+
+## Clears data when a new screenshot attempt begins or the dialog closes.
+func clear_preview() -> void:
+	_cell_grid = null
+	_active_cell = Vector2i(-1, -1)
+	queue_redraw()
+
+
+## Receives the same cell-grid reference used by the source-image overlay.
+func set_cell_grid(grid: ScreenshotCellGrid) -> void:
+	_cell_grid = grid
+	_active_cell = Vector2i(-1, -1)
+	queue_redraw()
+
+
+## Marks the cell currently being analyzed without modifying its classification.
+func set_active_cell(map_cell: Vector2i) -> void:
+	_active_cell = map_cell
+	queue_redraw()
+
+
+## Removes the processing indicator when occupancy analysis completes.
+func clear_active_cell() -> void:
+	_active_cell = Vector2i(-1, -1)
+	queue_redraw()
+
+
+## Repaints on classification events while retaining the same shared data.
+func notify_cell_classified(cell: ScreenshotCellObservation) -> void:
+	if _cell_grid != null and _cell_grid.get_cell(cell.map_cell) == cell:
+		queue_redraw()
+
+#endregion
+
+
+#region Drawing
+
+## Draws the complete logical playable area, including unseen offscreen cells.
+func _draw() -> void:
+	draw_rect(Rect2(Vector2.ZERO, size), BACKGROUND_COLOR, true)
+	if _cell_grid == null or not _cell_grid.is_complete():
+		return
+	if _cell_grid.grid_size.x <= 0 or _cell_grid.grid_size.y <= 0:
+		return
+	
+	var available: Vector2 = size - Vector2.ONE * (MARGIN * 2.0)
+	if available.x <= 0.0 or available.y <= 0.0:
+		return
+	var cell_side: float = minf(
+		available.x / float(_cell_grid.grid_size.x),
+		available.y / float(_cell_grid.grid_size.y)
+	)
+	var board_size: Vector2 = Vector2(_cell_grid.grid_size) * cell_side
+	var board_origin: Vector2 = (size - board_size) * 0.5
+	
+	for cell in _cell_grid.get_cells():
+		var origin: Vector2 = board_origin + Vector2(cell.map_cell) * cell_side
+		var cell_rect: Rect2 = Rect2(origin, Vector2.ONE * cell_side)
+		_draw_cell(cell, cell_rect)
+	
+	if _active_cell.x >= 0:
+		var active: ScreenshotCellObservation = _cell_grid.get_cell(_active_cell)
+		if active != null:
+			var active_origin: Vector2 = board_origin + Vector2(active.map_cell) * cell_side
+			draw_rect(Rect2(active_origin, Vector2.ONE * cell_side), ACTIVE_COLOR, false, 2.6)
+
+
+## Renders one occupancy classification without changing the observation.
+func _draw_cell(cell: ScreenshotCellObservation, rect: Rect2) -> void:
+	var fill_color: Color = UNPROCESSED_FILL
+	if cell.visibility == ScreenshotCellObservation.Visibility.NOT_VISIBLE:
+		fill_color = OFFSCREEN_FILL
+	else:
+		match cell.occupancy:
+			ScreenshotCellObservation.Occupancy.ROOM:
+				fill_color = ROOM_COLOR
+			ScreenshotCellObservation.Occupancy.EMPTY:
+				fill_color = EMPTY_COLOR
+			ScreenshotCellObservation.Occupancy.CHECKED_EMPTY:
+				fill_color = CHECKED_COLOR
+			ScreenshotCellObservation.Occupancy.UNCERTAIN:
+				fill_color = UNCERTAIN_COLOR
+	
+	draw_rect(rect, fill_color, true)
+	
+	# Unseen cells use a gray cross (not the red diagonal checked-cell stripes).
+	if cell.visibility == ScreenshotCellObservation.Visibility.NOT_VISIBLE:
+		draw_line(rect.position, rect.end, GRID_STROKE, 1.0)
+		draw_line(
+			Vector2(rect.end.x, rect.position.y),
+			Vector2(rect.position.x, rect.end.y), GRID_STROKE, 1.0
+		)
+	elif cell.occupancy == ScreenshotCellObservation.Occupancy.CHECKED_EMPTY:
+		var radius: float = rect.size.x * 0.25
+		draw_line(
+			rect.get_center() + Vector2(-radius, -radius),
+			rect.get_center() + Vector2(radius, radius), Color(1.0, 0.67, 0.72), 2.0
+		)
+	elif cell.visibility == ScreenshotCellObservation.Visibility.PARTIALLY_VISIBLE:
+		draw_rect(rect.grow(-1.0), PARTIAL_STROKE, false, 1.5)
+	
+	draw_rect(rect, GRID_STROKE, false, 1.0)
+
+#endregion

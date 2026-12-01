@@ -1,0 +1,108 @@
+class_name ScreenshotCellGrid
+extends RefCounted
+
+
+# An attempt-scoped, complete logical map. The original source image and its
+# detector result remain in ScreenshotImportSession; this class stores cell data.
+var session_id: int = -1
+var attempt_id: int = -1
+var source_image_size: Vector2i = Vector2i.ZERO
+var grid_origin: Vector2i = Vector2i.ZERO
+var grid_size: Vector2i = Vector2i.ZERO
+var source_bounds_px: Rect2 = Rect2()
+
+# One record per logical map cell, stored row-first (x varies fastest).
+# The container is populated once by ScreenshotCellVisibilityAnalyzer.
+var _cells: Array[ScreenshotCellObservation] = []
+
+
+#region Construction
+
+## Copies an already validated effective-bounds snapshot into the new cell grid.
+static func create_for_bounds(bounds: ScreenshotEffectiveBounds) -> ScreenshotCellGrid:
+	if bounds == null or bounds.grid_size.x <= 0 or bounds.grid_size.y <= 0:
+		return null
+	
+	var grid := ScreenshotCellGrid.new()
+	grid.session_id = bounds.session_id
+	grid.attempt_id = bounds.attempt_id
+	grid.source_image_size = bounds.source_image_size
+	grid.grid_origin = bounds.grid_origin
+	grid.grid_size = bounds.grid_size
+	grid.source_bounds_px = bounds.source_bounds_px
+	return grid
+
+
+## Appends the next cell in row-major order; used only while building the grid.
+func append_cell(cell: ScreenshotCellObservation) -> bool:
+	if cell == null or _cells.size() >= grid_size.x * grid_size.y:
+		return false
+	var index: int = _cells.size()
+	var expected := Vector2i(index % grid_size.x, floori(float(index) / float(grid_size.x)))
+	if cell.map_cell != expected or cell.measured_grid_cell != expected + grid_origin:
+		return false
+	_cells.append(cell)
+	return true
+
+
+## Returns whether all logical map cells have a visibility record.
+func is_complete() -> bool:
+	return grid_size.x > 0 and grid_size.y > 0 \
+		and _cells.size() == grid_size.x * grid_size.y
+
+#endregion
+
+
+#region Cell Queries
+
+## Returns one cell by zero-based map coordinate, or null when out of bounds.
+func get_cell(map_cell: Vector2i) -> ScreenshotCellObservation:
+	if map_cell.x < 0 or map_cell.y < 0 \
+			or map_cell.x >= grid_size.x or map_cell.y >= grid_size.y:
+		return null
+	var index: int = map_cell.y * grid_size.x + map_cell.x
+	if index >= _cells.size():
+		return null
+	return _cells[index]
+
+
+## Returns a shallow copy of the row-major list; cell records remain shared.
+func get_cells() -> Array[ScreenshotCellObservation]:
+	return _cells.duplicate()
+
+
+## Returns the total number of logical map cells, including offscreen cells.
+func get_cell_count() -> int:
+	return _cells.size()
+
+
+## Counts source-image coverage without claiming any occupancy recognition.
+func get_visibility_counts() -> Dictionary:
+	var counts: Dictionary = {
+		"fully_visible": 0,
+		"partially_visible": 0,
+		"not_visible": 0,
+	}
+	for cell in _cells:
+		match cell.visibility:
+			ScreenshotCellObservation.Visibility.FULLY_VISIBLE:
+				counts["fully_visible"] += 1
+			ScreenshotCellObservation.Visibility.PARTIALLY_VISIBLE:
+				counts["partially_visible"] += 1
+			_:
+				counts["not_visible"] += 1
+	return counts
+
+
+## Checks that this grid belongs to the exact accepted screenshot attempt.
+func matches_bounds(bounds: ScreenshotEffectiveBounds) -> bool:
+	if bounds == null:
+		return false
+	return session_id == bounds.session_id and attempt_id == bounds.attempt_id \
+		and source_image_size == bounds.source_image_size \
+		and grid_origin == bounds.grid_origin and grid_size == bounds.grid_size \
+		and source_bounds_px.position.distance_to(bounds.source_bounds_px.position) <= 0.01 \
+		and source_bounds_px.size.distance_to(bounds.source_bounds_px.size) <= 0.01 \
+		and is_complete()
+
+#endregion

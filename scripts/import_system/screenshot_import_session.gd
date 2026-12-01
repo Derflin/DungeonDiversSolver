@@ -5,6 +5,7 @@ extends RefCounted
 signal stage_changed(stage: int)
 signal operation_progress_changed(stage: int, operation: String, completed: int, total: int, indeterminate: bool)
 signal effective_bounds_changed(bounds: ScreenshotEffectiveBounds)
+signal cell_visibility_changed(grid: ScreenshotCellGrid)
 
 
 enum Stage {
@@ -42,6 +43,10 @@ var operation_indeterminate: bool = true
 # remain part of the analyzer result and are resolved when requested.
 var _accepted_selection: ScreenshotBoundsSelection = null
 
+# Visibility-only cell snapshot for the current accepted bounds. No occupancy
+# classification is stored until Milestone 3A.2 supplies real image evidence.
+var _cell_grid: ScreenshotCellGrid = null
+
 
 #region Lifecycle
 
@@ -59,6 +64,7 @@ func begin_preparation(next_file_name: String) -> void:
 	grid_result = null
 	failure_message = ""
 	_accepted_selection = null
+	_clear_cell_grid()
 	operation_label = ""
 	operation_completed = 0
 	operation_total = 0
@@ -93,17 +99,20 @@ func set_prepared_result(source: Image, preview: Image, result: ScreenshotGridRe
 ## Preserves the failure state without storing partially decoded map data.
 func fail(message: String) -> void:
 	failure_message = message
+	_clear_cell_grid()
 	_set_stage(Stage.FAILED)
 
 
 ## Marks the interrupted attempt without altering the existing game state.
 func cancel() -> void:
+	_clear_cell_grid()
 	_set_stage(Stage.CANCELLED)
 
 
 ## Ends this session so that its bounds cannot be reused by the next dialog.
 func close() -> void:
 	_accepted_selection = null
+	_clear_cell_grid()
 	_set_stage(Stage.CLOSED)
 	effective_bounds_changed.emit(null)
 
@@ -160,6 +169,10 @@ func accept_bounds(selection: ScreenshotBoundsSelection) -> bool:
 	_accepted_selection.extends_beyond_image = resolved.extends_beyond_image
 	_accepted_selection.extends_beyond_measured_grid = resolved.extends_beyond_measured_grid
 	resolved.was_provisional = selection.was_provisional or resolved.was_provisional
+	
+	# A new manual acceptance invalidates any earlier visibility snapshot.
+	_clear_cell_grid()
+	
 	effective_bounds_changed.emit(resolved)
 	return true
 
@@ -232,5 +245,35 @@ static func _copy_selection(selection: ScreenshotBoundsSelection) -> ScreenshotB
 	copy.extends_beyond_image = selection.extends_beyond_image
 	copy.extends_beyond_measured_grid = selection.extends_beyond_measured_grid
 	return copy
+
+#endregion
+
+
+#region Cell Visibility
+
+## Retains visibility records only if they belong to the currently effective square.
+## Ownership stays with this session; UI consumers should not change these cells.
+func set_cell_grid(grid: ScreenshotCellGrid) -> bool:
+	if stage != Stage.AWAITING_BOUNDS or grid == null:
+		return false
+	var bounds: ScreenshotEffectiveBounds = get_effective_bounds()
+	if bounds == null or not grid.matches_bounds(bounds):
+		return false
+	_cell_grid = grid
+	cell_visibility_changed.emit(_cell_grid)
+	return true
+
+
+## Returns the current attempt's visibility snapshot or null if not generated.
+func get_cell_grid() -> ScreenshotCellGrid:
+	return _cell_grid
+
+
+## Discards old cell records when bounds, source, or session state changes.
+func _clear_cell_grid() -> void:
+	if _cell_grid == null:
+		return
+	_cell_grid = null
+	cell_visibility_changed.emit(null)
 
 #endregion

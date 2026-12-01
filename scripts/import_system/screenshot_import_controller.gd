@@ -5,6 +5,7 @@ extends Node
 signal session_started(session: ScreenshotImportSession)
 signal session_closed(session_id: int)
 signal bounds_ready_for_recognition(bounds: ScreenshotEffectiveBounds, session_id: int, attempt_id: int)
+signal cell_visibility_ready(grid: ScreenshotCellGrid, session_id: int, attempt_id: int)
 
 
 # Owns the current workflow session, not image-analysis algorithms or map state.
@@ -255,15 +256,27 @@ func _on_bounds_selection_accepted(selection: ScreenshotBoundsSelection) -> void
 	# through its signal connection, so no additional UI refresh is needed.
 
 
-## Advances only with validated effective bounds; recognition is added in Milestone 3.
+## Prepares a visibility-only cell grid after validated bounds are continued.
+## Room occupancy detection and live cell overlays are added in later 3A steps.
 func _on_continue_requested() -> void:
 	if _session == null or _session.stage != ScreenshotImportSession.Stage.AWAITING_BOUNDS:
 		return
 	var bounds: ScreenshotEffectiveBounds = _session.get_effective_bounds()
 	if bounds == null:
 		return
+	
+	# Use the original detector geometry; never infer empty cells from missing pixels.
+	var grid: ScreenshotCellGrid = ScreenshotCellVisibilityAnalyzer.analyze(
+		_session.grid_result, bounds
+	)
+	if grid == null or not _session.set_cell_grid(grid):
+		push_warning("Could not build cell visibility for the current screenshot attempt.")
+		return
+	
+	# Keep Preparation B's checkpoint unchanged; only expose structured data.
 	screenshot_import_dialog.show_ready_for_recognition(bounds)
 	bounds_ready_for_recognition.emit(bounds, _session.session_id, _session.attempt_id)
+	cell_visibility_ready.emit(grid, _session.session_id, _session.attempt_id)
 
 #endregion
 
@@ -278,6 +291,11 @@ func get_accepted_bounds_selection() -> ScreenshotBoundsSelection:
 ## Returns the validated effective square or null when manual review is required.
 func get_effective_bounds() -> ScreenshotEffectiveBounds:
 	return _session.get_effective_bounds() if _session != null else null
+
+
+## Returns the visibility-only cell grid for the current accepted bounds.
+func get_cell_grid() -> ScreenshotCellGrid:
+	return _session.get_cell_grid() if _session != null else null
 
 
 ## Exposes the current read-only-by-convention session to future workflow consumers.

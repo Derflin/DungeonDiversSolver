@@ -2,6 +2,8 @@ class_name ScreenshotGridDebugOverlay
 extends Control
 
 
+# Development-only evidence view. The normal screenshot preview uses a
+# separate lightweight overlay; these colors never affect classification.
 const IMAGE_FRAME_COLOR: Color = Color(0.29, 0.87, 0.80, 0.95)
 const GRID_LINE_COLOR: Color = Color(0.33, 0.72, 1.0, 0.80)
 const PLAYABLE_BOUNDS_COLOR: Color = Color(0.30, 1.0, 0.60, 1.0)

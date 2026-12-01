@@ -5,6 +5,8 @@ extends Node
 signal progress_changed(stage: String, completed: int, total: int)
 
 
+# Scan granularity and segment-level bright-ridge/color voting thresholds.
+# These determine measured line evidence, not final playable-boundary acceptance.
 const PROCESS_ROW_BATCH: int = 2
 const SEGMENT_SAMPLE_COUNT: int = 9
 const MIN_SEGMENT_VOTES: int = 4
@@ -35,6 +37,8 @@ const MAX_RECOVERED_RED_WARM_VOTES: int = 1
 const MIN_RECOVERED_RED_CONFIDENCE: float = 0.55
 const MAX_RECOVERED_RED_CONFIDENCE: float = 0.72
 
+# Diagonal stripe probes mask the game's checked-empty cell markings so they
+# do not masquerade as boundary red-line evidence.
 const STRIPE_PROBE_NORMAL_OFFSETS = [0.12, 0.24]
 const STRIPE_PROBE_TANGENT_OFFSETS = [-0.13, -0.065, 0.0, 0.065, 0.13]
 const STRIPE_MIN_RED_PROBES: int = 2

@@ -2,6 +2,8 @@ class_name ScreenshotBoundsReviewOverlay
 extends Control
 
 
+# Drawn image-space boundaries are clipped to visible edge segments only;
+# offscreen logical edges must not be replaced with artificial crop borders.
 const GRID_COLOR: Color = Color(0.33, 0.72, 1.0, 0.58)
 const DRAFT_COLOR: Color = Color(0.95, 0.85, 0.30, 1.0)
 const ALTERNATIVE_COLOR: Color = Color(0.98, 0.98, 0.98, 0.62)

@@ -18,21 +18,28 @@ enum Stage {
 }
 
 
-# One dialog session can contain multiple sequential screenshot attempts.
-# A new attempt invalidates all data from the preceding source, even at the same image size.
+# Session identity and lifecycle. One session can have multiple attempts; a new
+# attempt invalidates results and accepted bounds even when image dimensions match.
 var session_id: int = -1
 var attempt_id: int = 0
 var stage: Stage = Stage.AWAITING_INPUT
+
+# Source data and analysis result retained only for the current screenshot attempt.
 var file_name: String = ""
 var source_image: Image = null
 var preview_image: Image = null
 var grid_result: ScreenshotGridResult = null
 var failure_message: String = ""
+
+# Operation progress is independent of the overall workflow stage. A zero total
+# means its duration cannot be measured and the UI must display indeterminate progress.
 var operation_label: String = ""
 var operation_completed: int = 0
 var operation_total: int = 0
 var operation_indeterminate: bool = true
 
+# Only an explicitly user-confirmed selection is cached here; automatic bounds
+# remain part of the analyzer result and are resolved when requested.
 var _accepted_selection: ScreenshotBoundsSelection = null
 
 

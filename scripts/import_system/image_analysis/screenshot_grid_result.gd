@@ -2,9 +2,12 @@ class_name ScreenshotGridResult
 extends RefCounted
 
 
+# Source-image dimensions and human-readable analyzer status. The initial text
+# is a legacy default; normal analysis replaces it when a result is produced.
 var source_size: Vector2i = Vector2i.ZERO
 var status_message: String = "Grid geometry detection is not implemented yet."
 
+# Measured repeating-grid geometry, expressed in original source-image pixels.
 var has_grid_geometry: bool = false
 var grid_spacing_px: Vector2 = Vector2.ZERO
 var grid_line_phase_px: Vector2 = Vector2.ZERO
@@ -71,12 +74,15 @@ var transition_warm_conflicts_discounted_count: int = 0
 var transition_dim_red_weight_sum: float = 0.0
 var transition_warm_weight_reduction_sum: float = 0.0
 
+# Automatically confirmed playable bounds only. Provisional and review-only
+# candidates must never set has_playable_bounds.
 var has_playable_bounds: bool = false
 var playable_bounds_px: Rect2 = Rect2()
 var playable_grid_size: Vector2i = Vector2i.ZERO
 var bounds_confidence: float = 0.0
 
-# A candidate remains diagnostic-only until every acceptance check succeeds.
+# A selected candidate is not automatically confirmed. Only the acceptance
+# gates determine whether it becomes has_playable_bounds.
 var has_playable_candidate: bool = false
 var candidate_playable_bounds_px: Rect2 = Rect2()
 var candidate_playable_grid_size: Vector2i = Vector2i.ZERO
@@ -100,6 +106,8 @@ var square_fit_review_candidates: Array[Dictionary] = []
 var square_fit_review_required: bool = false
 var square_fit_review_reason: String = ""
 
+# Nonfatal analyzer warnings; a downstream stage must not infer unobserved
+# rooms or treat unseen cells as empty because this array is empty.
 var warnings: PackedStringArray = PackedStringArray()
 
 

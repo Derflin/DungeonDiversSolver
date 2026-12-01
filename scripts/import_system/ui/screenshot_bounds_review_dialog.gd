@@ -12,9 +12,12 @@ const MAX_SCROLL_HEIGHT: float = 560.0
 const MAX_SCROLL_VIEWPORT_RATIO: float = 0.50
 
 
+# Immutable source analysis and the session/attempt identity for this review.
 var _result: ScreenshotGridResult = null
 var _source_session_id: int = -1
 var _source_attempt_id: int = -1
+# UI candidate list and editable draft state. A suggestion never directly
+# modifies the analyzer result or becomes accepted until Confirm Bounds is pressed.
 var _candidates: Array[Dictionary] = []
 var _manual_option_index: int = -1
 var _preferred_inferred_index: int = -1
@@ -24,6 +27,7 @@ var _selected_candidate_provisional: bool = false
 var _validated_bounds: Rect2 = Rect2()
 
 
+# Review preview and controls; WarningLabel stays outside the scrolling area.
 @onready var scroll_container: SmoothScrollContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer
 @onready var preview_texture: TextureRect = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ReviewContent/PreviewTexture
 @onready var bounds_overlay: ScreenshotBoundsReviewOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ReviewContent/PreviewTexture/BoundsOverlay
@@ -328,7 +332,8 @@ func _validate_draft() -> Dictionary:
 	return geometry
 
 
-## Refreshes the live outline and prevents acceptance of invalid or unacknowledged bounds.
+## Refreshes the draft outline and enables confirmation only for valid geometry.
+## Confirm Bounds itself accepts a provisional selection; no separate acknowledgment is required.
 func _refresh_draft() -> void:
 	if _result == null:
 		return

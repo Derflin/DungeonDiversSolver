@@ -9,7 +9,8 @@ const MIN_PLAYABLE_SIZE_CELLS: int = 5
 
 #region Grid Geometry
 
-## Validates a complete logical square and identifies the measured cells it overlaps.
+## Validates a full logical square, including extrapolated offscreen edges.
+## Requires an actual image intersection and at least one complete measured grid cell.
 static func validate(result: ScreenshotGridResult, left: int, top: int, cell_count: int) -> Dictionary:
 	if result == null or not result.has_valid_source() or not result.has_grid_geometry:
 		return {"valid": false, "message": "Grid geometry is unavailable for calibration."}

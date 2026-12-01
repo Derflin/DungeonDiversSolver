@@ -16,9 +16,11 @@ const MAX_IMAGE_PIXELS: int = 32 * 1000 * 1000
 const PREVIEW_MAX_SIDE: int = 640
 
 
+# Temporary decoded source and UI preview; no game-state mutation occurs here.
 var source_image: Image = null
 var preview_image: Image = null
 var grid_result: ScreenshotGridResult = null
+# Owned worker and cancellation/lifecycle flags for the current operation.
 var _grid_detector: ScreenshotGridDetector = null
 var _is_processing: bool = false
 var _cancel_requested: bool = false
@@ -63,7 +65,8 @@ func request_cancel() -> void:
 		_grid_detector.request_cancel()
 
 
-## Decodes a screenshot and prepares an image sample for subsequent analysis.
+## Validates and decodes a screenshot, publishes its UI preview, then runs grid analysis.
+## The bounded grid-analysis sample is prepared independently by ScreenshotGridDetector.
 func prepare_screenshot(buffer: PackedByteArray, file_name: String) -> void:
 	# Prevent concurrent analysis tasks from modifying the cached screenshot.
 	if _is_processing:

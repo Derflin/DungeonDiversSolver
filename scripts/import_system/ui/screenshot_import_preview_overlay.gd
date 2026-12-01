@@ -4,6 +4,7 @@ extends Control
 
 # Restrained user-facing presentation. Detailed classification evidence stays in
 # ScreenshotGridDebugOverlay and never modifies the source screenshot texture.
+# Suggestions remain visually distinct from session-resolved effective bounds.
 const GRID_COLOR: Color = Color(0.36, 0.73, 1.0, 0.46)
 const PROPOSAL_COLOR: Color = Color(1.0, 0.78, 0.28, 0.94)
 const ACCEPTED_COLOR: Color = Color(0.35, 0.95, 0.68, 0.98)

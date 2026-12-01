@@ -5,6 +5,8 @@ extends Node
 signal progress_changed(stage: String, completed: int, total: int)
 
 
+# Image-space sampling of in-game red/dark checked-empty markers. This
+# produces evidence for masking; it is not the future room-occupancy detector.
 const PROCESS_ROW_BATCH: int = 2
 const MIN_CELL_SIDE_PX: float = 16.0
 const SAMPLE_ROWS: int = 5

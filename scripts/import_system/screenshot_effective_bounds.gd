@@ -8,19 +8,29 @@ enum Source {
 }
 
 
-# Describes one validated playable region for downstream screenshot analysis.
-# Coordinates in grid_origin use measured-grid indices, not map-local indices.
+# Provenance: resolved bounds are either automatically confirmed or explicitly
+# accepted in this exact session/image attempt. They are never merely suggestions.
 var source: Source = Source.AUTOMATIC_CONFIRMED
 var session_id: int = -1
 var attempt_id: int = -1
 var source_image_size: Vector2i = Vector2i.ZERO
+
+# Full logical square. grid_origin uses measured-grid line/cell indices (possibly
+# negative), while grid_size describes map-local cells starting at (0, 0).
+# source_bounds_px may extend beyond the screenshot image rectangle.
 var grid_origin: Vector2i = Vector2i.ZERO
 var grid_size: Vector2i = Vector2i.ZERO
 var source_bounds_px: Rect2 = Rect2()
+
+# Visible intersection: source pixels, complete measured cells, and the same
+# complete cells translated into map-local coordinates, respectively.
 var visible_bounds_px: Rect2 = Rect2()
 var visible_measured_grid_cells: Rect2i = Rect2i()
 var visible_map_cells: Rect2i = Rect2i()
 var visible_cell_count: int = 0
+
+# Review/provenance notes. A formerly provisional candidate may be user-accepted;
+# this flag describes the underlying geometry, not current acceptance status.
 var was_provisional: bool = false
 var extends_beyond_image: bool = false
 var extends_beyond_measured_grid: bool = false

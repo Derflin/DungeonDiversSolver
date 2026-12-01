@@ -5,7 +5,8 @@ extends Node
 signal progress_changed(stage: String, completed: int, total: int)
 
 
-# Experimental diagnostics only; disable for normal and Release builds.
+# Low-contrast red observations also feed the transition scorer when its evidence
+# toggles are enabled. Leave this on unless the complete boundary corpus is revalidated.
 const ENABLE_DIM_RED_DIAGNOSTICS: bool = true
 
 # Optional desktop diagnostics; leave disabled in normal operation and all release exports.
@@ -36,7 +37,7 @@ var _dim_red_detector: ScreenshotDimRedGridDetector = null
 
 #region Initialization
 
-## Creates the playable-boundary detector and forwards its progress updates.
+## Initializes the grid-analysis helpers and forwards their processing progress.
 func _ready() -> void:
 	# Keep boundary analysis part of the independent grid-analysis subsystem.
 	_bounds_detector = ScreenshotPlayableBoundsDetector.new()
@@ -111,7 +112,8 @@ func _on_dim_red_progress_changed(stage: String, completed: int, total: int) -> 
 
 #region Grid Analysis
 
-## Estimates repeating grid spacing and alignment in original screenshot coordinates.
+## Measures source-aligned grid geometry, striped-cell evidence, boundary transitions,
+## and ranked playable-square candidates. Does not accept provisional bounds.
 func analyze(image: Image) -> ScreenshotGridResult:
 	var result := ScreenshotGridResult.new()
 	_cancel_requested = false

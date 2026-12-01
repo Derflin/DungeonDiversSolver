@@ -45,6 +45,8 @@ const MIN_TRANSITION_CONFIRMATION_RANK_ADVANTAGE: float = 0.15
 # Toggle for comparing legacy scoring against bounded warm color-quality weighting.
 const APPLY_WARM_COLOR_QUALITY: bool = true
 
+# Baseline exhaustive-search candidate thresholds and confirmation rules;
+# independent transition support can change ranking but not these numeric gates.
 const MIN_SQUARE_SIZE_CELLS: int = 5
 const PROCESS_CANDIDATE_BATCH: int = 80
 const MIN_CANDIDATE_INTERIOR_WARM_COVERAGE: float = 0.12

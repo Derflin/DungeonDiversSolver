@@ -14,18 +14,23 @@ const MAX_SCROLL_AREA_HEIGHT: float = 620.0
 const MAX_SCROLL_VIEWPORT_RATIO: float = 0.65
 
 
+# UI-local lifecycle and drag/scroll state. The authoritative screenshot
+# attempt and effective-bounds provenance remain in ScreenshotImportSession.
 var _processing: bool = false
 var _drop_hovered: bool = false
 var _scroll_area_update_queued: bool = false
+# Cached results for presentation only; never used to modify game state.
 var _analysis_result: ScreenshotGridResult = null
 var _effective_bounds: ScreenshotEffectiveBounds = null
 var _ready_for_recognition: bool = false
 
 
+# Selection view and its input-status feedback.
 @onready var input_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer
 @onready var select_screenshot_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer/SelectScreenshotButton
 @onready var drop_target_title_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer/DropTargetPanel/DropTargetMargin/DropTargetContents/DropTargetTitleLabel
 @onready var selection_status_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer/SelectionStatusLabel
+# Processing view: overall/stage progress and scrollable result preview.
 @onready var progress_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer
 @onready var overall_progress_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/OverallProgressLabel
 @onready var overall_progress_bar: ProgressBar = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/OverallProgressBar
@@ -44,9 +49,11 @@ var _ready_for_recognition: bool = false
 @onready var diagnostics_toggle: CheckButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/DiagnosticsToggle
 @onready var diagnostic_details_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/DiagnosticDetailsLabel
 @onready var grid_debug_overlay: ScreenshotGridDebugOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture/GridDebugOverlay
+# Dialog actions stay outside ProgressContainer so Close works in both views.
 @onready var close_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/CloseButton
 @onready var continue_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/ContinueButton
 @onready var review_bounds_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/ReviewBoundsButton
+# Independent calibration modal; confirmation is handled by the controller.
 @onready var bounds_review_dialog: ScreenshotBoundsReviewDialog = $ScreenshotBoundsReviewDialog
 
 
@@ -410,7 +417,7 @@ func _input(event: InputEvent) -> void:
 	paste_screenshot_requested.emit()
 
 
-## Cancels active processing or closes the completed dialog.
+## Cancels active processing or dismisses the dialog from any non-review view.
 func _on_close_button_pressed() -> void:
 	if bounds_review_dialog.is_review_open():
 		return

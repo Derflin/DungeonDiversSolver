@@ -5,7 +5,8 @@ extends Node
 signal progress_changed(stage: String, completed: int, total: int)
 
 
-# Toggle for comparing legacy scoring against bounded warm color-quality weighting.
+# Bounded warm color-quality weighting affects transition ranking, not the
+# original segment classification. Keep enabled for the validated screenshot corpus.
 const APPLY_WARM_COLOR_QUALITY: bool = true
 
 # Allow provisional border-only hypotheses when the boundary reaches the last visible line.

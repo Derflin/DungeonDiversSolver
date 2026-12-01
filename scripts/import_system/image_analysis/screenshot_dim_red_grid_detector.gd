@@ -7,6 +7,7 @@ signal progress_changed(stage: String, completed: int, total: int)
 
 # Independent, intentionally permissive measurements for dim reddish grid lines.
 # They are not production classifications and must not modify segment_evidence.
+# Validated tentative observations can still influence downstream transition scores.
 const SEGMENT_SAMPLE_COUNT: int = 9
 const MIN_SAMPLE_RED_GAIN: float = 1.5
 const MAX_DIM_RED_GAIN: float = 22.0

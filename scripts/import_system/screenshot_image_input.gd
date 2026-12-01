@@ -11,14 +11,18 @@ const MAX_IMAGE_BYTES: int = 32 * 1024 * 1024
 const MAX_IMAGE_PIXELS: int = 32 * 1000 * 1000
 
 
+# Desktop picker and shared request guard for file/paste acquisition.
 var _import_dialog: FileDialog
 var _web_file_callback: Variant = null
 var _request_pending: bool = false
 
+# Browser drag/drop callbacks are retained while the input node is alive.
+# Drop acceptance itself is enabled only in the screenshot-selection view.
 var _web_drop_callback: Variant = null
 var _web_drop_hover_callback: Variant = null
 var _drop_enabled: bool = false
 
+# Browser paste listener state is independent of the desktop clipboard path.
 var _web_paste_callback: Variant = null
 var _paste_enabled: bool = false
 

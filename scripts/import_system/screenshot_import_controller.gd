@@ -7,11 +7,13 @@ signal session_closed(session_id: int)
 signal bounds_ready_for_recognition(bounds: ScreenshotEffectiveBounds, session_id: int, attempt_id: int)
 
 
-# Owns one workflow session, independently of the importer worker and UI nodes.
+# Owns the current workflow session, not image-analysis algorithms or map state.
+# Session and attempt identities prevent stale calibration data from being reused.
 var _session: ScreenshotImportSession = null
 var _next_session_id: int = 0
 
 
+# Collaborators: platform input, import worker, main dialog and review modal.
 @onready var screenshot_image_input: ScreenshotImageInput = $"../ScreenshotImageInput"
 @onready var screenshot_importer: ScreenshotImporter = $"../ScreenshotImporter"
 @onready var screenshot_import_dialog: ScreenshotImportDialog = $"../../HudLayer/HudRoot/ScreenshotImportDialog"

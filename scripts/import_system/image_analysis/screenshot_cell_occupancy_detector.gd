@@ -17,6 +17,10 @@ const EMPTY_SCORE_MAX: float = 0.24
 const BORDER_ROOM_MIN: float = 0.37
 const BORDER_EMPTY_MAX: float = 0.18
 const INTERIOR_ROOM_MIN: float = 0.76
+# A room interior may be exposed even when adjacent rooms hide every border.
+const BRIGHT_INTERIOR_ROOM_MIN: float = 0.90
+# Empty is a positive background match, not simply the absence of a room rim.
+const EMPTY_LUMA_SIMILARITY_MAX: float = 6.0
 const INTERIOR_EMPTY_MAX: float = 0.23
 const MAX_EMPTY_INTERIOR_SPREAD: float = 18.0
 const SAMPLE_POSITIONS := [0.15, 0.29, 0.42, 0.58, 0.71, 0.85]
@@ -136,10 +140,20 @@ func _classify_cell(
 	var border_score: float = _measure_border_score(source, cell.source_rect_px)
 	var interior_score: float = clampf((interior_luma - background_luma - 8.0) / 42.0, 0.0, 1.0)
 	var room_score: float = 0.65 * border_score + 0.35 * interior_score
+	
+	# Neighboring rooms and connections may hide the entire edge. Very strong
+	# interior contrast can therefore independently support occupancy.
+	var bright_interior_support: bool = interior_score >= BRIGHT_INTERIOR_ROOM_MIN
+	# Dark unusual rooms must not become EMPTY merely for lacking a bright floor.
+	var background_like_luma: bool = absf(interior_luma - background_luma) <= EMPTY_LUMA_SIMILARITY_MAX
+	
 	cell.occupancy_evidence = {
 		"border_score": border_score,
 		"interior_score": interior_score,
 		"room_score": room_score,
+		"bright_interior_support": bright_interior_support,
+		"background_luma_delta": interior_luma - background_luma,
+		"background_like_luma": background_like_luma,
 		"interior_luma": interior_luma,
 		"interior_spread": interior_spread,
 		"background_reference_luma": background_luma,
@@ -160,12 +174,19 @@ func _classify_cell(
 	if suspected > 0.0:
 		cell.occupancy_evidence["reason"] = "suspected_checked_marker"
 		return
-	if room_score >= ROOM_SCORE_MIN and (border_score >= BORDER_ROOM_MIN or interior_score >= INTERIOR_ROOM_MIN):
+	
+	var structural_room_support: bool = room_score >= ROOM_SCORE_MIN \
+			and (border_score >= BORDER_ROOM_MIN or interior_score >= INTERIOR_ROOM_MIN)
+	if structural_room_support or bright_interior_support:
 		cell.occupancy = ScreenshotCellObservation.Occupancy.ROOM
-		cell.occupancy_confidence = room_score
+		# Confidence remains heuristic, not a calibrated probability. A strong
+		# interior-only classification should not report the low blended score.
+		cell.occupancy_confidence = maxf(room_score, 0.65) if bright_interior_support else room_score
+		if bright_interior_support and not structural_room_support:
+			cell.occupancy_evidence["reason"] = "strong_interior_without_border"
 	elif room_score <= EMPTY_SCORE_MAX and border_score <= BORDER_EMPTY_MAX \
 			and interior_score <= INTERIOR_EMPTY_MAX \
-			and interior_spread <= MAX_EMPTY_INTERIOR_SPREAD:
+			and interior_spread <= MAX_EMPTY_INTERIOR_SPREAD and background_like_luma:
 		cell.occupancy = ScreenshotCellObservation.Occupancy.EMPTY
 		cell.occupancy_confidence = 1.0 - room_score
 	else:

@@ -15,6 +15,10 @@ var source_bounds_px: Rect2 = Rect2()
 # The container is populated once by ScreenshotCellVisibilityAnalyzer.
 var _cells: Array[ScreenshotCellObservation] = []
 
+# Shared-edge measurements are attempt-scoped observations, not occupancy
+# decisions. Their canonical order is vertical row-first, then horizontal.
+var _shared_edges: Array[ScreenshotSharedEdgeObservation] = []
+
 
 #region Construction
 
@@ -49,6 +53,86 @@ func append_cell(cell: ScreenshotCellObservation) -> bool:
 func is_complete() -> bool:
 	return grid_size.x > 0 and grid_size.y > 0 \
 		and _cells.size() == grid_size.x * grid_size.y
+
+#endregion
+
+
+#region Shared-Edge Evidence
+
+## Clears all shared-edge observations without modifying occupancy results.
+func clear_shared_edges() -> void:
+	_shared_edges.clear()
+
+
+## Appends a measurement only at the expected canonical edge position.
+func append_shared_edge(edge: ScreenshotSharedEdgeObservation) -> bool:
+	if edge == null or not is_complete():
+		return false
+	var vertical_total: int = (grid_size.x - 1) * grid_size.y
+	var index: int = _shared_edges.size()
+	var expected_a: Vector2i
+	var expected_b: Vector2i
+	var expected_axis: int
+	if index < vertical_total:
+		var width: int = grid_size.x - 1
+		if width <= 0:
+			return false
+		expected_a = Vector2i(index % width, floori(float(index) / float(width)))
+		expected_b = expected_a + Vector2i.RIGHT
+		expected_axis = ScreenshotSharedEdgeObservation.EdgeOrientation.VERTICAL
+	else:
+		var height_index: int = index - vertical_total
+		if height_index >= grid_size.x * (grid_size.y - 1):
+			return false
+		expected_a = Vector2i(height_index % grid_size.x, floori(float(height_index) / float(grid_size.x)))
+		expected_b = expected_a + Vector2i.DOWN
+		expected_axis = ScreenshotSharedEdgeObservation.EdgeOrientation.HORIZONTAL
+	if edge.orientation != expected_axis or edge.cell_a != expected_a or edge.cell_b != expected_b:
+		return false
+	_shared_edges.append(edge)
+	return true
+
+
+## Reports whether every internal shared edge has been recorded, including offscreen edges.
+func has_complete_shared_edges() -> bool:
+	return is_complete() and _shared_edges.size() == \
+		(grid_size.x - 1) * grid_size.y + grid_size.x * (grid_size.y - 1)
+
+
+## Returns the existing measurements touching one logical cell, never inferred labels.
+func get_shared_edges_for_cell(map_cell: Vector2i) -> Array[ScreenshotSharedEdgeObservation]:
+	var edges: Array[ScreenshotSharedEdgeObservation] = []
+	if get_cell(map_cell) == null:
+		return edges
+	for edge in _shared_edges:
+		if edge.cell_a == map_cell or edge.cell_b == map_cell:
+			edges.append(edge)
+	return edges
+
+
+## Returns aggregate measurement states for diagnostics; unavailable is not empty.
+func get_shared_edge_counts() -> Dictionary:
+	var counts: Dictionary = {
+		"total": _shared_edges.size(),
+		"dark_band": 0,
+		"bridge_candidate": 0,
+		"no_clear_structure": 0,
+		"ambiguous": 0,
+		"unavailable": 0,
+	}
+	for edge in _shared_edges:
+		match edge.state:
+			ScreenshotSharedEdgeObservation.EvidenceState.DARK_BAND_OBSERVED:
+				counts["dark_band"] += 1
+			ScreenshotSharedEdgeObservation.EvidenceState.BRIDGE_CANDIDATE:
+				counts["bridge_candidate"] += 1
+			ScreenshotSharedEdgeObservation.EvidenceState.NO_CLEAR_STRUCTURE:
+				counts["no_clear_structure"] += 1
+			ScreenshotSharedEdgeObservation.EvidenceState.AMBIGUOUS:
+				counts["ambiguous"] += 1
+			_:
+				counts["unavailable"] += 1
+	return counts
 
 #endregion
 

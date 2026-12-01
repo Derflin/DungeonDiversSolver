@@ -405,7 +405,7 @@ func _inspect_cell(cell: ScreenshotCellObservation) -> void:
 	if _occupancy_grid.get_cell(cell.map_cell) != cell:
 		return
 	_inspected_cell = cell
-	cell_inspection_details_label.text = ScreenshotCellInspectionFormatter.format_cell(cell)
+	cell_inspection_details_label.text = ScreenshotCellInspectionFormatter.format_cell(cell, _occupancy_grid)
 	cell_inspection_details_label.visible = true
 	user_preview_overlay.set_inspected_cell(cell.map_cell)
 	reconstructed_preview.set_inspected_cell(cell.map_cell)

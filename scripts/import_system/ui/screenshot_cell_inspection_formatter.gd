@@ -10,7 +10,7 @@ extends RefCounted
 
 ## Describes one logical cell using exactly the evidence already recorded by 3A.2.
 ## Displayed confidence is a heuristic score, not a calibrated probability.
-static func format_cell(cell: ScreenshotCellObservation) -> String:
+static func format_cell(cell: ScreenshotCellObservation, grid: ScreenshotCellGrid = null) -> String:
 	if cell == null:
 		return "No cell selected."
 	
@@ -43,7 +43,40 @@ static func format_cell(cell: ScreenshotCellObservation) -> String:
 		lines.append("Background-like luminance: %s" % str(bool(evidence["background_like_luma"])))
 	lines.append("Source rect (px): %s" % str(cell.source_rect_px))
 	lines.append("Visible rect (px): %s" % str(cell.visible_rect_px))
+	
+	# The read-only shared-edge pass never alters the existing occupancy outcome.
+	if grid != null and grid.has_complete_shared_edges():
+		lines.append("")
+		lines.append("Shared-edge shadow geometry (measurement only):")
+		for edge in grid.get_shared_edges_for_cell(cell.map_cell):
+			lines.append(_format_shared_edge(cell.map_cell, edge))
+	
 	return "\n".join(lines)
+
+
+static func _format_shared_edge(
+	map_cell: Vector2i, edge: ScreenshotSharedEdgeObservation
+) -> String:
+	var side: String = ""
+	if edge.orientation == ScreenshotSharedEdgeObservation.EdgeOrientation.VERTICAL:
+		side = "right" if edge.cell_a == map_cell else "left"
+	else:
+		side = "bottom" if edge.cell_a == map_cell else "top"
+	var neighbor: Vector2i = edge.get_other_cell(map_cell)
+	if edge.state == ScreenshotSharedEdgeObservation.EvidenceState.UNAVAILABLE:
+		return "%s -> (%d,%d): unavailable (%s)" % [
+			side, neighbor.x, neighbor.y, edge.reason
+		]
+	# A is left/top and B is right/bottom. NEVER interpret spill as a room
+	# occupying the side into which the shadow happens to extend.
+	var template: String = "%s -> (%d,%d): %s | dark %.2f, bridge %.2f | " \
+		+ "width %.1f px, spill A/B %.1f/%.1f px | %s"
+	return template % [
+		side, neighbor.x, neighbor.y, edge.get_state_label(),
+		edge.dark_band_fraction, edge.bridge_candidate_fraction,
+		edge.mean_band_width_px, edge.mean_spill_a_px, edge.mean_spill_b_px,
+		edge.reason
+	]
 
 
 ## Adds a numeric field only if the classifier actually measured it.

@@ -225,6 +225,54 @@ func _draw() -> void:
 			var visible_part: Rect2 = inspected.visible_rect_px.intersection(focus_rect)
 			if visible_part.has_area():
 				draw_rect(_project_rect(visible_part, image_rect, source_size), INSPECTED_COLOR, false, 2.5)
+		
+		# Highlight measured internal edges while inspecting a cell. Color denotes
+		# evidence availability, not whether the neighboring cell contains a room.
+		if _cell_grid.has_complete_shared_edges():
+			_draw_inspected_shared_edges(image_rect, source_size, focus_rect)
+
+
+func _draw_inspected_shared_edges(
+	image_rect: Rect2, source_size: Vector2, clip_rect: Rect2
+) -> void:
+	for edge in _cell_grid.get_shared_edges_for_cell(_inspected_cell):
+		var from_point: Vector2
+		var to_point: Vector2
+		if edge.orientation == ScreenshotSharedEdgeObservation.EdgeOrientation.VERTICAL:
+			var x: float = edge.source_line_px
+			if x < clip_rect.position.x or x > clip_rect.end.x:
+				continue
+			var start_y: float = maxf(edge.source_span_start_px, clip_rect.position.y)
+			var end_y: float = minf(edge.source_span_end_px, clip_rect.end.y)
+			if end_y <= start_y:
+				continue
+			from_point = Vector2(x, start_y)
+			to_point = Vector2(x, end_y)
+		else:
+			var y: float = edge.source_line_px
+			if y < clip_rect.position.y or y > clip_rect.end.y:
+				continue
+			var start_x: float = maxf(edge.source_span_start_px, clip_rect.position.x)
+			var end_x: float = minf(edge.source_span_end_px, clip_rect.end.x)
+			if end_x <= start_x:
+				continue
+			from_point = Vector2(start_x, y)
+			to_point = Vector2(end_x, y)
+		_draw_edge(from_point, to_point, image_rect, source_size, _edge_debug_color(edge), false, 3.0)
+
+
+static func _edge_debug_color(edge: ScreenshotSharedEdgeObservation) -> Color:
+	match edge.state:
+		ScreenshotSharedEdgeObservation.EvidenceState.DARK_BAND_OBSERVED:
+			return Color(0.35, 1.0, 0.63, 1.0)
+		ScreenshotSharedEdgeObservation.EvidenceState.BRIDGE_CANDIDATE:
+			return Color(0.20, 0.86, 1.0, 1.0)
+		ScreenshotSharedEdgeObservation.EvidenceState.AMBIGUOUS:
+			return Color(1.0, 0.66, 0.24, 1.0)
+		ScreenshotSharedEdgeObservation.EvidenceState.NO_CLEAR_STRUCTURE:
+			return Color(0.85, 0.84, 0.77, 1.0)
+		_:
+			return Color(0.52, 0.54, 0.58, 1.0)
 
 
 ## Draws per-cell occupancy over the screenshot without editing its texture.

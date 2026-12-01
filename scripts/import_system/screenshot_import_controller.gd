@@ -14,6 +14,7 @@ signal cell_occupancy_ready(grid: ScreenshotCellGrid, session_id: int, attempt_i
 var _session: ScreenshotImportSession = null
 var _next_session_id: int = 0
 var _occupancy_detector: ScreenshotCellOccupancyDetector = null
+var _shared_edge_analyzer: ScreenshotCellSharedEdgeAnalyzer = null
 
 
 # Collaborators: platform input, import worker, main dialog and review modal.
@@ -50,6 +51,12 @@ func _ready() -> void:
 	screenshot_import_dialog.review_bounds_requested.connect(_on_review_bounds_requested)
 	screenshot_import_dialog.continue_requested.connect(_on_continue_requested)
 	bounds_review_dialog.selection_accepted.connect(_on_bounds_selection_accepted)
+	
+	# Measure shared room-shadow geometry before per-cell occupancy classification.
+	_shared_edge_analyzer = ScreenshotCellSharedEdgeAnalyzer.new()
+	_shared_edge_analyzer.name = "ScreenshotCellSharedEdgeAnalyzer"
+	add_child(_shared_edge_analyzer)
+	_shared_edge_analyzer.progress_changed.connect(_on_shared_edge_progress)
 	
 	# The recognition worker has no dependency on the screenshot dialog or map state.
 	_occupancy_detector = ScreenshotCellOccupancyDetector.new()
@@ -93,7 +100,9 @@ func _set_input_active(active: bool) -> void:
 
 ## Routes cancellation to the currently running operation, if any.
 func _on_cancel_requested() -> void:
-	if _occupancy_detector != null and _occupancy_detector.is_analyzing():
+	if _shared_edge_analyzer != null and _shared_edge_analyzer.is_analyzing():
+		_shared_edge_analyzer.request_cancel()
+	elif _occupancy_detector != null and _occupancy_detector.is_analyzing():
 		_occupancy_detector.request_cancel()
 	else:
 		screenshot_importer.request_cancel()
@@ -101,6 +110,11 @@ func _on_cancel_requested() -> void:
 
 ## Disables screenshot input and releases session-specific bounds when the dialog closes.
 func _on_dialog_closed() -> void:
+	# Guard against an asynchronous analyzer publishing into a closed session.
+	if _shared_edge_analyzer != null and _shared_edge_analyzer.is_analyzing():
+		_shared_edge_analyzer.request_cancel()
+	if _occupancy_detector != null and _occupancy_detector.is_analyzing():
+		_occupancy_detector.request_cancel()
 	if _session != null:
 		var closed_id: int = _session.session_id
 		_session.close()
@@ -279,7 +293,8 @@ func _on_continue_requested() -> void:
 	if _session == null or _session.stage != ScreenshotImportSession.Stage.AWAITING_BOUNDS:
 		return
 	var bounds: ScreenshotEffectiveBounds = _session.get_effective_bounds()
-	if bounds == null or _occupancy_detector == null or _occupancy_detector.is_analyzing():
+	if bounds == null or _occupancy_detector == null or _occupancy_detector.is_analyzing() \
+			or _shared_edge_analyzer == null or _shared_edge_analyzer.is_analyzing():
 		return
 	
 	# Preserve 3A.1's complete logical grid, including offscreen cells.
@@ -300,6 +315,22 @@ func _on_continue_requested() -> void:
 		return
 	
 	screenshot_import_dialog.show_occupancy_processing(grid)
+	# Stage 3A.5A is measurement-only: capture every shared edge first.
+	# No existing occupancy classification is changed by these observations.
+	var edge_succeeded: bool = await _shared_edge_analyzer.analyze(active_session.source_image, grid)
+	if _session != active_session or active_session.attempt_id != current_attempt:
+		return
+	if not edge_succeeded:
+		var edge_error: String = _shared_edge_analyzer.get_last_error()
+		if edge_error == "cancelled":
+			active_session.cancel()
+			screenshot_import_dialog.show_occupancy_cancelled()
+		else:
+			active_session.fail(edge_error)
+			screenshot_import_dialog.show_error(edge_error)
+		_set_input_active(true)
+		return
+	
 	var succeeded: bool = await _occupancy_detector.analyze(
 		active_session.source_image, active_session.grid_result, grid
 	)
@@ -323,6 +354,11 @@ func _on_continue_requested() -> void:
 	
 	screenshot_import_dialog.show_occupancy_complete(grid)
 	cell_occupancy_ready.emit(grid, active_session.session_id, current_attempt)
+
+
+func _on_shared_edge_progress(operation: String, completed: int, total: int) -> void:
+	if _session != null and _session.stage == ScreenshotImportSession.Stage.ANALYZING_OCCUPANCY:
+		_session.report_operation(operation, completed, total, total <= 0)
 
 
 ## Forwards measured occupancy progress to the existing current-stage indicator.

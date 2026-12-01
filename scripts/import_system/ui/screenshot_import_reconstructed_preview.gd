@@ -132,6 +132,40 @@ func _draw() -> void:
 		if inspected != null:
 			var inspected_origin: Vector2 = board_origin + Vector2(inspected.map_cell) * cell_side
 			draw_rect(Rect2(inspected_origin, Vector2.ONE * cell_side), INSPECTED_COLOR, false, 2.6)
+		
+		if _cell_grid.has_complete_shared_edges():
+			_draw_inspected_shared_edges(board_origin, cell_side)
+
+
+func _draw_inspected_shared_edges(board_origin: Vector2, cell_side: float) -> void:
+	for edge in _cell_grid.get_shared_edges_for_cell(_inspected_cell):
+		var first: Vector2
+		var last: Vector2
+		if edge.orientation == ScreenshotSharedEdgeObservation.EdgeOrientation.VERTICAL:
+			var x: float = board_origin.x + float(edge.cell_b.x) * cell_side
+			var y: float = board_origin.y + float(edge.cell_a.y) * cell_side
+			first = Vector2(x, y + cell_side * 0.15)
+			last = Vector2(x, y + cell_side * 0.85)
+		else:
+			var x: float = board_origin.x + float(edge.cell_a.x) * cell_side
+			var y: float = board_origin.y + float(edge.cell_b.y) * cell_side
+			first = Vector2(x + cell_side * 0.15, y)
+			last = Vector2(x + cell_side * 0.85, y)
+		draw_line(first, last, _edge_debug_color(edge), 3.0)
+
+
+static func _edge_debug_color(edge: ScreenshotSharedEdgeObservation) -> Color:
+	match edge.state:
+		ScreenshotSharedEdgeObservation.EvidenceState.DARK_BAND_OBSERVED:
+			return Color(0.35, 1.0, 0.63, 1.0)
+		ScreenshotSharedEdgeObservation.EvidenceState.BRIDGE_CANDIDATE:
+			return Color(0.20, 0.86, 1.0, 1.0)
+		ScreenshotSharedEdgeObservation.EvidenceState.AMBIGUOUS:
+			return Color(1.0, 0.66, 0.24, 1.0)
+		ScreenshotSharedEdgeObservation.EvidenceState.NO_CLEAR_STRUCTURE:
+			return Color(0.85, 0.84, 0.77, 1.0)
+		_:
+			return Color(0.52, 0.54, 0.58, 1.0)
 
 
 ## Renders one occupancy classification without changing the observation.

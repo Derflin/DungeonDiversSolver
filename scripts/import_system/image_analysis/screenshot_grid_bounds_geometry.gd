@@ -15,16 +15,16 @@ static func validate(result: ScreenshotGridResult, left: int, top: int, cell_cou
 		return {"valid": false, "message": "Grid geometry is unavailable for calibration."}
 	if cell_count < MIN_PLAYABLE_SIZE_CELLS:
 		return {"valid": false, "message": "The square is smaller than the minimum playable map size."}
-
+	
 	var x_lines: PackedFloat32Array = result.evidence_vertical_lines_px
 	var y_lines: PackedFloat32Array = result.evidence_horizontal_lines_px
 	if x_lines.size() < 2 or y_lines.size() < 2 \
 			or result.grid_spacing_px.x <= 0.0 or result.grid_spacing_px.y <= 0.0:
 		return {"valid": false, "message": "The measured grid cannot be extrapolated."}
-
+	
 	var right: int = left + cell_count
 	var bottom: int = top + cell_count
-
+	
 	# Require at least one complete cell bounded by measured grid lines.
 	# A pixel-only overlap at the screenshot margin cannot establish a map alignment.
 	var visible_left: int = maxi(0, left)
@@ -39,7 +39,7 @@ static func validate(result: ScreenshotGridResult, left: int, top: int, cell_cou
 			"valid": false,
 			"message": "The selected square must overlap at least one complete measured grid cell.",
 		}
-
+	
 	var x_start_px: float = _grid_line_px(x_lines, result.grid_spacing_px.x, left)
 	var x_end_px: float = _grid_line_px(x_lines, result.grid_spacing_px.x, right)
 	var y_start_px: float = _grid_line_px(y_lines, result.grid_spacing_px.y, top)
@@ -50,12 +50,12 @@ static func validate(result: ScreenshotGridResult, left: int, top: int, cell_cou
 	)
 	if not source_bounds.has_area():
 		return {"valid": false, "message": "The grid lines do not form a positive-area square."}
-
+	
 	var source_rect := Rect2(Vector2.ZERO, Vector2(result.source_size))
 	var visible_bounds: Rect2 = source_bounds.intersection(source_rect)
 	if not visible_bounds.has_area():
 		return {"valid": false, "message": "The selected square is entirely outside the screenshot."}
-
+	
 	var extends_beyond_grid: bool = (
 		left < 0 or top < 0
 		or right > x_lines.size() - 1 or bottom > y_lines.size() - 1
@@ -69,7 +69,7 @@ static func validate(result: ScreenshotGridResult, left: int, top: int, cell_cou
 		or source_bounds.end.x > float(result.source_size.x)
 		or source_bounds.end.y > float(result.source_size.y)
 	)
-
+	
 	var status_message: String = "Grid-aligned bounds are valid. Confirm Bounds accepts these coordinates."
 	if extends_beyond_grid or extends_beyond_image:
 		status_message = (
@@ -78,7 +78,7 @@ static func validate(result: ScreenshotGridResult, left: int, top: int, cell_cou
 		) % visible_cell_count
 	elif touches_grid_limit:
 		status_message = "The square touches the measured-grid edge. Verify the proposed playable bounds before confirming."
-
+	
 	return {
 		"valid": true,
 		"bounds": source_bounds,

@@ -42,7 +42,7 @@ static func create(
 	)
 	if not bool(checked.get("valid", false)):
 		return null
-
+	
 	var bounds := ScreenshotEffectiveBounds.new()
 	bounds.source = selection_source
 	bounds.session_id = current_session_id

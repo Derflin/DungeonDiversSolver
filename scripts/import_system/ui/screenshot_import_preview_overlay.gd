@@ -62,7 +62,7 @@ func set_effective_bounds(bounds: ScreenshotEffectiveBounds) -> void:
 static func _select_presentation_proposal(result: ScreenshotGridResult) -> Dictionary:
 	if result == null or not result.has_grid_geometry:
 		return {}
-
+	
 	if not result.has_playable_bounds:
 		var three_edge: Dictionary = result.three_edge_inference
 		if bool(three_edge.get("available", false)) and not bool(three_edge.get("fully_measured", true)):
@@ -74,7 +74,7 @@ static func _select_presentation_proposal(result: ScreenshotGridResult) -> Dicti
 			var two_proposal: Dictionary = _validate_inference(result, two_edge)
 			if bool(two_proposal.get("valid", false)):
 				return two_proposal
-
+	
 	# The current selected square remains visible if no stronger inferred review
 	# default exists; it is not silently promoted to automatically confirmed.
 	for candidate in result.square_fit_review_candidates:
@@ -114,16 +114,16 @@ func _draw() -> void:
 	var display_scale: float = minf(size.x / texture_size.x, size.y / texture_size.y)
 	var displayed_size: Vector2 = texture_size * display_scale
 	var image_rect := Rect2((size - displayed_size) * 0.5, displayed_size)
-
+	
 	var focus_rect: Rect2 = Rect2(Vector2.ZERO, source_size)
 	if _effective_bounds != null:
 		focus_rect = _effective_bounds.source_bounds_px.intersection(focus_rect)
 	elif _has_suggestion:
 		focus_rect = _suggested_bounds.intersection(focus_rect)
-
+	
 	if focus_rect.has_area():
 		_draw_clipped_grid(image_rect, source_size, focus_rect)
-
+	
 	if _effective_bounds != null:
 		_draw_source_square(_effective_bounds.source_bounds_px, image_rect, source_size, ACCEPTED_COLOR, false)
 	elif _has_suggestion:
@@ -152,14 +152,14 @@ func _draw_source_square(bounds: Rect2, image_rect: Rect2, source_size: Vector2,
 		var bottom_right: Vector2 = _to_local(crop.end, image_rect, source_size)
 		var fill_color: Color = OFFSCREEN_FILL if dashed else Color(ACCEPTED_COLOR, 0.09)
 		draw_rect(Rect2(top_left, bottom_right - top_left), fill_color, true)
-
+	
 	var x_min: float = maxf(0.0, bounds.position.x)
 	var x_max: float = minf(source_size.x, bounds.end.x)
 	var y_min: float = maxf(0.0, bounds.position.y)
 	var y_max: float = minf(source_size.y, bounds.end.y)
 	if x_min >= x_max or y_min >= y_max:
 		return
-
+	
 	if bounds.position.x >= 0.0 and bounds.position.x <= source_size.x:
 		_draw_edge(Vector2(bounds.position.x, y_min), Vector2(bounds.position.x, y_max), image_rect, source_size, color, dashed, 3.0)
 	if bounds.end.x >= 0.0 and bounds.end.x <= source_size.x:

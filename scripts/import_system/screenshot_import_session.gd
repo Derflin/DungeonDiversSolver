@@ -74,7 +74,7 @@ func set_prepared_result(source: Image, preview: Image, result: ScreenshotGridRe
 		return false
 	if not result.has_valid_source():
 		return false
-
+	
 	source_image = source
 	preview_image = preview
 	grid_result = result
@@ -136,14 +136,14 @@ func accept_bounds(selection: ScreenshotBoundsSelection) -> bool:
 		return false
 	if selection.grid_size.x != selection.grid_size.y:
 		return false
-
+	
 	var resolved := ScreenshotEffectiveBounds.create(
 		grid_result, selection.grid_origin, selection.grid_size.x,
 		ScreenshotEffectiveBounds.Source.USER_ACCEPTED, session_id, attempt_id
 	)
 	if resolved == null or not _rect_near(selection.source_bounds_px, resolved.source_bounds_px):
 		return false
-
+	
 	# Store a canonical copy so stale pixel/intersection values cannot be retained.
 	_accepted_selection = _copy_selection(selection)
 	_accepted_selection.source_bounds_px = resolved.source_bounds_px
@@ -167,7 +167,7 @@ func get_accepted_bounds_selection() -> ScreenshotBoundsSelection:
 func get_effective_bounds() -> ScreenshotEffectiveBounds:
 	if stage != Stage.AWAITING_BOUNDS or grid_result == null:
 		return null
-
+	
 	if _accepted_selection != null:
 		var accepted: ScreenshotEffectiveBounds = ScreenshotEffectiveBounds.create(
 			grid_result, _accepted_selection.grid_origin, _accepted_selection.grid_size.x,
@@ -176,10 +176,10 @@ func get_effective_bounds() -> ScreenshotEffectiveBounds:
 		if accepted != null:
 			accepted.was_provisional = _accepted_selection.was_provisional or accepted.was_provisional
 		return accepted
-
+	
 	if not grid_result.has_playable_bounds or not grid_result.playable_bounds_px.has_area():
 		return null
-
+	
 	# Do not infer the origin from the occupied cells or a provisional suggestion.
 	# Only the selected, pixel-matching automatically confirmed candidate is eligible.
 	for candidate in grid_result.square_fit_review_candidates:

@@ -181,7 +181,7 @@ func _draw_transition_hypotheses(image_rect: Rect2, source_size: Vector2) -> voi
 		for span in _result.transition_full_span_evidence:
 			full_span_sides[int(span["side"])] = true
 			_draw_full_transition_span(span, image_rect, source_size)
-
+	
 	# Missing perpendicular transitions cannot safely determine a full side's endpoints.
 	for hypothesis in _result.boundary_hypotheses:
 		if int(hypothesis["rank"]) != 1 or full_span_sides.has(int(hypothesis["side"])):

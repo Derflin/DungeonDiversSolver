@@ -193,7 +193,7 @@ func _get_adjacent_stripe_evidence(
 			cell = Vector2i(line_index - 1, band_index) if side < 0 else Vector2i(line_index, band_index)
 		else:
 			cell = Vector2i(band_index, line_index - 1) if side < 0 else Vector2i(band_index, line_index)
-
+		
 		if result.striped_cell_confidence.has(cell):
 			neighbors.append({"side": side, "verified": true})
 		elif result.suspected_striped_cell_confidence.has(cell):
@@ -440,7 +440,7 @@ func _classify_line_sample(
 		float(rgba[best_negative_index + 1]) + float(rgba[best_positive_index + 1])
 	) * 0.5
 	var green_gain: float = maxf(0.0, line_green - background_green)
-
+	
 	# Check whether the background-relative color supports the visible line color.
 	var relative_support: float = 0.0
 	var negative_luminance: float = _luminance_at(rgba, best_negative_index)

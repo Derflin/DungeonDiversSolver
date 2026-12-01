@@ -334,7 +334,7 @@ func _format_transition_summary(result: ScreenshotGridResult) -> String:
 func _format_full_transition_span_summary(result: ScreenshotGridResult) -> String:
 	if result.transition_full_span_evidence.is_empty():
 		return "Transition full spans: unavailable (perpendicular transition pairs missing or diagnostic disabled)."
-
+	
 	var labels: PackedStringArray = PackedStringArray(["L", "R", "T", "B"])
 	var entries: PackedStringArray = PackedStringArray()
 	for side in range(4):
@@ -352,7 +352,7 @@ func _format_full_transition_span_summary(result: ScreenshotGridResult) -> Strin
 				int(match_span["total_bands"]), int(match_span["contradicted_bands"]),
 				provisional,
 			])
-
+	
 	var geometry_note: String = "Geometry: incomplete"
 	var geometry: Dictionary = result.transition_span_geometry
 	if bool(geometry.get("has_four_sides", false)):
@@ -406,7 +406,7 @@ func _format_two_edge_inference_summary(result: ScreenshotGridResult) -> String:
 	var inference: Dictionary = result.two_edge_inference
 	if not bool(inference.get("available", false)):
 		return "Two-edge inference: unavailable (%s)." % str(inference.get("reason", "No valid opposite-edge pair."))
-
+	
 	var known_edges: PackedInt32Array = inference["observed_lines"]
 	var pair_text: String = (
 		"L #%d / R #%d" % [known_edges[0], known_edges[1]]
@@ -614,42 +614,42 @@ func _estimate_shared_spacing(x_profile: PackedFloat32Array, y_profile: PackedFl
 	)
 	if max_lag < MIN_GRID_SPACING:
 		return 0
-
+	
 	# Calculate repeating-pattern evidence for both grid directions.
 	var x_scores: PackedFloat32Array = _calculate_period_scores(x_profile, max_lag)
 	var y_scores: PackedFloat32Array = _calculate_period_scores(y_profile, max_lag)
 	var max_x: float = 0.0
 	var max_y: float = 0.0
-
+	
 	for lag in range(MIN_GRID_SPACING, max_lag + 1):
 		max_x = maxf(max_x, x_scores[lag])
 		max_y = maxf(max_y, y_scores[lag])
-
+	
 	if max_x < MIN_PERIOD_EVIDENCE or max_y < MIN_PERIOD_EVIDENCE:
 		return 0
 	
 	# Find the strongest repeating interval supported by both grid directions.
 	var strongest_lag: int = 0
 	var strongest_score: float = -1.0
-
+	
 	for lag in range(MIN_GRID_SPACING, max_lag + 1):
 		var shared_score: float = (
 			x_scores[lag] / max_x
 			+ y_scores[lag] / max_y
 		) * 0.5
-
+		
 		if shared_score > strongest_score:
 			strongest_lag = lag
 			strongest_score = shared_score
-
+	
 	# Examine integer divisors to identify a smaller fundamental grid period.
 	var max_divisor: int = floori(float(strongest_lag) / float(MIN_GRID_SPACING))
-
+	
 	for divisor in range(max_divisor, 1, -1):
 		var candidate_center: int = roundi(float(strongest_lag) / float(divisor))
 		var candidate_lag: int = 0
 		var candidate_score: float = -1.0
-
+		
 		# Allow small deviations caused by fractional spacing and pixel rounding.
 		for lag in range(
 			maxi(MIN_GRID_SPACING, candidate_center - 1),
@@ -657,21 +657,21 @@ func _estimate_shared_spacing(x_profile: PackedFloat32Array, y_profile: PackedFl
 		):
 			var x_ratio: float = x_scores[lag] / max_x
 			var y_ratio: float = y_scores[lag] / max_y
-
+			
 			# Reject smaller periods without sufficient evidence on both axes.
 			if minf(x_ratio, y_ratio) < MIN_DIVISOR_PERIOD_EVIDENCE_RATIO:
 				continue
-
+			
 			var shared_score: float = (x_ratio + y_ratio) * 0.5
-
+			
 			# Retain the strongest supported candidate near the expected divisor.
 			if shared_score > candidate_score:
 				candidate_lag = lag
 				candidate_score = shared_score
-
+		
 		if candidate_lag > 0:
 			return candidate_lag
-
+	
 	return strongest_lag
 
 

@@ -183,7 +183,7 @@ func _analyze_full_transition_spans(
 			var side: int = int(hypothesis["side"])
 			if side >= 0 and side < 4:
 				selected[side] = hypothesis
-
+	
 	# Record the proposed geometry without declaring it playable or confirmed.
 	if not selected[0].is_empty() and not selected[1].is_empty() \
 			and not selected[2].is_empty() and not selected[3].is_empty():
@@ -202,7 +202,7 @@ func _analyze_full_transition_spans(
 				or bool(selected[3].get("visible_grid_edge", false))
 			),
 		}
-
+	
 	for side in range(4):
 		var hypothesis: Dictionary = selected[side]
 		if hypothesis.is_empty():
@@ -217,7 +217,7 @@ func _analyze_full_transition_spans(
 		var band_limit: int = rows - 1 if side < 2 else columns - 1
 		if band_start < 0 or band_end > band_limit or band_start >= band_end:
 			continue
-
+		
 		var validation: Dictionary = _measure_full_transition_span(
 			result, weights, columns, rows, hypothesis, band_start, band_end
 		)
@@ -229,7 +229,7 @@ func _analyze_full_transition_spans(
 				int(validation["unknown_bands"]), str(validation["provisional"]),
 			]
 		)
-
+	
 	# A geometric square still needs support at its four corner-adjacent bands.
 	_evaluate_transition_corners(result)
 
@@ -244,7 +244,7 @@ func _evaluate_transition_corners(result: ScreenshotGridResult) -> void:
 		by_side[int(span["side"])] = span
 	if by_side.size() != 4:
 		return
-
+	
 	# Corner order: TL, TR, BL, BR; each side contributes its nearest bands.
 	var corners: Array[Dictionary] = [
 		{"name": "TL", "a": 2, "a_end": false, "b": 0, "b_end": false},
@@ -315,7 +315,7 @@ func _measure_full_transition_span(
 	var supported_run: int = 0
 	var red_sum: float = 0.0
 	var warm_sum: float = 0.0
-
+	
 	for band in range(band_start, band_end):
 		var red_support: float = 0.0
 		var warm_support: float = 0.0
@@ -335,7 +335,7 @@ func _measure_full_transition_span(
 			warm_support = observed.y
 			direct_red = observed.z
 			outside_warm = observed.w
-
+		
 		var paired: float = minf(red_support, warm_support)
 		var status: int = 1 if paired >= threshold else 0
 		var contradictory: bool = (
@@ -363,7 +363,7 @@ func _measure_full_transition_span(
 			"warm": warm_support,
 			"outside_warm": outside_warm,
 		})
-
+	
 	# Isolated outward amber observations are ambiguous, not boundary contradictions.
 	var contradiction_count: int = 0
 	var run_start: int = -1
@@ -377,7 +377,7 @@ func _measure_full_transition_span(
 					bands[j]["status"] = -1
 					contradiction_count += 1
 			run_start = -1
-
+	
 	var count: int = band_end - band_start
 	return {
 		"side": side,
@@ -444,7 +444,7 @@ func _build_evidence_weights(result: ScreenshotGridResult, columns: int, rows: i
 				horizontal_warm[offset] = weight
 			else:
 				horizontal_red[offset] = weight
-
+	
 	# Supplement confirmed observations without overwriting the original classification.
 	# The dim-red detector has already checked striped-cell interference and line coherence.
 	if USE_COHERENT_DIM_RED_IN_TRANSITIONS:
@@ -469,7 +469,7 @@ func _build_evidence_weights(result: ScreenshotGridResult, columns: int, rows: i
 				horizontal_red[offset] = tentative_weight
 			result.transition_dim_red_used_count += 1
 			result.transition_dim_red_weight_sum += tentative_weight
-
+	
 	# Accepted amber conflicts have color comparison AND independent clean-red support.
 	# A conflict does not create new red: it only weakens its original amber evidence.
 	if USE_VALIDATED_AMBER_CONFLICTS_IN_TRANSITIONS:

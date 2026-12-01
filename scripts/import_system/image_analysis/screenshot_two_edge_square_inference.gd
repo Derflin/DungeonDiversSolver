@@ -16,13 +16,13 @@ const MIN_SQUARE_SIZE_CELLS: int = 5
 static func infer(result: ScreenshotGridResult) -> Dictionary:
 	if result == null or not result.has_grid_geometry:
 		return {"available": false, "reason": "Grid geometry is unavailable."}
-
+	
 	var x_lines: PackedFloat32Array = result.evidence_vertical_lines_px
 	var y_lines: PackedFloat32Array = result.evidence_horizontal_lines_px
 	if x_lines.size() < 2 or y_lines.size() < 2 \
 			or result.grid_spacing_px.x <= 0.0 or result.grid_spacing_px.y <= 0.0:
 		return {"available": false, "reason": "The measured grid cannot be extrapolated."}
-
+	
 	# The transition detector sorts its hypotheses per side; inspect only rank one.
 	# Visible-grid-edge fallbacks cannot establish an independently observed edge.
 	var hypotheses: Array[Dictionary] = [{}, {}, {}, {}]
@@ -32,7 +32,7 @@ static func infer(result: ScreenshotGridResult) -> Dictionary:
 		var side: int = int(hypothesis.get("side", -1))
 		if side >= 0 and side < 4 and hypotheses[side].is_empty():
 			hypotheses[side] = hypothesis
-
+	
 	var observed_lines := PackedInt32Array([-1, -1, -1, -1])
 	var observed_scores := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 	var observed_count: int = 0
@@ -50,25 +50,25 @@ static func infer(result: ScreenshotGridResult) -> Dictionary:
 		observed_lines[side] = line_index
 		observed_scores[side] = score
 		observed_count += 1
-
+	
 	if observed_count != 2:
 		return {
 			"available": false,
 			"reason": "Found %d reliable observed edges; exactly two opposite edges are required." % observed_count,
 		}
-
+	
 	var has_left_right: bool = observed_lines[0] >= 0 and observed_lines[1] >= 0
 	var has_top_bottom: bool = observed_lines[2] >= 0 and observed_lines[3] >= 0
 	if not has_left_right and not has_top_bottom:
 		return {"available": false, "reason": "The two reliable edges are adjacent, not opposite."}
-
+	
 	var cell_count: int = (
 		observed_lines[1] - observed_lines[0]
 		if has_left_right else observed_lines[3] - observed_lines[2]
 	)
 	if cell_count < MIN_SQUARE_SIZE_CELLS:
 		return {"available": false, "reason": "The observed opposite edges do not define a usable square size."}
-
+	
 	# Allow a logical origin outside the screenshot, but insist that at least one
 	# complete measured grid cell remains within the proposed map square.
 	var free_visible_cells: int = (y_lines.size() - 1) if has_left_right else (x_lines.size() - 1)
@@ -76,12 +76,12 @@ static func infer(result: ScreenshotGridResult) -> Dictionary:
 	var maximum_origin: int = free_visible_cells - 1
 	if minimum_origin > maximum_origin:
 		return {"available": false, "reason": "No full grid cell could overlap the inferred square."}
-
+	
 	# Centering is a UI convenience, not image evidence for the missing position.
 	var centered_origin: int = floori((float(free_visible_cells) - float(cell_count)) * 0.5)
 	var suggested_origin: int = clampi(centered_origin, minimum_origin, maximum_origin)
 	var placement_source: String = "centered"
-
+	
 	# A single weaker perpendicular transition can provide a useful draft offset.
 	# It remains unverified even when it agrees with another weak hint.
 	var weak_hints: Array[Dictionary] = []
@@ -107,7 +107,7 @@ static func infer(result: ScreenshotGridResult) -> Dictionary:
 			"score": score,
 			"suggested_origin": hint_origin,
 		})
-
+	
 	if weak_hints.size() == 1:
 		suggested_origin = int(weak_hints[0]["suggested_origin"])
 		placement_source = "weak_transition_hint"
@@ -117,12 +117,12 @@ static func infer(result: ScreenshotGridResult) -> Dictionary:
 			placement_source = "agreeing_weak_hints"
 		else:
 			placement_source = "centered_conflicting_hints"
-
+	
 	var left: int = observed_lines[0] if has_left_right else suggested_origin
 	var top: int = suggested_origin if has_left_right else observed_lines[2]
 	var right: int = left + cell_count
 	var bottom: int = top + cell_count
-
+	
 	var visible_left: int = maxi(0, left)
 	var visible_top: int = maxi(0, top)
 	var visible_right: int = mini(x_lines.size() - 1, right)
@@ -130,7 +130,7 @@ static func infer(result: ScreenshotGridResult) -> Dictionary:
 	var visible_cells: int = maxi(0, visible_right - visible_left) * maxi(0, visible_bottom - visible_top)
 	if visible_cells < 1:
 		return {"available": false, "reason": "The proposed square contains no complete visible grid cell."}
-
+	
 	# Reconstruct source coordinates from the fitted lattice, not room positions.
 	var pixel_left: float = _grid_line_px(x_lines, result.grid_spacing_px.x, left)
 	var pixel_right: float = _grid_line_px(x_lines, result.grid_spacing_px.x, right)
@@ -144,7 +144,7 @@ static func infer(result: ScreenshotGridResult) -> Dictionary:
 	var visible_bounds: Rect2 = source_bounds.intersection(image_rect)
 	if not source_bounds.has_area() or not visible_bounds.has_area():
 		return {"available": false, "reason": "The proposed square does not intersect the source screenshot."}
-
+	
 	return {
 		"available": true,
 		"orientation": "left_right" if has_left_right else "top_bottom",

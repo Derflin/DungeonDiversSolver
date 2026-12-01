@@ -349,7 +349,7 @@ func _matches_observed_transition_lines(
 	var top: int = int(candidate["top"])
 	var count: int = int(candidate["cell_count"])
 	var candidate_lines := PackedInt32Array([left, left + count, top, top + count])
-
+	
 	for side in range(4):
 		if hypotheses[side].is_empty():
 			continue
@@ -364,11 +364,11 @@ func _evaluate_three_edge_near_tie(
 ) -> Dictionary:
 	if raw_winner.is_empty() or runner_up.is_empty():
 		return {}
-
+	
 	var raw_deficit: float = float(raw_winner["score"]) - float(runner_up["score"])
 	if raw_deficit < 0.0 or raw_deficit > MAX_THREE_EDGE_RAW_SCORE_DEFICIT:
 		return {}
-
+	
 	# Require exactly three independently detected rank-one transitions.
 	var hypotheses: Array[Dictionary] = [{}, {}, {}, {}]
 	for hypothesis in result.boundary_hypotheses:
@@ -377,7 +377,7 @@ func _evaluate_three_edge_near_tie(
 		var side: int = int(hypothesis.get("side", -1))
 		if side >= 0 and side < 4 and hypotheses[side].is_empty():
 			hypotheses[side] = hypothesis
-
+	
 	var observed_count: int = 0
 	for hypothesis in hypotheses:
 		if hypothesis.is_empty():
@@ -387,13 +387,13 @@ func _evaluate_three_edge_near_tie(
 			return {}
 	if observed_count != 3:
 		return {}
-
+	
 	# The runner-up must explain all three edges; the raw winner must not.
 	if not _matches_observed_transition_lines(runner_up, hypotheses):
 		return {}
 	if _matches_observed_transition_lines(raw_winner, hypotheses):
 		return {}
-
+	
 	# Require a supported, non-contradicted full-span observation on at least one edge.
 	var has_supported_span: bool = false
 	for span in result.transition_full_span_evidence:
@@ -412,7 +412,7 @@ func _evaluate_three_edge_near_tie(
 			break
 	if not has_supported_span:
 		return {}
-
+	
 	# Report a provisional alternative without modifying original image-evidence scores.
 	return {
 		"candidate": runner_up,

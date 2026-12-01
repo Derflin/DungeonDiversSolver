@@ -92,7 +92,7 @@ func open_for_result(
 	bounds_overlay.set_result(result)
 	_populate_candidates()
 	_configure_field_limits()
-
+	
 	# Reopen the user's accepted draft when it belongs to the current screenshot.
 	if prior_selection != null \
 			and prior_selection.session_id == _source_session_id \
@@ -113,7 +113,7 @@ func open_for_result(
 		else:
 			_select_manual_option()
 			_set_fields(0, 0, maxi(MIN_PLAYABLE_SIZE_CELLS, int(size_spin.min_value)))
-
+	
 	visible = true
 	scroll_container.scroll_vertical = 0
 	_update_scroll_height()
@@ -215,7 +215,7 @@ func _configure_field_limits() -> void:
 	for spin in [origin_x_spin, origin_y_spin, size_spin]:
 		spin.step = 1.0
 		spin.rounded = true
-
+	
 	# With at most MAX_PLAYABLE_SIZE_CELLS, a more negative start cannot overlap.
 	# A start past the last full measured cell cannot overlap regardless of size.
 	origin_x_spin.min_value = float(1 - MAX_PLAYABLE_SIZE_CELLS)
@@ -302,7 +302,7 @@ func _validate_draft() -> Dictionary:
 	var geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(_result, left, top, cell_count)
 	if not bool(geometry.get("valid", false)):
 		return geometry
-
+	
 	var geometry_provisional: bool = bool(geometry.get("provisional", false))
 	var is_provisional: bool = (
 		geometry_provisional
@@ -335,16 +335,16 @@ func _refresh_draft() -> void:
 	var validation: Dictionary = _validate_draft()
 	var is_valid: bool = bool(validation.get("valid", false))
 	_validated_bounds = validation.get("bounds", Rect2()) if is_valid else Rect2()
-
+	
 	# Keep the explanation visible independently of the scrollable preview.
 	var status_prefix: String = "Invalid — "
 	if is_valid:
 		status_prefix = "Provisional — " if bool(validation.get("provisional", false)) else "Valid — "
 	warning_label.text = status_prefix + str(validation.get("message", ""))
-
+	
 	# Provisional bounds are accepted by the Confirm Bounds action itself.
 	confirm_button.disabled = not is_valid
-
+	
 	# The dashed reference remains the original detector choice, not a user draft.
 	var reference: Rect2 = Rect2()
 	var show_reference: bool = false
@@ -367,7 +367,7 @@ func _on_confirm_pressed() -> void:
 	if not bool(validation.get("valid", false)):
 		_refresh_draft()
 		return
-
+	
 	var selection := ScreenshotBoundsSelection.new()
 	selection.session_id = _source_session_id
 	selection.attempt_id = _source_attempt_id

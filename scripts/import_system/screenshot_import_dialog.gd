@@ -154,7 +154,7 @@ func _refresh_checkpoint() -> void:
 			preview_status_label.text = "Yellow dashed: unconfirmed proposal. Review Bounds to continue."
 			message_label.text = "Playable bounds require review. The current map is unchanged."
 		return
-
+	
 	var origin: Vector2i = _effective_bounds.grid_origin
 	var count: int = _effective_bounds.grid_size.x
 	var origin_name: String = "Manually accepted" if _effective_bounds.source == ScreenshotEffectiveBounds.Source.USER_ACCEPTED else "Automatically confirmed"
@@ -450,7 +450,7 @@ func _update_scroll_area() -> void:
 	_scroll_area_update_queued = false
 	if not is_node_ready() or not smooth_scroll_container.is_visible_in_tree():
 		return
-
+	
 	var max_height: float = minf(
 		MAX_SCROLL_AREA_HEIGHT, get_viewport_rect().size.y * MAX_SCROLL_VIEWPORT_RATIO
 	)

@@ -217,6 +217,34 @@ func _set_progress_view_active(active: bool) -> void:
 	selection_status_label.visible = false
 
 
+## Clears all preview-only state and controls from the previous screenshot attempt.
+## Session identity and the authoritative accepted bounds remain in the controller.
+func _clear_import_presentation() -> void:
+	# Release any old analysis geometry before changing preview visibility.
+	_analysis_result = null
+	_effective_bounds = null
+	_ready_for_recognition = false
+	
+	# Clear the displayed screenshot and both independent overlay layers.
+	preview_container.visible = false
+	preview_texture.texture = null
+	smooth_scroll_container.scroll_vertical = 0
+	user_preview_overlay.clear_preview()
+	grid_debug_overlay.clear_result()
+	
+	# Reset optional diagnostics, review actions and future cell-status controls.
+	diagnostics_toggle.button_pressed = false
+	diagnostics_toggle.visible = false
+	diagnostic_details_label.visible = false
+	continue_button.visible = false
+	cell_progress_label.visible = false
+	set_bounds_review_available(false)
+	
+	# Restore the drop target to its default non-hover appearance.
+	_drop_hovered = false
+	_update_drop_target_state()
+
+
 ## Displays the screenshot selection controls and resets the previous result.
 func show_input() -> void:
 	_processing = false
@@ -224,26 +252,7 @@ func show_input() -> void:
 	
 	# Display input controls while keeping previous processing content hidden.
 	_set_progress_view_active(false)
-	preview_container.visible = false
-	preview_texture.texture = null
-	smooth_scroll_container.scroll_vertical = 0
-	set_bounds_review_available(false)
-	
-	# Remove presentation and session results belonging to an earlier screenshot.
-	_analysis_result = null
-	_effective_bounds = null
-	_ready_for_recognition = false
-	user_preview_overlay.clear_preview()
-	grid_debug_overlay.clear_result()
-	diagnostics_toggle.button_pressed = false
-	diagnostics_toggle.visible = false
-	diagnostic_details_label.visible = false
-	continue_button.visible = false
-	cell_progress_label.visible = false
-	
-	# Reset the drop-target visuals whenever the selection view is shown.
-	_drop_hovered = false
-	_update_drop_target_state()
+	_clear_import_presentation()
 	
 	# Restore the dialog dismissal control and focus the primary action.
 	close_button.text = "Close"
@@ -264,22 +273,7 @@ func begin() -> void:
 	# Replace screenshot selection controls with grouped processing feedback.
 	_set_progress_view_active(true)
 	_set_completed_stages(0)
-	_analysis_result = null
-	_effective_bounds = null
-	_ready_for_recognition = false
-	user_preview_overlay.clear_preview()
-	grid_debug_overlay.clear_result()
-	diagnostics_toggle.button_pressed = false
-	diagnostics_toggle.visible = false
-	diagnostic_details_label.visible = false
-	continue_button.visible = false
-	cell_progress_label.visible = false
-	smooth_scroll_container.scroll_vertical = 0
-	set_bounds_review_available(false)
-	
-	# Clear the drop-target feedback while processing is active.
-	_drop_hovered = false
-	_update_drop_target_state()
+	_clear_import_presentation()
 	
 	stage_label.text = "Preparing screenshot"
 	message_label.text = "Reading the selected image."
@@ -287,10 +281,6 @@ func begin() -> void:
 	current_progress_bar.min_value = 0.0
 	current_progress_bar.max_value = 1.0
 	current_progress_bar.value = 0.0
-	preview_container.visible = false
-	preview_texture.texture = null
-	# Keep the preview overlay hidden until new diagnostic data is ready.
-	grid_debug_overlay.clear_result()
 	close_button.text = "Cancel"
 	close_button.disabled = false
 	
@@ -370,14 +360,6 @@ func _show_selection_message(title: String, message: String) -> void:
 func set_bounds_review_available(available: bool) -> void:
 	review_bounds_button.visible = available
 	review_bounds_button.disabled = not available or _processing
-
-
-## Displays the accepted user selection without marking image analysis as confirmed.
-func show_bounds_selection_acknowledged(selection: ScreenshotBoundsSelection) -> void:
-	# The controller updates the effective-bounds snapshot first; it is the
-	# only trusted source for the main preview and Continue availability.
-	if _effective_bounds != null:
-		_refresh_checkpoint()
 
 #endregion
 

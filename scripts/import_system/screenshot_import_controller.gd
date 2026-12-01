@@ -251,7 +251,8 @@ func _on_bounds_selection_accepted(selection: ScreenshotBoundsSelection) -> void
 		push_warning("Screenshot bounds were not accepted for the current import attempt.")
 		return
 	
-	screenshot_import_dialog.show_bounds_selection_acknowledged(selection)
+	# accept_bounds() emits effective_bounds_changed and updates the dialog
+	# through its signal connection, so no additional UI refresh is needed.
 
 
 ## Advances only with validated effective bounds; recognition is added in Milestone 3.

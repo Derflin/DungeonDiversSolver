@@ -135,6 +135,13 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 			"verified_checked_marker"
 		)
 	
+	# Pixels from an external overlay cannot independently establish a room.
+	if bool(evidence.get("source_overlay_occluded", false)):
+		return _propose(
+			ScreenshotCellObservation.Occupancy.UNCERTAIN, 0.0,
+			"source_occluded_by_external_overlay"
+		)
+	
 	var reliable: bool = bool(evidence.get("interior_background_profile_reliable", false))
 	var dist: float = float(evidence.get("interior_background_color_distance", 0.0))
 	var match_fraction: float = float(evidence.get("interior_background_match_fraction", 0.0))

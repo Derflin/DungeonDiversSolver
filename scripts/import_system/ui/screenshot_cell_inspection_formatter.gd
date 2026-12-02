@@ -42,6 +42,7 @@ static func format_cell(cell: ScreenshotCellObservation, grid: ScreenshotCellGri
 	if evidence.has("background_like_luma"):
 		lines.append("Background-like luminance: %s" % str(bool(evidence["background_like_luma"])))
 	_append_interior_color_report(lines, evidence)
+	_append_overlay_occlusion_report(lines, evidence)
 	_append_boundary_decision_report(lines, evidence)
 	lines.append("Source rect (px): %s" % str(cell.source_rect_px))
 	lines.append("Visible rect (px): %s" % str(cell.visible_rect_px))
@@ -134,6 +135,23 @@ static func _append_interior_color_report(lines: PackedStringArray, evidence: Di
 	_append_measurement(lines, evidence, "interior_background_chroma_delta", "Interior minus background chroma")
 	_append_measurement(lines, evidence, "interior_background_luma_delta", "Interior minus background luminance (RGB profile)")
 	_append_measurement(lines, evidence, "interior_background_match_fraction", "Sample fraction matching background")
+
+
+## Reports evidence of external artwork obscuring a perimeter map cell.
+static func _append_overlay_occlusion_report(lines: PackedStringArray, evidence: Dictionary) -> void:
+	if not evidence.has("source_overlay_continuity_fraction"):
+		return
+	lines.append("")
+	lines.append("External overlay continuity (perimeter only):")
+	lines.append("Occlusion candidate: %s" % str(bool(evidence.get("source_overlay_occluded", false))))
+	lines.append("Outer boundary: %s" % str(evidence.get("source_overlay_boundary", "not measured")))
+	lines.append("Foreground continuity: %.1f%% (%d of %d sampled paths)" % [
+		float(evidence.get("source_overlay_continuity_fraction", 0.0)) * 100.0,
+		int(evidence.get("source_overlay_continuous_samples", 0)),
+		int(evidence.get("source_overlay_valid_samples", 0)),
+	])
+	if bool(evidence.get("source_overlay_occluded", false)):
+		lines.append("Occlusion reason: %s" % str(evidence.get("source_overlay_reason", "not recorded")))
 
 
 ## Displays the final decision alongside the initial cell classification.

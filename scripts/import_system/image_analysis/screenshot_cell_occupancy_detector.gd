@@ -74,6 +74,13 @@ func analyze(source: Image, result: ScreenshotGridResult, grid: ScreenshotCellGr
 	# The background reference comes from this screenshot, not a hardcoded floor
 	# texture or a solver sprite. It is only supporting evidence for borders.
 	var background_luma: float = _estimate_background_luma(source, eligible)
+	# Collect adaptive color/texture evidence independently of the 3A.2
+	# occupancy decisions. Do not use these features as room scores yet.
+	var interior_analyzer := ScreenshotCellInteriorEvidenceAnalyzer.new()
+	if not interior_analyzer.prepare(source, grid, background_luma):
+		_last_error = "Could not prepare screenshot-local interior measurements."
+		_analyzing = false
+		return false
 	var total: int = eligible.size()
 	progress_changed.emit("Analyzing room occupancy", 0, total)
 	await get_tree().process_frame
@@ -97,6 +104,9 @@ func analyze(source: Image, result: ScreenshotGridResult, grid: ScreenshotCellGr
 			_analyzing = false
 			return false
 		_classify_cell(source, result, cell, background_luma)
+		# Store additional diagnostics after the original decision. Never
+		# replace its reason, score, or occupancy status.
+		cell.occupancy_evidence.merge(interior_analyzer.measure_cell(source, cell), true)
 		progress_changed.emit("Analyzing room occupancy", index + 1, total)
 		cell_classified.emit(cell, index + 1, total)
 	

@@ -41,6 +41,7 @@ static func format_cell(cell: ScreenshotCellObservation, grid: ScreenshotCellGri
 		lines.append("Strong interior-only support: %s" % str(bool(evidence["bright_interior_support"])))
 	if evidence.has("background_like_luma"):
 		lines.append("Background-like luminance: %s" % str(bool(evidence["background_like_luma"])))
+	_append_interior_color_report(lines, evidence)
 	lines.append("Source rect (px): %s" % str(cell.source_rect_px))
 	lines.append("Visible rect (px): %s" % str(cell.visible_rect_px))
 	
@@ -90,6 +91,42 @@ static func _format_shared_edge(
 	if edge.checked_relation != ScreenshotSharedEdgeObservation.CheckedRelation.NONE:
 		return raw_text + geometry_text + "\n    Inferred: " + edge.get_checked_relation_label()
 	return raw_text + geometry_text
+
+
+## Adds the screenshot-adaptive color and texture measurements, without
+## presenting a weak background profile as confirmed empty-cell evidence.
+static func _append_interior_color_report(lines: PackedStringArray, evidence: Dictionary) -> void:
+	if not evidence.has("interior_color_reason"):
+		return
+	lines.append("")
+	lines.append("Adaptive interior evidence — measurements only:")
+	lines.append("Sampling: %s" % str(evidence["interior_color_reason"]))
+	if not evidence.has("interior_rgb_median"):
+		return
+	lines.append("Interior median RGB (0..255): %s" % _format_rgb(evidence["interior_rgb_median"]))
+	_append_measurement(lines, evidence, "interior_color_chroma", "Interior channel chroma")
+	_append_measurement(lines, evidence, "interior_color_dispersion", "Interior color dispersion")
+	_append_measurement(lines, evidence, "interior_texture_gradient", "Interior neighboring-sample texture")
+	_append_measurement(lines, evidence, "interior_robust_luma_spread", "Interior robust luminance spread")
+	var reliable: bool = bool(evidence.get("interior_background_profile_reliable", false))
+	lines.append("Adaptive background profile reliable: %s" % str(reliable))
+	lines.append("Background anchor cells: %d / %d candidate cells" % [
+		int(evidence.get("interior_background_reference_count", 0)),
+		int(evidence.get("interior_background_candidate_count", 0)),
+	])
+	if not reliable:
+		lines.append("Background color comparison unavailable (weak reference).")
+		return
+	lines.append("Background median RGB (0..255): %s" % _format_rgb(evidence["interior_background_rgb_median"]))
+	_append_measurement(lines, evidence, "interior_background_color_distance", "Background color distance")
+	_append_measurement(lines, evidence, "interior_background_chroma_delta", "Interior minus background chroma")
+	_append_measurement(lines, evidence, "interior_background_luma_delta", "Interior minus background luminance (RGB profile)")
+	_append_measurement(lines, evidence, "interior_background_match_fraction", "Sample fraction matching background")
+
+
+## Renders 0..255 median RGB without implying color-profile calibration.
+static func _format_rgb(rgb: Vector3) -> String:
+	return "(%.1f, %.1f, %.1f)" % [rgb.x, rgb.y, rgb.z]
 
 
 ## Adds a numeric field only if the classifier actually measured it.

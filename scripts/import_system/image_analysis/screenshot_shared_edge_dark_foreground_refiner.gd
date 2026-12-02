@@ -19,6 +19,16 @@ const MIN_WIDTH_REDUCTION_PX: float = 2.0
 const MIN_INITIAL_WIDTH_RATIO: float = 0.095
 const MAX_VERIFIED_STRIPE_EVIDENCE: float = 0.50
 
+# Textured dark foregrounds require multiple consistent shadow measurements.
+const MAX_TEXTURED_FOREGROUND_TEXTURE: float = 52.0
+const MAX_TEXTURED_FOREGROUND_CHROMA: float = 50.0
+const MAX_TEXTURED_BACKGROUND_COLOR_DISTANCE: float = 20.0
+const MIN_TEXTURED_BACKGROUND_MATCH_FRACTION: float = 0.25
+const MIN_TEXTURED_SUPPORTING_EDGES: int = 3
+const MIN_TEXTURED_WIDE_EDGES: int = 1
+const MIN_TEXTURED_DARK_SAMPLES: int = 5
+const MIN_TEXTURED_WIDE_WIDTH_RATIO: float = 0.16
+
 
 #region Grid Refinement
 
@@ -29,6 +39,13 @@ static func refine_grid(source: Image, grid: ScreenshotCellGrid) -> Dictionary:
 			or not grid.is_complete() or not grid.has_complete_shared_edges() \
 			or source.get_size() != grid.source_image_size:
 		return {"ok": false, "error": "Incomplete source image or cell-grid evidence."}
+	
+	# Resolve eligibility before changing any shared-edge measurements.
+	# Later edge updates must not affect which cells qualify for refinement.
+	var textured_candidates: Dictionary = {}
+	for cell in grid.get_cells():
+		if _has_textured_dark_foreground(cell, grid):
+			textured_candidates[cell.map_cell] = true
 	
 	var considered: int = 0
 	var refined: int = 0
@@ -47,7 +64,10 @@ static func refine_grid(source: Image, grid: ScreenshotCellGrid) -> Dictionary:
 		# Checked markers can obscure the underlying boundary pixels.
 		if _has_checked_marker(cell_a) or _has_checked_marker(cell_b):
 			continue
-		if not (_has_dark_foreground(cell_a) or _has_dark_foreground(cell_b)):
+		if not (
+			_has_dark_foreground(cell_a) or _has_dark_foreground(cell_b)
+			or textured_candidates.has(edge.cell_a) or textured_candidates.has(edge.cell_b)
+		):
 			continue
 		considered += 1
 		var measurement: Dictionary = _remeasure_edge(source, edge)
@@ -93,6 +113,53 @@ static func _has_dark_foreground(cell: ScreenshotCellObservation) -> bool:
 		and float(data.get("interior_color_chroma", 0.0)) >= MIN_FOREGROUND_CHROMA \
 		and float(data.get("interior_texture_gradient", 999.0)) <= MAX_FOREGROUND_TEXTURE \
 		and float(data.get("interior_background_match_fraction", 1.0)) < MAX_BACKGROUND_MATCH_FRACTION
+
+
+## Identifies textured dark foregrounds supported by multiple measured borders.
+## Independent edge evidence limits remeasurement of ordinary textured regions.
+static func _has_textured_dark_foreground(
+	cell: ScreenshotCellObservation, grid: ScreenshotCellGrid
+) -> bool:
+	if cell == null or grid == null or cell.occupancy != ScreenshotCellObservation.Occupancy.UNCERTAIN:
+		return false
+	if _has_checked_marker(cell) or cell.visible_area_ratio < 0.90:
+		return false
+	var data: Dictionary = cell.occupancy_evidence
+	if not bool(data.get("interior_background_profile_reliable", false)):
+		return false
+	if not data.has("interior_rgb_median"):
+		return false
+	if float(data.get("suspected_stripe_confidence", 0.0)) >= 0.50:
+		return false
+	var rgb: Vector3 = data["interior_rgb_median"]
+	var luma: float = 0.2126 * rgb.x + 0.7152 * rgb.y + 0.0722 * rgb.z
+	var chroma: float = float(data.get("interior_color_chroma", 0.0))
+	var texture: float = float(data.get("interior_texture_gradient", 999.0))
+	var background_match: float = float(data.get("interior_background_match_fraction", 1.0))
+	if luma > MAX_FOREGROUND_LUMA \
+			or chroma < MIN_FOREGROUND_CHROMA or chroma > MAX_TEXTURED_FOREGROUND_CHROMA \
+			or texture <= MAX_FOREGROUND_TEXTURE or texture > MAX_TEXTURED_FOREGROUND_TEXTURE \
+			or background_match < MIN_TEXTURED_BACKGROUND_MATCH_FRACTION \
+			or background_match >= MAX_BACKGROUND_MATCH_FRACTION \
+			or float(data.get("interior_background_color_distance", 999.0)) > MAX_TEXTURED_BACKGROUND_COLOR_DISTANCE:
+		return false
+	
+	var supporting_edges: int = 0
+	var wide_edges: int = 0
+	for edge in grid.get_shared_edges_for_cell(cell.map_cell):
+		if edge == null or edge.profile_refined \
+				or edge.state != ScreenshotSharedEdgeObservation.EvidenceState.DARK_BAND_OBSERVED \
+				or edge.grid_cell_span_px <= 0.0 \
+				or edge.dark_band_samples < MIN_TEXTURED_DARK_SAMPLES:
+			continue
+		var width_ratio: float = edge.mean_band_width_px / edge.grid_cell_span_px
+		if width_ratio < MIN_INITIAL_WIDTH_RATIO:
+			continue
+		supporting_edges += 1
+		if width_ratio >= MIN_TEXTURED_WIDE_WIDTH_RATIO:
+			wide_edges += 1
+	return supporting_edges >= MIN_TEXTURED_SUPPORTING_EDGES \
+		and wide_edges >= MIN_TEXTURED_WIDE_EDGES
 
 
 ## Checks a verified marker independently of an uncertain cell's current label.

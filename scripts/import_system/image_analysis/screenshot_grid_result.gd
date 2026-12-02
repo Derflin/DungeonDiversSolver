@@ -27,7 +27,8 @@ var evidence_horizontal_lines_px: PackedFloat32Array = PackedFloat32Array()
 var segment_evidence: Array[Dictionary] = []
 
 # Verified red-and-dark marked cells, indexed relative to the visible grid lines.
-# Evidence entries contain grid_cell, confidence, and source_rect for diagnostics.
+# Evidence entries include grid_cell, source_rect, confidence, sampling_size,
+# qualifying_rows, and diagonal_pairs.
 var striped_cell_evidence: Array[Dictionary] = []
 var striped_cell_confidence: Dictionary = {}
 

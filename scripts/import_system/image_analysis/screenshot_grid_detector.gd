@@ -210,8 +210,8 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	if result.grid_confidence < 0.55:
 		result.warnings.append("Grid alignment has limited evidence; verify the blue line overlay.")
 	
-	# Detect red-and-dark marked cells before interpreting reddish grid-line samples.
-	var stripes_completed: bool = await _stripe_detector.analyze(sample, result)
+	# Verify diagonal markings at source resolution using the fitted grid alignment.
+	var stripes_completed: bool = await _stripe_detector.analyze(sample, result, image)
 	if not stripes_completed or _cancel_requested:
 		return null
 	

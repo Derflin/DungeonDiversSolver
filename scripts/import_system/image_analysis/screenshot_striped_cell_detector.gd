@@ -5,8 +5,7 @@ extends Node
 signal progress_changed(stage: String, completed: int, total: int)
 
 
-# Image-space sampling of in-game red/dark checked-empty markers. This
-# produces evidence for masking; it is not the future room-occupancy detector.
+# Samples red and dark diagonal cell markings without modifying occupancy states.
 const PROCESS_ROW_BATCH: int = 2
 const MIN_CELL_SIDE_PX: float = 16.0
 const SAMPLE_ROWS: int = 5
@@ -35,8 +34,9 @@ var _cancel_requested: bool = false
 
 #region Stripe Analysis
 
-## Detects red-and-dark diagonal markings inside fitted grid cells.
-func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
+## Detects red-and-dark diagonal markings using the measured grid positions.
+## Retries unverified markings against a matching full-resolution source image.
+func analyze(sample: Image, result: ScreenshotGridResult, source_image: Image = null) -> bool:
 	_cancel_requested = false
 	if sample == null or sample.is_empty() or result == null or not result.has_grid_geometry:
 		return true
@@ -59,7 +59,34 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 	
 	var source_scale_x: float = float(result.source_size.x) / float(image_size.x)
 	var source_scale_y: float = float(result.source_size.y) / float(image_size.y)
-	var rgba: PackedByteArray = sample.get_data()
+	
+	# Verify existing markers on the analysis image before retrying unresolved cells.
+	var analysis_image: Image = sample
+	if analysis_image.get_format() != Image.FORMAT_RGBA8:
+		analysis_image = analysis_image.duplicate() as Image
+		analysis_image.convert(Image.FORMAT_RGBA8)
+	var analysis_rgba: PackedByteArray = analysis_image.get_data()
+	
+	# Keep measured grid indices stable across the two sampling resolutions.
+	var has_source_image: bool = (
+		source_image != null
+		and not source_image.is_empty()
+		and source_image.get_size() == result.source_size
+		and source_image.get_size() != image_size
+	)
+	var source_rgba := PackedByteArray()
+	var source_pixel_size: Vector2i = image_size
+	var source_pixel_scale_x: float = 1.0
+	var source_pixel_scale_y: float = 1.0
+	if has_source_image:
+		var pixel_image: Image = source_image
+		if pixel_image.get_format() != Image.FORMAT_RGBA8:
+			pixel_image = pixel_image.duplicate() as Image
+			pixel_image.convert(Image.FORMAT_RGBA8)
+		source_pixel_size = pixel_image.get_size()
+		source_pixel_scale_x = float(source_pixel_size.x) / float(image_size.x)
+		source_pixel_scale_y = float(source_pixel_size.y) / float(image_size.y)
+		source_rgba = pixel_image.get_data()
 	var total_rows: int = y_lines.size() - 1
 	
 	# Inspect cell interiors in bounded batches so Web exports remain responsive.
@@ -75,7 +102,33 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 			if minf(cell_rect.size.x, cell_rect.size.y) < MIN_CELL_SIDE_PX:
 				continue
 			
-			var measurement: Dictionary = _measure_stripe_evidence(rgba, image_size, cell_rect)
+			var measurement: Dictionary = _measure_stripe_evidence(analysis_rgba, image_size, cell_rect)
+			var measurement_size: Vector2i = image_size
+			var analysis_verified: bool = (
+				bool(measurement["verified"])
+				and float(measurement["confidence"]) >= MIN_CELL_CONFIDENCE
+			)
+			if has_source_image and not analysis_verified:
+				var pixel_rect := Rect2(
+					Vector2(
+						cell_rect.position.x * source_pixel_scale_x,
+						cell_rect.position.y * source_pixel_scale_y
+					),
+					Vector2(
+						cell_rect.size.x * source_pixel_scale_x,
+						cell_rect.size.y * source_pixel_scale_y
+					)
+				)
+				var source_measurement: Dictionary = _measure_stripe_evidence(
+					source_rgba, source_pixel_size, pixel_rect
+				)
+				var source_verified: bool = (
+					bool(source_measurement["verified"])
+					and float(source_measurement["confidence"]) >= MIN_CELL_CONFIDENCE
+				)
+				if source_verified or float(source_measurement["confidence"]) > float(measurement["confidence"]):
+					measurement = source_measurement
+					measurement_size = source_pixel_size
 			var confidence: float = float(measurement["confidence"])
 			if confidence < MIN_SUSPECTED_CELL_CONFIDENCE:
 				continue
@@ -85,6 +138,9 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 			var evidence: Dictionary = {
 				"grid_cell": grid_cell,
 				"confidence": confidence,
+				"qualifying_rows": int(measurement["qualifying_rows"]),
+				"diagonal_pairs": int(measurement["diagonal_pairs"]),
+				"sampling_size": measurement_size,
 				"source_rect": Rect2(
 					Vector2(cell_rect.position.x * source_scale_x, cell_rect.position.y * source_scale_y),
 					Vector2(cell_rect.size.x * source_scale_x, cell_rect.size.y * source_scale_y)
@@ -167,7 +223,12 @@ func _measure_stripe_evidence(rgba: PackedByteArray, image_size: Vector2i, cell_
 		qualifying_rows.append(row_matches)
 	
 	if matching_rows < MIN_SUSPECTED_MATCHING_ROWS:
-		return {"confidence": 0.0, "verified": false}
+		return {
+			"confidence": 0.0,
+			"verified": false,
+			"qualifying_rows": matching_rows,
+			"diagonal_pairs": 0,
+		}
 	
 	# Verify that the repeating bands shift sideways between vertically separated rows.
 	var diagonal_pairs: int = 0
@@ -190,9 +251,14 @@ func _measure_stripe_evidence(rgba: PackedByteArray, image_size: Vector2i, cell_
 			negative_shifts += 1
 	
 	if diagonal_pairs < MIN_SUSPECTED_DIAGONAL_PAIRS:
-		return {"confidence": 0.0, "verified": false}
+		return {
+			"confidence": 0.0,
+			"verified": false,
+			"qualifying_rows": matching_rows,
+			"diagonal_pairs": diagonal_pairs,
+		}
 	
-	# Keep strong verification requirements unchanged while retaining partial patterns.
+	# Verify repeated rows and a consistent diagonal shift across the marking.
 	var is_verified: bool = (
 		matching_rows >= MIN_MATCHING_ROWS
 		and diagonal_pairs >= MIN_DIAGONAL_PAIRS
@@ -211,7 +277,12 @@ func _measure_stripe_evidence(rgba: PackedByteArray, image_size: Vector2i, cell_
 		+ 0.25 * diagonal_consistency + 0.10 * color_coverage,
 		0.0, 1.0
 	)
-	return {"confidence": confidence, "verified": is_verified}
+	return {
+		"confidence": confidence,
+		"verified": is_verified,
+		"qualifying_rows": matching_rows,
+		"diagonal_pairs": diagonal_pairs,
+	}
 
 
 ## Classifies a pixel as red, dark, or unrelated to the striped pattern.

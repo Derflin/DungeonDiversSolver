@@ -177,6 +177,10 @@ static func _append_boundary_decision_report(lines: PackedStringArray, evidence:
 		lines.append("Measured shadows toward checked neighbors: %d" % int(
 			evidence["boundary_checked_facing_edges"]
 		))
+	if evidence.has("boundary_verified_checked_neighbors"):
+		lines.append("Adjacent verified checked cells: %d" % int(
+			evidence["boundary_verified_checked_neighbors"]
+		))
 
 
 ## Renders 0..255 median RGB without implying color-profile calibration.

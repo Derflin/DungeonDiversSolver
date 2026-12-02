@@ -29,6 +29,26 @@ const MIN_TEXTURED_WIDE_EDGES: int = 1
 const MIN_TEXTURED_DARK_SAMPLES: int = 5
 const MIN_TEXTURED_WIDE_WIDTH_RATIO: float = 0.16
 
+# Near-black chromatic interiors can merge with the darkest part of a shared
+# band and make a real shadow extending into the background appear reversed.
+const MASKED_FOREGROUND_MAX_LUMA: float = 25.0
+const MASKED_FOREGROUND_MIN_CHROMA: float = 24.0
+const MASKED_FOREGROUND_MAX_TEXTURE: float = 18.0
+const MASKED_FOREGROUND_MIN_COLOR_DISTANCE: float = 26.0
+const MASKED_FOREGROUND_MAX_BACKGROUND_MATCH: float = 0.20
+const MASKED_BACKGROUND_MAX_COLOR_DISTANCE: float = 6.0
+const MASKED_BACKGROUND_MAX_TEXTURE: float = 6.0
+const MASKED_BACKGROUND_MAX_DISPERSION: float = 12.0
+const MASKED_BACKGROUND_MIN_MATCH: float = 0.70
+const MASKED_MIN_DARK_SAMPLES: int = 4
+const MASKED_MIN_AMBIGUOUS_SAMPLES: int = 2
+const MASKED_NEAR_OFFSET_FRACTION: float = 0.11
+const MASKED_FAR_OFFSET_FRACTION: float = 0.27
+const MASKED_BACKGROUND_COLOR_TOLERANCE: float = 15.0
+const MASKED_NEAR_DARK_MAX_LUMA: float = 20.0
+const MASKED_MIN_NEAR_FAR_CONTRAST: float = 14.0
+const MASKED_MIN_CONSISTENT_PROFILES: int = 4
+
 
 #region Grid Refinement
 
@@ -92,7 +112,14 @@ static func refine_grid(source: Image, grid: ScreenshotCellGrid) -> Dictionary:
 		edge.profile_refined = true
 		edge.profile_refinement_reason = "center_anchored_dark_band"
 		refined += 1
-	return {"ok": true, "considered": considered, "refined": refined}
+	
+	# Directional geometry is only retained when the background-side pixels
+	# agree with the narrow-band interpretation. Raw widths stay untouched.
+	var directionally_unresolved: int = _mark_masked_dark_foreground_edges(source, grid)
+	return {
+		"ok": true, "considered": considered, "refined": refined,
+		"directionally_unresolved": directionally_unresolved,
+	}
 
 
 ## Identifies an unresolved, colored foreground that can merge with a dark band.
@@ -160,6 +187,139 @@ static func _has_textured_dark_foreground(
 			wide_edges += 1
 	return supporting_edges >= MIN_TEXTURED_SUPPORTING_EDGES \
 		and wide_edges >= MIN_TEXTURED_WIDE_EDGES
+
+
+## Downgrades misleading one-sided geometry only when a dark chromatic cell,
+## a background-like neighbor, and the original source pixels all disagree
+## with the apparent spill direction. This changes neither raw widths nor occupancy.
+static func _mark_masked_dark_foreground_edges(source: Image, grid: ScreenshotCellGrid) -> int:
+	var unresolved: int = 0
+	for edge in grid.get_shared_edges():
+		if edge == null or edge.profile_refined \
+				or edge.state != ScreenshotSharedEdgeObservation.EvidenceState.DARK_BAND_OBSERVED \
+				or edge.dark_band_samples < MASKED_MIN_DARK_SAMPLES \
+				or edge.ambiguous_dark_samples < MASKED_MIN_AMBIGUOUS_SAMPLES:
+			continue
+		var foreground_at_a: bool = (
+			edge.band_geometry == ScreenshotSharedEdgeObservation.BandGeometry.WIDE_SPILL_INTO_A
+		)
+		var foreground_at_b: bool = (
+			edge.band_geometry == ScreenshotSharedEdgeObservation.BandGeometry.WIDE_SPILL_INTO_B
+		)
+		if not foreground_at_a and not foreground_at_b:
+			continue
+		var foreground_cell: ScreenshotCellObservation = grid.get_cell(
+			edge.cell_a if foreground_at_a else edge.cell_b
+		)
+		var background_cell: ScreenshotCellObservation = grid.get_cell(
+			edge.cell_b if foreground_at_a else edge.cell_a
+		)
+		if not _has_masking_dark_foreground(foreground_cell) \
+				or not _has_clean_background_interior(background_cell) \
+				or not _has_other_narrow_divider(grid, foreground_cell.map_cell, edge):
+			continue
+		if not _has_shadow_on_background_side(source, edge, background_cell, foreground_at_a):
+			continue
+		# A source-pixel conflict invalidates the apparent direction, not the
+		# measured dark pixels. Preserve the width and spill observations.
+		edge.band_geometry = ScreenshotSharedEdgeObservation.BandGeometry.WIDE_BAND_UNATTRIBUTED
+		edge.band_geometry_reason = "near_black_foreground_masks_directional_shadow"
+		unresolved += 1
+	return unresolved
+
+
+## Identifies low-luminance chromatic artwork whose interior can merge with
+## the darkest pixels of a room's shared shadow.
+static func _has_masking_dark_foreground(cell: ScreenshotCellObservation) -> bool:
+	if cell == null or cell.occupancy != ScreenshotCellObservation.Occupancy.UNCERTAIN \
+			or cell.visible_area_ratio < 0.90 or _has_checked_marker(cell):
+		return false
+	if bool(cell.occupancy_evidence.get("source_overlay_occluded", false)):
+		return false
+	var data: Dictionary = cell.occupancy_evidence
+	if not bool(data.get("interior_background_profile_reliable", false)) \
+			or not data.has("interior_rgb_median") \
+			or float(data.get("suspected_stripe_confidence", 0.0)) >= 0.50:
+		return false
+	var rgb: Vector3 = data["interior_rgb_median"]
+	var luma: float = _rgb_luma(rgb)
+	return luma <= MASKED_FOREGROUND_MAX_LUMA \
+		and float(data.get("interior_color_chroma", 0.0)) >= MASKED_FOREGROUND_MIN_CHROMA \
+		and float(data.get("interior_texture_gradient", 999.0)) <= MASKED_FOREGROUND_MAX_TEXTURE \
+		and float(data.get("interior_background_color_distance", 0.0)) >= MASKED_FOREGROUND_MIN_COLOR_DISTANCE \
+		and float(data.get("interior_background_match_fraction", 1.0)) <= MASKED_FOREGROUND_MAX_BACKGROUND_MATCH
+
+
+## Requires a stable, unmarked background on the side where the source image
+## shows a shadow, independent of the neighboring cell's provisional label.
+static func _has_clean_background_interior(cell: ScreenshotCellObservation) -> bool:
+	if cell == null or cell.visible_area_ratio < 0.90 or _has_checked_marker(cell):
+		return false
+	if bool(cell.occupancy_evidence.get("source_overlay_occluded", false)):
+		return false
+	var data: Dictionary = cell.occupancy_evidence
+	return bool(data.get("interior_background_profile_reliable", false)) \
+		and data.has("interior_rgb_median") \
+		and float(data.get("interior_background_color_distance", 999.0)) <= MASKED_BACKGROUND_MAX_COLOR_DISTANCE \
+		and float(data.get("interior_texture_gradient", 999.0)) <= MASKED_BACKGROUND_MAX_TEXTURE \
+		and float(data.get("interior_color_dispersion", 999.0)) <= MASKED_BACKGROUND_MAX_DISPERSION \
+		and float(data.get("interior_background_match_fraction", 0.0)) >= MASKED_BACKGROUND_MIN_MATCH
+
+
+## Requires at least one independently measured divider beside the foreground.
+static func _has_other_narrow_divider(
+	grid: ScreenshotCellGrid, map_cell: Vector2i, excluded: ScreenshotSharedEdgeObservation
+) -> bool:
+	for edge in grid.get_shared_edges_for_cell(map_cell):
+		if edge != excluded \
+				and edge.state != ScreenshotSharedEdgeObservation.EvidenceState.UNAVAILABLE \
+				and edge.band_geometry == ScreenshotSharedEdgeObservation.BandGeometry.NARROW_DIVIDER_CANDIDATE:
+			return true
+	return false
+
+
+## Checks source-image samples along the background side for a dark band
+## followed by the normal background, contradicting one-sided dark geometry.
+static func _has_shadow_on_background_side(
+	source: Image, edge: ScreenshotSharedEdgeObservation,
+	background_cell: ScreenshotCellObservation, foreground_at_a: bool
+) -> bool:
+	if source == null or source.is_empty() or edge.grid_cell_span_px <= 0.0:
+		return false
+	var reference_rgb: Vector3 = background_cell.occupancy_evidence["interior_rgb_median"]
+	var reference_luma: float = _rgb_luma(reference_rgb)
+	var near_offset: int = maxi(4, roundi(edge.grid_cell_span_px * MASKED_NEAR_OFFSET_FRACTION))
+	var far_offset: int = maxi(near_offset + 4, roundi(edge.grid_cell_span_px * MASKED_FAR_OFFSET_FRACTION))
+	var direction: int = 1 if foreground_at_a else -1
+	var matches: int = 0
+	for fraction in EDGE_FRACTIONS:
+		var along: float = lerpf(edge.source_span_start_px, edge.source_span_end_px, fraction)
+		var near_x: int = roundi(along) if edge.orientation == ScreenshotSharedEdgeObservation.EdgeOrientation.HORIZONTAL else roundi(edge.source_line_px) + direction * near_offset
+		var near_y: int = roundi(edge.source_line_px) + direction * near_offset if edge.orientation == ScreenshotSharedEdgeObservation.EdgeOrientation.HORIZONTAL else roundi(along)
+		var far_x: int = roundi(along) if edge.orientation == ScreenshotSharedEdgeObservation.EdgeOrientation.HORIZONTAL else roundi(edge.source_line_px) + direction * far_offset
+		var far_y: int = roundi(edge.source_line_px) + direction * far_offset if edge.orientation == ScreenshotSharedEdgeObservation.EdgeOrientation.HORIZONTAL else roundi(along)
+		if near_x < 0 or near_y < 0 or far_x < 0 or far_y < 0 \
+				or near_x >= source.get_width() or far_x >= source.get_width() \
+				or near_y >= source.get_height() or far_y >= source.get_height():
+			continue
+		var near_color: Color = source.get_pixel(near_x, near_y)
+		var far_color: Color = source.get_pixel(far_x, far_y)
+		var near_luma: float = _color_luma(near_color)
+		var far_luma: float = _color_luma(far_color)
+		if absf(far_luma - reference_luma) <= MASKED_BACKGROUND_COLOR_TOLERANCE \
+				and near_luma <= MASKED_NEAR_DARK_MAX_LUMA \
+				and far_luma - near_luma >= MASKED_MIN_NEAR_FAR_CONTRAST:
+			matches += 1
+	return matches >= MASKED_MIN_CONSISTENT_PROFILES
+
+
+## Computes the same luminance scale for measured median RGB and source pixels.
+static func _rgb_luma(rgb: Vector3) -> float:
+	return 0.2126 * rgb.x + 0.7152 * rgb.y + 0.0722 * rgb.z
+
+
+static func _color_luma(color: Color) -> float:
+	return (0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b) * 255.0
 
 
 ## Checks a verified marker independently of an uncertain cell's current label.

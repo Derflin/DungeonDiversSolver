@@ -37,6 +37,15 @@ const ENCLOSED_ROOM_MAX_BACKGROUND_MATCH: float = 0.80
 # foreground room on the other side without sampling the obscured artwork.
 const CHECKED_FACING_ROOM_MIN_EDGES: int = 2
 
+# A distinctive interior with one reliable divider and several verified checked
+# neighbors may be a room even when those neighbors conceal the other dividers.
+const CHECKED_SURROUNDED_MIN_NEIGHBORS: int = 2
+const CHECKED_SURROUNDED_MIN_NARROW_EDGES: int = 1
+const CHECKED_SURROUNDED_MIN_TEXTURE: float = 37.0
+const CHECKED_SURROUNDED_MIN_DISPERSION: float = 95.0
+const CHECKED_SURROUNDED_MIN_SPREAD: float = 95.0
+const CHECKED_SURROUNDED_MAX_BACKGROUND_MATCH: float = 0.75
+
 
 #region Classification
 
@@ -72,6 +81,7 @@ static func refine_grid(grid: ScreenshotCellGrid) -> Dictionary:
 		cell.occupancy_evidence["boundary_narrow_edges"] = edges["narrow"]
 		cell.occupancy_evidence["boundary_bridge_edges"] = edges["bridge"]
 		cell.occupancy_evidence["boundary_checked_facing_edges"] = edges["checked_facing"]
+		cell.occupancy_evidence["boundary_verified_checked_neighbors"] = edges["checked_neighbors"]
 		cell.occupancy_evidence["boundary_decision_reason"] = proposal["reason"]
 		cell.occupancy_evidence["boundary_decision_changed"] = next_state != original
 		if next_state == original:
@@ -97,7 +107,8 @@ static func refine_grid(grid: ScreenshotCellGrid) -> Dictionary:
 ## into the checked side, not raw artwork or an inferred shadow width.
 static func _get_edge_support(grid: ScreenshotCellGrid, map_cell: Vector2i) -> Dictionary:
 	var support: Dictionary = {
-		"room": 0, "empty": 0, "narrow": 0, "bridge": 0, "checked_facing": 0,
+		"room": 0, "empty": 0, "narrow": 0, "bridge": 0,
+		"checked_facing": 0, "checked_neighbors": 0,
 	}
 	for edge in grid.get_shared_edges_for_cell(map_cell):
 		if edge.state == ScreenshotSharedEdgeObservation.EvidenceState.UNAVAILABLE:
@@ -106,6 +117,7 @@ static func _get_edge_support(grid: ScreenshotCellGrid, map_cell: Vector2i) -> D
 		if neighbor_cell == null:
 			continue
 		if _is_checked(neighbor_cell):
+			support["checked_neighbors"] += 1
 			# The band must actually extend into the checked neighbor. A checked
 			# marker alone never establishes that the current cell is occupied.
 			var spill_toward_checked: bool = (
@@ -195,6 +207,7 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 	var narrow_edges: int = int(edges["narrow"])
 	var bridge_edges: int = int(edges["bridge"])
 	var checked_facing_edges: int = int(edges.get("checked_facing", 0))
+	var checked_neighbors: int = int(edges.get("checked_neighbors", 0))
 	var suspect_stripe: float = float(evidence.get("suspected_stripe_confidence", 0.0))
 	
 	# An incoming shadow cannot establish an occupied cell when the interior
@@ -261,6 +274,21 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 			return _propose(
 				ScreenshotCellObservation.Occupancy.ROOM, 0.72,
 				"measured_shadows_toward_checked_neighbors_with_interior_evidence"
+			)
+		
+		# Checked artwork can hide several dividers. Require an independently
+		# measured divider AND strong interior variation before using adjacency.
+		var checked_surrounded_interior: bool = reliable \
+			and checked_neighbors >= CHECKED_SURROUNDED_MIN_NEIGHBORS \
+			and narrow_edges >= CHECKED_SURROUNDED_MIN_NARROW_EDGES \
+			and gradient >= CHECKED_SURROUNDED_MIN_TEXTURE \
+			and dispersion >= CHECKED_SURROUNDED_MIN_DISPERSION \
+			and spread >= CHECKED_SURROUNDED_MIN_SPREAD \
+			and match_fraction <= CHECKED_SURROUNDED_MAX_BACKGROUND_MATCH
+		if checked_surrounded_interior:
+			return _propose(
+				ScreenshotCellObservation.Occupancy.ROOM, 0.72,
+				"textured_interior_and_divider_among_verified_checked_neighbors"
 			)
 	
 	if (strong_structural and supported_foreground) or geometry_with_moderate_interior:

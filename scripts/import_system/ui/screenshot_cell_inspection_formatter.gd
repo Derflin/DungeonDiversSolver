@@ -8,7 +8,7 @@ extends RefCounted
 
 #region Cell Report
 
-## Describes one logical cell using exactly the evidence already recorded by 3A.2.
+## Describes one logical cell using its recorded occupancy and image evidence.
 ## Displayed confidence is a heuristic score, not a calibrated probability.
 static func format_cell(cell: ScreenshotCellObservation, grid: ScreenshotCellGrid = null) -> String:
 	if cell == null:
@@ -42,10 +42,11 @@ static func format_cell(cell: ScreenshotCellObservation, grid: ScreenshotCellGri
 	if evidence.has("background_like_luma"):
 		lines.append("Background-like luminance: %s" % str(bool(evidence["background_like_luma"])))
 	_append_interior_color_report(lines, evidence)
+	_append_boundary_decision_report(lines, evidence)
 	lines.append("Source rect (px): %s" % str(cell.source_rect_px))
 	lines.append("Visible rect (px): %s" % str(cell.visible_rect_px))
 	
-	# The read-only shared-edge pass never alters the existing occupancy outcome.
+	# Shared-edge measurements are displayed separately from occupancy decisions.
 	if grid != null and grid.has_complete_shared_edges():
 		lines.append("")
 		lines.append("Shared-edge shadow geometry (measurement only):")
@@ -122,6 +123,27 @@ static func _append_interior_color_report(lines: PackedStringArray, evidence: Di
 	_append_measurement(lines, evidence, "interior_background_chroma_delta", "Interior minus background chroma")
 	_append_measurement(lines, evidence, "interior_background_luma_delta", "Interior minus background luminance (RGB profile)")
 	_append_measurement(lines, evidence, "interior_background_match_fraction", "Sample fraction matching background")
+
+
+## Displays the final decision alongside the initial cell classification.
+## Directional edge counts exclude evidence masked by verified checked cells.
+static func _append_boundary_decision_report(lines: PackedStringArray, evidence: Dictionary) -> void:
+	if not evidence.has("boundary_decision_reason"):
+		return
+	lines.append("")
+	lines.append("Boundary-first occupancy decision:")
+	lines.append("Initial occupancy: %s" % _occupancy_label(int(evidence.get("initial_occupancy", -1))))
+	lines.append("Initial reason: %s" % str(evidence.get("initial_reason", "not_recorded")))
+	lines.append("Final decision: %s" % str(evidence["boundary_decision_reason"]))
+	lines.append("Classification changed: %s" % str(bool(evidence.get("boundary_decision_changed", false))))
+	lines.append("Directional edges — room: %d, empty: %d" % [
+		int(evidence.get("boundary_room_edges", 0)),
+		int(evidence.get("boundary_empty_edges", 0)),
+	])
+	lines.append("Shared edges — narrow: %d, bridge: %d" % [
+		int(evidence.get("boundary_narrow_edges", 0)),
+		int(evidence.get("boundary_bridge_edges", 0)),
+	])
 
 
 ## Renders 0..255 median RGB without implying color-profile calibration.

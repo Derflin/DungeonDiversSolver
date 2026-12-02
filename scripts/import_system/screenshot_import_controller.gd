@@ -297,7 +297,7 @@ func _on_continue_requested() -> void:
 			or _shared_edge_analyzer == null or _shared_edge_analyzer.is_analyzing():
 		return
 	
-	# Preserve 3A.1's complete logical grid, including offscreen cells.
+	# Construct a complete logical grid, including cells outside the screenshot.
 	var grid: ScreenshotCellGrid = ScreenshotCellVisibilityAnalyzer.analyze(
 		_session.grid_result, bounds
 	)
@@ -315,8 +315,8 @@ func _on_continue_requested() -> void:
 		return
 	
 	screenshot_import_dialog.show_occupancy_processing(grid)
-	# Stage 3A.5A is measurement-only: capture every shared edge first.
-	# No existing occupancy classification is changed by these observations.
+	# Gather shared-edge measurements before evaluating cell occupancy.
+	# The edge analyzer only records source-image observations.
 	var edge_succeeded: bool = await _shared_edge_analyzer.analyze(active_session.source_image, grid)
 	if _session != active_session or active_session.attempt_id != current_attempt:
 		return
@@ -347,8 +347,16 @@ func _on_continue_requested() -> void:
 		_set_input_active(true)
 		return
 	
-	# Derive checked-aware edge relationships only after the classifier finishes.
-	# This never changes raw widths, occupancy states or game state.
+	# Apply the shared-edge and interior evidence to the complete cell grid.
+	# Classifications are resolved from a stable snapshot to avoid cascading edits.
+	var refinement: Dictionary = ScreenshotBoundaryFirstOccupancyClassifier.refine_grid(grid)
+	if not bool(refinement.get("ok", false)):
+		active_session.fail("Boundary-first occupancy classification could not be completed.")
+		screenshot_import_dialog.show_error("Boundary-first occupancy classification could not be completed.")
+		_set_input_active(true)
+		return
+
+	# Refresh derived checked-edge relationships from the final classifications.
 	if not ScreenshotSharedEdgeCheckedResolver.resolve(grid):
 		active_session.fail("Shared-edge checked constraints could not be resolved.")
 		screenshot_import_dialog.show_error("Shared-edge checked constraints could not be resolved.")

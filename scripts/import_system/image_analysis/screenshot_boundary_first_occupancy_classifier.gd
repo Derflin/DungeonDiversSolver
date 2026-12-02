@@ -18,6 +18,17 @@ const BACKGROUND_TEXTURE_MAX: float = 7.0
 const BACKGROUND_DISPERSION_MAX: float = 10.0
 const BACKGROUND_MATCH_MIN: float = 0.90
 
+# Strongly enclosed cells require local interior variation to distinguish
+# room dividers from spurious dark lines in a uniform background.
+const ENCLOSED_ROOM_MIN_NARROW_EDGES: int = 3
+const ENCLOSED_ROOM_MIN_TEXTURE: float = 12.0
+const ENCLOSED_ROOM_MIN_DISPERSION: float = 20.0
+const ENCLOSED_ROOM_MAX_BACKGROUND_MATCH: float = 0.80
+
+# A measured shadow extending into a verified checked cell supports a possible
+# foreground room on the other side without sampling the obscured artwork.
+const CHECKED_FACING_ROOM_MIN_EDGES: int = 2
+
 
 #region Classification
 
@@ -52,6 +63,7 @@ static func refine_grid(grid: ScreenshotCellGrid) -> Dictionary:
 		cell.occupancy_evidence["boundary_empty_edges"] = edges["empty"]
 		cell.occupancy_evidence["boundary_narrow_edges"] = edges["narrow"]
 		cell.occupancy_evidence["boundary_bridge_edges"] = edges["bridge"]
+		cell.occupancy_evidence["boundary_checked_facing_edges"] = edges["checked_facing"]
 		cell.occupancy_evidence["boundary_decision_reason"] = proposal["reason"]
 		cell.occupancy_evidence["boundary_decision_changed"] = next_state != original
 		if next_state == original:
@@ -73,37 +85,46 @@ static func refine_grid(grid: ScreenshotCellGrid) -> Dictionary:
 
 ## Collects directional evidence without inheriting provisional cell labels.
 ## Spill toward a cell supports a possible room on the opposite side.
+## Verified checked neighbors contribute only measured shadow geometry facing
+## into the checked side, not raw artwork or an inferred shadow width.
 static func _get_edge_support(grid: ScreenshotCellGrid, map_cell: Vector2i) -> Dictionary:
-	var support: Dictionary = {"room": 0, "empty": 0, "narrow": 0, "bridge": 0}
+	var support: Dictionary = {
+		"room": 0, "empty": 0, "narrow": 0, "bridge": 0, "checked_facing": 0,
+	}
 	for edge in grid.get_shared_edges_for_cell(map_cell):
 		if edge.state == ScreenshotSharedEdgeObservation.EvidenceState.UNAVAILABLE:
 			continue
 		var neighbor_cell: ScreenshotCellObservation = grid.get_cell(edge.get_other_cell(map_cell))
 		if neighbor_cell == null:
 			continue
-		var neighbor_checked: bool = _is_checked(neighbor_cell)
+		if _is_checked(neighbor_cell):
+			# The band must actually extend into the checked neighbor. A checked
+			# marker alone never establishes that the current cell is occupied.
+			var spill_toward_checked: bool = (
+				map_cell == edge.cell_a
+				and edge.band_geometry == ScreenshotSharedEdgeObservation.BandGeometry.WIDE_SPILL_INTO_B
+			) or (
+				map_cell == edge.cell_b
+				and edge.band_geometry == ScreenshotSharedEdgeObservation.BandGeometry.WIDE_SPILL_INTO_A
+			)
+			if spill_toward_checked:
+				support["checked_facing"] += 1
+			continue
 		match edge.band_geometry:
 			ScreenshotSharedEdgeObservation.BandGeometry.WIDE_SPILL_INTO_A:
 				if map_cell == edge.cell_b:
-					# Checked artwork can hide the actual shadow profile.
-					if not neighbor_checked:
-						support["room"] += 1
+					support["room"] += 1
 				else:
-					if not neighbor_checked:
-						support["empty"] += 1
+					support["empty"] += 1
 			ScreenshotSharedEdgeObservation.BandGeometry.WIDE_SPILL_INTO_B:
 				if map_cell == edge.cell_a:
-					if not neighbor_checked:
-						support["room"] += 1
+					support["room"] += 1
 				else:
-					if not neighbor_checked:
-						support["empty"] += 1
+					support["empty"] += 1
 			ScreenshotSharedEdgeObservation.BandGeometry.NARROW_DIVIDER_CANDIDATE:
-				if not neighbor_checked:
-					support["narrow"] += 1
+				support["narrow"] += 1
 			ScreenshotSharedEdgeObservation.BandGeometry.FULL_EDGE_BRIDGE_CANDIDATE:
-				if not neighbor_checked:
-					support["bridge"] += 1
+				support["bridge"] += 1
 			_:
 				pass
 	return support
@@ -165,6 +186,7 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 	var empty_edges: int = int(edges["empty"])
 	var narrow_edges: int = int(edges["narrow"])
 	var bridge_edges: int = int(edges["bridge"])
+	var checked_facing_edges: int = int(edges.get("checked_facing", 0))
 	var suspect_stripe: float = float(evidence.get("suspected_stripe_confidence", 0.0))
 	
 	# A background-matching interior cannot become a room only because the
@@ -194,6 +216,28 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 	if suspect_stripe >= 0.50 and not supported_foreground:
 		keep["reason"] = "suspected_checked_pattern_unresolved"
 		return keep
+	
+	# Require multiple independent structural observations before using
+	# moderate interior variation to resolve an otherwise ambiguous cell.
+	if current == ScreenshotCellObservation.Occupancy.UNCERTAIN \
+			and suspect_stripe < 0.50 and room_edges == 0 and empty_edges == 0:
+		var enclosed_by_dividers: bool = reliable and narrow_edges >= ENCLOSED_ROOM_MIN_NARROW_EDGES \
+			and gradient >= ENCLOSED_ROOM_MIN_TEXTURE \
+			and dispersion >= ENCLOSED_ROOM_MIN_DISPERSION \
+			and match_fraction <= ENCLOSED_ROOM_MAX_BACKGROUND_MATCH
+		if enclosed_by_dividers:
+			return _propose(
+				ScreenshotCellObservation.Occupancy.ROOM, 0.72,
+				"enclosed_narrow_dividers_with_interior_variation"
+			)
+		var checked_side_support: bool = checked_facing_edges >= CHECKED_FACING_ROOM_MIN_EDGES \
+			and color_strong and texture_strong
+		if checked_side_support:
+			return _propose(
+				ScreenshotCellObservation.Occupancy.ROOM, 0.72,
+				"measured_shadows_toward_checked_neighbors_with_interior_evidence"
+			)
+	
 	if (strong_structural and supported_foreground) or geometry_with_moderate_interior:
 		if empty_edges >= 2 and room_edges == 0:
 			return _propose(ScreenshotCellObservation.Occupancy.UNCERTAIN, 0.0, "structural_evidence_conflicts")

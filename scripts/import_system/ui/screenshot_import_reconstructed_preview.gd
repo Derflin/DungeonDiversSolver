@@ -155,6 +155,16 @@ func _draw_inspected_shared_edges(board_origin: Vector2, cell_side: float) -> vo
 
 
 static func _edge_debug_color(edge: ScreenshotSharedEdgeObservation) -> Color:
+	# Diagnostic colors show the inferred checked relation first. This does
+	# not mutate or replace the raw edge state recorded by the analyzer.
+	if edge.checked_relation == ScreenshotSharedEdgeObservation.CheckedRelation.ROOM_A_CHECKED_B \
+			or edge.checked_relation == ScreenshotSharedEdgeObservation.CheckedRelation.CHECKED_A_ROOM_B:
+		return Color(0.78, 0.55, 1.0, 1.0) # Purple: expected wide spill; masked.
+	if edge.checked_relation == ScreenshotSharedEdgeObservation.CheckedRelation.BOTH_CHECKED:
+		return Color(0.52, 0.68, 0.82, 1.0) # Muted blue: neither side can own a room.
+	if edge.checked_relation == ScreenshotSharedEdgeObservation.CheckedRelation.CHECKED_A_OTHER_UNRESOLVED \
+			or edge.checked_relation == ScreenshotSharedEdgeObservation.CheckedRelation.OTHER_UNRESOLVED_CHECKED_B:
+		return Color(1.0, 0.82, 0.38, 1.0) # Gold: one side checked, room unproven.
 	match edge.state:
 		ScreenshotSharedEdgeObservation.EvidenceState.DARK_BAND_OBSERVED:
 			return Color(0.35, 1.0, 0.63, 1.0)
@@ -162,6 +172,8 @@ static func _edge_debug_color(edge: ScreenshotSharedEdgeObservation) -> Color:
 			return Color(0.20, 0.86, 1.0, 1.0)
 		ScreenshotSharedEdgeObservation.EvidenceState.AMBIGUOUS:
 			return Color(1.0, 0.66, 0.24, 1.0)
+		ScreenshotSharedEdgeObservation.EvidenceState.PARTIAL_DARK_BAND:
+			return Color(1.0, 0.88, 0.50, 1.0) # Weak/partial raw band, not confirmed.
 		ScreenshotSharedEdgeObservation.EvidenceState.NO_CLEAR_STRUCTURE:
 			return Color(0.85, 0.84, 0.77, 1.0)
 		_:

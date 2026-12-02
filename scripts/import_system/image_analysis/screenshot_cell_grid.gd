@@ -93,6 +93,11 @@ func append_shared_edge(edge: ScreenshotSharedEdgeObservation) -> bool:
 	return true
 
 
+## Returns a shallow list of each canonical edge once; edge objects remain shared.
+func get_shared_edges() -> Array[ScreenshotSharedEdgeObservation]:
+	return _shared_edges.duplicate()
+
+
 ## Reports whether every internal shared edge has been recorded, including offscreen edges.
 func has_complete_shared_edges() -> bool:
 	return is_complete() and _shared_edges.size() == \
@@ -117,6 +122,7 @@ func get_shared_edge_counts() -> Dictionary:
 		"dark_band": 0,
 		"bridge_candidate": 0,
 		"no_clear_structure": 0,
+		"partial_dark_band": 0,
 		"ambiguous": 0,
 		"unavailable": 0,
 	}
@@ -128,6 +134,8 @@ func get_shared_edge_counts() -> Dictionary:
 				counts["bridge_candidate"] += 1
 			ScreenshotSharedEdgeObservation.EvidenceState.NO_CLEAR_STRUCTURE:
 				counts["no_clear_structure"] += 1
+			ScreenshotSharedEdgeObservation.EvidenceState.PARTIAL_DARK_BAND:
+				counts["partial_dark_band"] += 1
 			ScreenshotSharedEdgeObservation.EvidenceState.AMBIGUOUS:
 				counts["ambiguous"] += 1
 			_:

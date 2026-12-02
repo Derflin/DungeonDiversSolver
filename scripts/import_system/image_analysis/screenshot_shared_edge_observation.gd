@@ -15,6 +15,18 @@ enum EvidenceState {
 	DARK_BAND_OBSERVED,
 	BRIDGE_CANDIDATE,
 	NO_CLEAR_STRUCTURE,
+	PARTIAL_DARK_BAND,
+}
+
+## Known-checked occupancy constraints derived after cell classification.
+## These are logical inferences, not new pixel measurements.
+enum CheckedRelation {
+	NONE,
+	BOTH_CHECKED,
+	ROOM_A_CHECKED_B,
+	CHECKED_A_ROOM_B,
+	CHECKED_A_OTHER_UNRESOLVED,
+	OTHER_UNRESOLVED_CHECKED_B,
 }
 
 
@@ -46,6 +58,12 @@ var mean_spill_a_px: float = 0.0
 var mean_spill_b_px: float = 0.0
 var mean_dark_threshold: float = 0.0
 
+# Second-pass interpretation. A verified checked cell cannot contain a room.
+# If the opposite cell is provisionally ROOM, the room shadow must spill
+# into the checked side, but its actual pixel width may be fully masked.
+var checked_relation: CheckedRelation = CheckedRelation.NONE
+var checked_relation_reason: String = "no_verified_checked_neighbor"
+
 
 #region Queries
 
@@ -67,9 +85,27 @@ func get_state_label() -> String:
 			return "possible full-edge foreground continuity"
 		EvidenceState.NO_CLEAR_STRUCTURE:
 			return "no clear shadow/foreground pattern"
+		EvidenceState.PARTIAL_DARK_BAND:
+			return "partial dark-band evidence"
 		EvidenceState.AMBIGUOUS:
 			return "ambiguous"
 		_:
 			return "unavailable"
+
+
+func get_checked_relation_label() -> String:
+	match checked_relation:
+		CheckedRelation.BOTH_CHECKED:
+			return "both verified checked empty: neither cell owns a room shadow"
+		CheckedRelation.ROOM_A_CHECKED_B:
+			return "A provisionally room, B verified checked: wide shadow spill expected into B (masked)"
+		CheckedRelation.CHECKED_A_ROOM_B:
+			return "A verified checked, B provisionally room: wide shadow spill expected into A (masked)"
+		CheckedRelation.CHECKED_A_OTHER_UNRESOLVED:
+			return "A verified checked: B occupancy unresolved; shadow width cannot yet be inferred"
+		CheckedRelation.OTHER_UNRESOLVED_CHECKED_B:
+			return "B verified checked: A occupancy unresolved; shadow width cannot yet be inferred"
+		_:
+			return "no verified checked-cell constraint"
 
 #endregion

@@ -346,6 +346,15 @@ func _on_continue_requested() -> void:
 			screenshot_import_dialog.show_error(error)
 		_set_input_active(true)
 		return
+	
+	# Derive checked-aware edge relationships only after the classifier finishes.
+	# This never changes raw widths, occupancy states or game state.
+	if not ScreenshotSharedEdgeCheckedResolver.resolve(grid):
+		active_session.fail("Shared-edge checked constraints could not be resolved.")
+		screenshot_import_dialog.show_error("Shared-edge checked constraints could not be resolved.")
+		_set_input_active(true)
+		return
+	
 	if not active_session.finish_occupancy_analysis():
 		active_session.fail("Cell occupancy results could not be completed.")
 		screenshot_import_dialog.show_error("Cell occupancy results could not be completed.")

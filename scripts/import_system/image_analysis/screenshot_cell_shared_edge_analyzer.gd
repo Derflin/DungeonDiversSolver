@@ -16,6 +16,7 @@ const CENTER_ALIGNMENT_FRACTION: float = 0.045
 const MIN_FOREGROUND_LUMA_FOR_BRIDGE: float = 65.0
 const MAX_BRIDGE_LUMA_DIFFERENCE: float = 23.0
 const MIN_REPORT_FRACTION: float = 0.43
+const MIN_PARTIAL_DARK_SAMPLES: int = 3
 const MIN_FULL_EDGE_BRIDGE_FRACTION: float = 0.80
 const EDGES_PER_FRAME: int = 12
 
@@ -218,6 +219,11 @@ static func _measure_edge(
 	elif edge.bridge_candidate_fraction >= MIN_FULL_EDGE_BRIDGE_FRACTION:
 		edge.state = ScreenshotSharedEdgeObservation.EvidenceState.BRIDGE_CANDIDATE
 		edge.reason = "possible_full_edge_foreground_continuity"
+	elif dark_count >= MIN_PARTIAL_DARK_SAMPLES and ambiguous_count == 0:
+		# Three out of seven is useful partial evidence (3/7 < 0.43).
+		# Do not promote it to a verified shadow or alter the measured width.
+		edge.state = ScreenshotSharedEdgeObservation.EvidenceState.PARTIAL_DARK_BAND
+		edge.reason = "partial_dark_band_three_of_seven"
 	elif ambiguous_count > 0:
 		edge.state = ScreenshotSharedEdgeObservation.EvidenceState.AMBIGUOUS
 		edge.reason = "mixed_or_dark_context"

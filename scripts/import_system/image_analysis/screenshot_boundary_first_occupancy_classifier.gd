@@ -17,7 +17,6 @@ const BACKGROUND_COLOR_DISTANCE_MAX: float = 8.0
 const BACKGROUND_TEXTURE_MAX: float = 7.0
 const BACKGROUND_DISPERSION_MAX: float = 10.0
 const BACKGROUND_MATCH_MIN: float = 0.90
-const STRONG_CHECKED_CONFIDENCE: float = 0.95
 
 
 #region Classification
@@ -124,12 +123,17 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 	if current == ScreenshotCellObservation.Occupancy.NOT_ANALYZED:
 		keep["reason"] = "no_source_pixels"
 		return keep
-	if current == ScreenshotCellObservation.Occupancy.CHECKED_EMPTY and _is_checked(cell):
-		keep["reason"] = "verified_checked_empty_constraint"
-		return keep
-	var stripe_strength: float = float(evidence.get("verified_stripe_confidence", 0.0))
-	if stripe_strength >= STRONG_CHECKED_CONFIDENCE:
-		return _propose(ScreenshotCellObservation.Occupancy.CHECKED_EMPTY, 0.90, "verified_checked_marker")
+	
+	# Verified checked markers take precedence over structural and interior evidence.
+	if _is_checked(cell):
+		if current == ScreenshotCellObservation.Occupancy.CHECKED_EMPTY:
+			keep["reason"] = "verified_checked_empty_constraint"
+			return keep
+		return _propose(
+			ScreenshotCellObservation.Occupancy.CHECKED_EMPTY,
+			float(evidence.get("verified_stripe_confidence", 0.0)),
+			"verified_checked_marker"
+		)
 	
 	var reliable: bool = bool(evidence.get("interior_background_profile_reliable", false))
 	var dist: float = float(evidence.get("interior_background_color_distance", 0.0))
@@ -201,13 +205,8 @@ static func _propose(occupancy: int, confidence: float, reason: String) -> Dicti
 	return {"occupancy": occupancy, "confidence": confidence, "reason": reason}
 
 
-## Identifies verified stripes, including evidence conflicting with an initial decision.
+## Identifies cells with independently verified checked-marker evidence.
 static func _is_checked(cell: ScreenshotCellObservation) -> bool:
-	var verified: float = float(cell.occupancy_evidence.get("verified_stripe_confidence", 0.0))
-	if verified >= STRONG_CHECKED_CONFIDENCE:
-		return true
-	return cell.occupancy == ScreenshotCellObservation.Occupancy.CHECKED_EMPTY \
-		and str(cell.occupancy_evidence.get("reason", "")) == "verified_checked_marker" \
-		and verified > 0.0
+	return float(cell.occupancy_evidence.get("verified_stripe_confidence", 0.0)) > 0.0
 
 #endregion

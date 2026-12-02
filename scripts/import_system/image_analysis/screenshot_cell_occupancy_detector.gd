@@ -177,11 +177,7 @@ func _classify_cell(
 	}
 	
 	if verified > 0.0:
-		# Conflicting structural evidence stays uncertain rather than erasing
-		# a possible room beneath an overlay or a mismatched stripe marker.
-		if room_score >= ROOM_SCORE_MIN:
-			cell.occupancy_evidence["reason"] = "room_stripe_conflict"
-			return
+		# Verified markers exclude room occupancy regardless of foreground scores.
 		cell.occupancy = ScreenshotCellObservation.Occupancy.CHECKED_EMPTY
 		cell.occupancy_confidence = verified
 		cell.occupancy_evidence["reason"] = "verified_checked_marker"

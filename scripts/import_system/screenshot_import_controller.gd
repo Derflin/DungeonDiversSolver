@@ -347,6 +347,16 @@ func _on_continue_requested() -> void:
 		_set_input_active(true)
 		return
 	
+	# Refine shadow widths beside unresolved dark foregrounds.
+	var edge_refinement: Dictionary = ScreenshotSharedEdgeDarkForegroundRefiner.refine_grid(
+		active_session.source_image, grid
+	)
+	if not bool(edge_refinement.get("ok", false)):
+		active_session.fail("Dark-foreground edge measurements could not be completed.")
+		screenshot_import_dialog.show_error("Dark-foreground edge measurements could not be completed.")
+		_set_input_active(true)
+		return
+	
 	# Apply the shared-edge and interior evidence to the complete cell grid.
 	# Classifications are resolved from a stable snapshot to avoid cascading edits.
 	var refinement: Dictionary = ScreenshotBoundaryFirstOccupancyClassifier.refine_grid(grid)

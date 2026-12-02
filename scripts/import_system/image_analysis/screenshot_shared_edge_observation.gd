@@ -71,6 +71,14 @@ var mean_spill_a_px: float = 0.0
 var mean_spill_b_px: float = 0.0
 var mean_dark_threshold: float = 0.0
 
+# Original geometry is retained when a dark-foreground profile is refined.
+var profile_refined: bool = false
+var profile_refinement_reason: String = "not_refined"
+var profile_initial_band_width_px: float = 0.0
+var profile_initial_spill_a_px: float = 0.0
+var profile_initial_spill_b_px: float = 0.0
+var profile_initial_geometry_label: String = ""
+
 # Raw band shape, interpreted independently of cell occupancy and checked overlays.
 # A is the left/top cell; B is the right/bottom cell. A wide band extending
 # toward A is NOT evidence that A itself contains a room.

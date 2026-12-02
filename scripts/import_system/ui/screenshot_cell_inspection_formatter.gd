@@ -89,9 +89,20 @@ static func _format_shared_edge(
 		edge.get_band_geometry_label(), edge.measured_band_width_ratio * 100.0,
 		edge.grid_cell_span_px, edge.measured_spill_asymmetry, edge.band_geometry_reason
 	]
+	var profile_text: String = ""
+	if edge.profile_refined:
+		profile_text = "\n    Foreground separation: width %.1f -> %.1f px, spill A/B %.1f/%.1f -> %.1f/%.1f px" % [
+			edge.profile_initial_band_width_px, edge.mean_band_width_px,
+			edge.profile_initial_spill_a_px, edge.profile_initial_spill_b_px,
+			edge.mean_spill_a_px, edge.mean_spill_b_px
+		]
+		profile_text += "\n    Geometry before refinement: %s (%s)" % [
+			edge.profile_initial_geometry_label, edge.profile_refinement_reason
+		]
+	
 	if edge.checked_relation != ScreenshotSharedEdgeObservation.CheckedRelation.NONE:
-		return raw_text + geometry_text + "\n    Inferred: " + edge.get_checked_relation_label()
-	return raw_text + geometry_text
+		return raw_text + geometry_text + profile_text + "\n    Inferred: " + edge.get_checked_relation_label()
+	return raw_text + geometry_text + profile_text
 
 
 ## Adds the screenshot-adaptive color and texture measurements, without

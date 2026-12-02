@@ -30,6 +30,19 @@ enum CheckedRelation {
 }
 
 
+## Geometry categories based only on strong, measurable source-image evidence.
+## They do not prove room occupancy or identify a confirmed connection.
+enum BandGeometry {
+	UNRESOLVED,
+	NARROW_DIVIDER_CANDIDATE,
+	WIDE_SPILL_INTO_A,
+	WIDE_SPILL_INTO_B,
+	WIDE_BAND_UNATTRIBUTED,
+	INTERMEDIATE_BAND,
+	FULL_EDGE_BRIDGE_CANDIDATE,
+}
+
+
 # The A cell is always left (vertical edge) or above (horizontal edge).
 # The B cell is always right (vertical edge) or below (horizontal edge).
 var orientation: EdgeOrientation  = EdgeOrientation .VERTICAL
@@ -57,6 +70,15 @@ var mean_band_width_px: float = 0.0
 var mean_spill_a_px: float = 0.0
 var mean_spill_b_px: float = 0.0
 var mean_dark_threshold: float = 0.0
+
+# Raw band shape, interpreted independently of cell occupancy and checked overlays.
+# A is the left/top cell; B is the right/bottom cell. A wide band extending
+# toward A is NOT evidence that A itself contains a room.
+var grid_cell_span_px: float = 0.0
+var measured_band_width_ratio: float = 0.0
+var measured_spill_asymmetry: float = 0.0
+var band_geometry: BandGeometry = BandGeometry.UNRESOLVED
+var band_geometry_reason: String = "not_classified"
 
 # Second-pass interpretation. A verified checked cell cannot contain a room.
 # If the opposite cell is provisionally ROOM, the room shadow must spill
@@ -91,6 +113,25 @@ func get_state_label() -> String:
 			return "ambiguous"
 		_:
 			return "unavailable"
+
+
+## Labels a *measured* band shape without inferring which cell owns a room.
+func get_band_geometry_label() -> String:
+	match band_geometry:
+		BandGeometry.NARROW_DIVIDER_CANDIDATE:
+			return "narrow divider candidate"
+		BandGeometry.WIDE_SPILL_INTO_A:
+			return "wide one-sided band into A (left/top)"
+		BandGeometry.WIDE_SPILL_INTO_B:
+			return "wide one-sided band into B (right/bottom)"
+		BandGeometry.WIDE_BAND_UNATTRIBUTED:
+			return "wide band; spill direction unresolved"
+		BandGeometry.INTERMEDIATE_BAND:
+			return "intermediate band width; unresolved"
+		BandGeometry.FULL_EDGE_BRIDGE_CANDIDATE:
+			return "full-edge foreground continuity candidate"
+		_:
+			return "band shape not established"
 
 
 func get_checked_relation_label() -> String:

@@ -165,9 +165,25 @@ static func _edge_debug_color(edge: ScreenshotSharedEdgeObservation) -> Color:
 	if edge.checked_relation == ScreenshotSharedEdgeObservation.CheckedRelation.CHECKED_A_OTHER_UNRESOLVED \
 			or edge.checked_relation == ScreenshotSharedEdgeObservation.CheckedRelation.OTHER_UNRESOLVED_CHECKED_B:
 		return Color(1.0, 0.82, 0.38, 1.0) # Gold: one side checked, room unproven.
+	
+	# Checked constraints override raw geometry for display only. Otherwise,
+	# distinguish strong narrow dividers from strong wide one-sided bands.
+	match edge.band_geometry:
+		ScreenshotSharedEdgeObservation.BandGeometry.NARROW_DIVIDER_CANDIDATE:
+			return Color(0.35, 1.0, 0.63, 1.0) # Green: thin measured divider.
+		ScreenshotSharedEdgeObservation.BandGeometry.WIDE_SPILL_INTO_A:
+			return Color(0.18, 0.76, 0.75, 1.0) # Teal: wide into A.
+		ScreenshotSharedEdgeObservation.BandGeometry.WIDE_SPILL_INTO_B:
+			return Color(0.18, 0.76, 0.75, 1.0) # Teal: wide into B.
+		ScreenshotSharedEdgeObservation.BandGeometry.WIDE_BAND_UNATTRIBUTED:
+			return Color(1.0, 0.66, 0.24, 1.0) # Orange: wide but direction unresolved.
+		ScreenshotSharedEdgeObservation.BandGeometry.INTERMEDIATE_BAND:
+			return Color(1.0, 0.88, 0.50, 1.0) # Pale gold: width uncertain.
+	
+	# Keep existing fallback state colors for partial, unavailable, and bridge.
 	match edge.state:
 		ScreenshotSharedEdgeObservation.EvidenceState.DARK_BAND_OBSERVED:
-			return Color(0.35, 1.0, 0.63, 1.0)
+			return Color(1.0, 0.66, 0.24, 1.0) # Strong dark band with unresolved geometry.
 		ScreenshotSharedEdgeObservation.EvidenceState.BRIDGE_CANDIDATE:
 			return Color(0.20, 0.86, 1.0, 1.0)
 		ScreenshotSharedEdgeObservation.EvidenceState.AMBIGUOUS:

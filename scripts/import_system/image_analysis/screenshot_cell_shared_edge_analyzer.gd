@@ -106,6 +106,13 @@ func analyze(source: Image, grid: ScreenshotCellGrid) -> bool:
 	if not grid.has_complete_shared_edges():
 		_last_error = "Shared-edge measurements are incomplete."
 		return _abort(grid, false)
+	
+	# Interpret measured width and spill only after the raw edge pass is complete.
+	# Does not change raw pixel scores, checked constraints, or occupancy.
+	if not ScreenshotSharedEdgeBandClassifier.classify_grid(grid):
+		_last_error = "Cannot classify shared-edge band geometry."
+		return _abort(grid, false)
+	
 	_analyzing = false
 	return true
 
@@ -157,6 +164,7 @@ static func _measure_edge(
 		edge.reason = "inconsistent_grid_geometry"
 		return edge
 	var cell_side: float = minf(size_a, size_b)
+	edge.grid_cell_span_px = cell_side
 	var span: float = edge.source_span_end_px - edge.source_span_start_px
 	if cell_side < 12.0 or span < 12.0:
 		edge.reason = "insufficient_edge_geometry"

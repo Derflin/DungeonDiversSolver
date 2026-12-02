@@ -67,6 +67,7 @@ static func _format_shared_edge(
 		return "%s -> (%d,%d): unavailable (%s)" % [
 			side, neighbor.x, neighbor.y, edge.reason
 		]
+	
 	# A is left/top and B is right/bottom. NEVER interpret spill as a room
 	# occupying the side into which the shadow happens to extend.
 	var template: String = "%s -> (%d,%d): raw %s | dark %d/%d, ambiguous %d, bridge %d | " \
@@ -78,10 +79,17 @@ static func _format_shared_edge(
 		edge.mean_band_width_px, edge.mean_spill_a_px, edge.mean_spill_b_px,
 		edge.reason
 	]
-	# A verified checked neighbor constrains room ownership, not pixel width.
+	
+	# Keep raw measurement, geometric interpretation, and occupancy constraint
+	# as separate diagnostic lines. Neither geometry nor constraints are proof
+	# of a room in the direction where a shadow visually extends.
+	var geometry_text: String = "\n    Geometry: %s | width %.1f%% of cell (cell %.1f px), spill asymmetry %.2f | %s" % [
+		edge.get_band_geometry_label(), edge.measured_band_width_ratio * 100.0,
+		edge.grid_cell_span_px, edge.measured_spill_asymmetry, edge.band_geometry_reason
+	]
 	if edge.checked_relation != ScreenshotSharedEdgeObservation.CheckedRelation.NONE:
-		return raw_text + "\n    Inferred: " + edge.get_checked_relation_label()
-	return raw_text
+		return raw_text + geometry_text + "\n    Inferred: " + edge.get_checked_relation_label()
+	return raw_text + geometry_text
 
 
 ## Adds a numeric field only if the classifier actually measured it.

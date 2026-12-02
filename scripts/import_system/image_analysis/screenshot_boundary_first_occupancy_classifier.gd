@@ -18,6 +18,14 @@ const BACKGROUND_TEXTURE_MAX: float = 7.0
 const BACKGROUND_DISPERSION_MAX: float = 10.0
 const BACKGROUND_MATCH_MIN: float = 0.90
 
+# Background-dominant interiors with an incoming neighbor shadow do not
+# establish a room without independent room-side boundary evidence.
+const SHADOW_BACKGROUND_COLOR_MAX: float = 5.0
+const SHADOW_BACKGROUND_TEXTURE_MAX: float = 6.0
+const SHADOW_BACKGROUND_DISPERSION_MAX: float = 32.0
+const SHADOW_BACKGROUND_SPREAD_MAX: float = 32.0
+const SHADOW_BACKGROUND_MATCH_MIN: float = 0.70
+
 # Strongly enclosed cells require local interior variation to distinguish
 # room dividers from spurious dark lines in a uniform background.
 const ENCLOSED_ROOM_MIN_NARROW_EDGES: int = 3
@@ -188,6 +196,23 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 	var bridge_edges: int = int(edges["bridge"])
 	var checked_facing_edges: int = int(edges.get("checked_facing", 0))
 	var suspect_stripe: float = float(evidence.get("suspected_stripe_confidence", 0.0))
+	
+	# An incoming shadow cannot establish an occupied cell when the interior
+	# matches the background and no independent room-side boundaries were found.
+	if current == ScreenshotCellObservation.Occupancy.ROOM \
+			and reliable \
+			and dist <= SHADOW_BACKGROUND_COLOR_MAX \
+			and gradient <= SHADOW_BACKGROUND_TEXTURE_MAX \
+			and dispersion <= SHADOW_BACKGROUND_DISPERSION_MAX \
+			and spread <= SHADOW_BACKGROUND_SPREAD_MAX \
+			and match_fraction >= SHADOW_BACKGROUND_MATCH_MIN \
+			and empty_edges >= 1 and room_edges == 0 \
+			and narrow_edges == 0 and bridge_edges == 0 \
+			and checked_facing_edges == 0 and suspect_stripe < 0.50:
+		return _propose(
+			ScreenshotCellObservation.Occupancy.EMPTY, 0.72,
+			"background_dominates_incoming_neighbor_shadow"
+		)
 	
 	# A background-matching interior cannot become a room only because the
 	# neighboring room contributes a dark boundary to the shared grid line.

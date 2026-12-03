@@ -26,6 +26,14 @@ const SHADOW_BACKGROUND_DISPERSION_MAX: float = 32.0
 const SHADOW_BACKGROUND_SPREAD_MAX: float = 32.0
 const SHADOW_BACKGROUND_MATCH_MIN: float = 0.70
 
+# High-contrast content over mostly empty floor does not establish a room
+# without independent boundary evidence, even when texture is distinctive.
+const UNOWNED_CONTRAST_COLOR_MAX: float = 5.0
+const UNOWNED_CONTRAST_BACKGROUND_MATCH_MIN: float = 0.70
+const UNOWNED_CONTRAST_TEXTURE_MIN: float = 40.0
+const UNOWNED_CONTRAST_DISPERSION_MIN: float = 90.0
+const UNOWNED_CONTRAST_SPREAD_MIN: float = 90.0
+
 # Strongly enclosed cells require local interior variation to distinguish
 # room dividers from spurious dark lines in a uniform background.
 const ENCLOSED_ROOM_MIN_NARROW_EDGES: int = 3
@@ -295,6 +303,21 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 		if empty_edges >= 2 and room_edges == 0:
 			return _propose(ScreenshotCellObservation.Occupancy.UNCERTAIN, 0.0, "structural_evidence_conflicts")
 		return _propose(ScreenshotCellObservation.Occupancy.ROOM, 0.78, "shared_edges_support_foreground")
+	# A localized high-contrast artifact may produce extreme texture while most
+	# interior samples still match the floor. Without any measured room boundary,
+	# that texture alone is insufficient to identify an occupied map cell.
+	if reliable and dist <= UNOWNED_CONTRAST_COLOR_MAX \
+			and match_fraction >= UNOWNED_CONTRAST_BACKGROUND_MATCH_MIN \
+			and gradient >= UNOWNED_CONTRAST_TEXTURE_MIN \
+			and dispersion >= UNOWNED_CONTRAST_DISPERSION_MIN \
+			and spread >= UNOWNED_CONTRAST_SPREAD_MIN \
+			and room_edges == 0 and empty_edges == 0 \
+			and narrow_edges == 0 and bridge_edges == 0 \
+			and checked_facing_edges == 0 and suspect_stripe < 0.50:
+		return _propose(
+			ScreenshotCellObservation.Occupancy.EMPTY, 0.68,
+			"background_dominates_unowned_high_contrast_content"
+		)
 	if strong_independent and empty_edges == 0:
 		return _propose(ScreenshotCellObservation.Occupancy.ROOM, 0.69, "distinctive_interior_with_ambiguous_edges")
 	if room_edges >= 2 and empty_edges == 0 and (color_moderate or texture_moderate):

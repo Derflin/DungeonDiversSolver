@@ -19,6 +19,7 @@ const MARGIN: float = 12.0
 
 
 var _cell_grid: ScreenshotCellGrid = null
+var _room_properties: ScreenshotRoomPropertyGrid = null
 var _active_cell: Vector2i = Vector2i(-1, -1)
 var _inspected_cell: Vector2i = Vector2i(-1, -1)
 
@@ -37,6 +38,7 @@ func _ready() -> void:
 ## Clears data when a new screenshot attempt begins or the dialog closes.
 func clear_preview() -> void:
 	_cell_grid = null
+	_room_properties = null
 	_initial_occupancies.clear()
 	_active_cell = Vector2i(-1, -1)
 	_inspected_cell = Vector2i(-1, -1)
@@ -46,6 +48,7 @@ func clear_preview() -> void:
 ## Receives the same cell-grid reference used by the source-image overlay.
 func set_cell_grid(grid: ScreenshotCellGrid) -> void:
 	_cell_grid = grid
+	_room_properties = null
 	_initial_occupancies.clear()
 	_active_cell = Vector2i(-1, -1)
 	_inspected_cell = Vector2i(-1, -1)
@@ -120,6 +123,22 @@ func get_cell_at_local_position(local_position: Vector2) -> ScreenshotCellObserv
 #endregion
 
 
+#region Room-Property Presentation
+
+## Accepts the same attempt-scoped property source as the screenshot overlay.
+func set_room_property_grid(properties: ScreenshotRoomPropertyGrid) -> void:
+	_room_properties = properties if properties != null and properties.matches_cell_grid(_cell_grid) else null
+	queue_redraw()
+
+
+## Refreshes only the presentation following a property-result event.
+func notify_room_property_result(result: ScreenshotRoomPropertyResult) -> void:
+	if _room_properties != null and _room_properties.owns_result(result):
+		queue_redraw()
+
+#endregion
+
+
 #region Drawing
 
 ## Draws the complete logical playable area, including unseen offscreen cells.
@@ -145,6 +164,8 @@ func _draw() -> void:
 		var cell_rect: Rect2 = Rect2(origin, Vector2.ONE * cell_side)
 		_draw_cell(cell, cell_rect)
 	
+	_draw_room_properties(board_origin, cell_side)
+	
 	if _active_cell.x >= 0:
 		var active: ScreenshotCellObservation = _cell_grid.get_cell(_active_cell)
 		if active != null:
@@ -159,6 +180,17 @@ func _draw() -> void:
 		
 		if _cell_grid.has_complete_shared_edges():
 			_draw_inspected_shared_edges(board_origin, cell_side)
+
+
+## Draws directional observations over the logical map without changing cell data.
+func _draw_room_properties(board_origin: Vector2, cell_side: float) -> void:
+	if _room_properties == null or _cell_grid == null:
+		return
+	var cell_rect_for_property: Callable = func(map_cell: Vector2i) -> Rect2:
+		if _cell_grid.get_cell(map_cell) == null:
+			return Rect2()
+		return Rect2(board_origin + Vector2(map_cell) * cell_side, Vector2.ONE * cell_side)
+	ScreenshotRoomPropertyPreviewPainter.draw_properties(self, _room_properties, cell_rect_for_property)
 
 
 func _draw_inspected_shared_edges(board_origin: Vector2, cell_side: float) -> void:

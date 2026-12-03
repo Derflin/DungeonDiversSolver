@@ -26,6 +26,10 @@ var _ready_for_recognition: bool = false
 
 # Presentation-only reference; the session remains the source of truth.
 var _occupancy_grid: ScreenshotCellGrid = null
+# Directional observations are a read-only presentation reference.
+# The session remains responsible for result ownership and invalidation.
+var _room_properties: ScreenshotRoomPropertyGrid = null
+var _room_properties_processing: bool = false
 
 # Enables both preview modes during the presentation-only final result reveal.
 var _final_reveal_active: bool = false
@@ -103,7 +107,7 @@ func _ready() -> void:
 #endregion
 
 
-#region Workflow Presentation
+#region Workflow and Bounds
 
 ## Updates the overall stage-count indicator without estimating elapsed work time.
 func set_workflow_stage(stage: int) -> void:
@@ -116,6 +120,10 @@ func set_workflow_stage(stage: int) -> void:
 			_set_completed_stages(2)
 		ScreenshotImportSession.Stage.OCCUPANCY_READY:
 			_set_completed_stages(3)
+		ScreenshotImportSession.Stage.ANALYZING_ROOM_PROPERTIES:
+			_set_completed_stages(3)
+		ScreenshotImportSession.Stage.ROOM_PROPERTIES_READY:
+			_set_completed_stages(4)
 		ScreenshotImportSession.Stage.AWAITING_BOUNDS:
 			_refresh_checkpoint()
 		_:
@@ -143,6 +151,10 @@ func show_ready_for_recognition(bounds: ScreenshotEffectiveBounds) -> void:
 	continue_button.disabled = true
 	_refresh_checkpoint()
 
+#endregion
+
+
+#region Occupancy Presentation
 
 ## Starts occupancy recognition without displaying fabricated per-cell results.
 func show_occupancy_processing(grid: ScreenshotCellGrid) -> void:
@@ -270,6 +282,89 @@ func show_occupancy_complete(grid: ScreenshotCellGrid) -> void:
 	review_bounds_button.disabled = true
 	_queue_scroll_area_update()
 
+#endregion
+
+
+#region Room-Property Presentation
+
+## Receives the canonical property data without changing occupancy results.
+func set_room_property_grid(properties: ScreenshotRoomPropertyGrid) -> void:
+	_room_properties = properties
+	user_preview_overlay.set_room_property_grid(properties)
+	reconstructed_preview.set_room_property_grid(properties)
+	_queue_scroll_area_update()
+
+
+## Repaints both presentation modes after one evaluated property changes.
+func notify_room_property_result(result: ScreenshotRoomPropertyResult) -> void:
+	if _room_properties == null or not _room_properties.owns_result(result):
+		return
+	user_preview_overlay.notify_room_property_result(result)
+	reconstructed_preview.notify_room_property_result(result)
+
+
+## Displays directional analysis progress in the existing reconstructed map view.
+func show_room_properties_processing(properties: ScreenshotRoomPropertyGrid) -> void:
+	if properties == null or _occupancy_grid == null \
+			or not properties.matches_cell_grid(_occupancy_grid):
+		return
+	set_room_property_grid(properties)
+	_processing = true
+	_room_properties_processing = true
+	_final_reveal_active = false
+	_clear_cell_inspection()
+	_set_progress_view_active(true)
+	_set_completed_stages(3)
+	preview_mode_selector.set_item_disabled(1, false)
+	preview_mode_selector.select(1)
+	_on_preview_mode_selected(1)
+	stage_label.text = "Analyzing room properties"
+	message_label.text = "Room directions are being examined. The current map is unchanged."
+	cell_progress_label.visible = true
+	cell_progress_label.text = "Preparing room-property observations..."
+	current_progress_detail_label.text = "Preparing room analysis"
+	current_progress_bar.indeterminate = true
+	diagnostics_toggle.disabled = true
+	continue_button.disabled = true
+	review_bounds_button.disabled = true
+	close_button.text = "Cancel"
+	_queue_scroll_area_update()
+
+
+## Shows which room is being evaluated, without inventing property values.
+func set_active_room_property_cell(map_cell: Vector2i) -> void:
+	if not _processing or _room_properties == null:
+		return
+	cell_progress_label.text = "Analyzing room (%d, %d)" % [map_cell.x, map_cell.y]
+	user_preview_overlay.set_active_cell(map_cell)
+	reconstructed_preview.set_active_cell(map_cell)
+
+
+## Displays completed directional observations without modifying the map state.
+func show_room_properties_complete(properties: ScreenshotRoomPropertyGrid) -> void:
+	if properties == null or properties != _room_properties or not properties.is_complete():
+		return
+	_processing = false
+	_room_properties_processing = false
+	_set_completed_stages(4)
+	stage_label.text = "Room-property analysis finished"
+	message_label.text = "Directional room observations are ready for review. No map changes were made."
+	cell_progress_label.text = "%d directional observations evaluated" % properties.get_expected_result_count()
+	user_preview_overlay.clear_active_cell()
+	reconstructed_preview.clear_active_cell()
+	cell_inspection_toggle.visible = true
+	diagnostics_toggle.disabled = false
+	current_progress_detail_label.text = "Current operation complete"
+	current_progress_bar.indeterminate = false
+	current_progress_bar.max_value = 1.0
+	current_progress_bar.value = 1.0
+	close_button.text = "Close"
+	_queue_scroll_area_update()
+
+#endregion
+
+
+#region Progress and Checkpoints
 
 ## Shows how many of the seven planned workflow stages have actually completed.
 func _set_completed_stages(count: int) -> void:
@@ -367,7 +462,7 @@ func _on_diagnostics_toggled(enabled: bool) -> void:
 
 ## Switches between two read-only views of the same classified cell grid.
 func _on_preview_mode_selected(index: int) -> void:
-	var reconstructed: bool = index == 1 and _occupancy_grid != null and (not _processing or _final_reveal_active)
+	var reconstructed: bool = index == 1 and _occupancy_grid != null and (not _processing or _final_reveal_active or _room_properties_processing)
 	if reconstructed and diagnostics_toggle.button_pressed:
 		diagnostics_toggle.set_pressed_no_signal(false)
 		_on_diagnostics_toggled(false)
@@ -472,6 +567,8 @@ func _clear_import_presentation() -> void:
 	_effective_bounds = null
 	_ready_for_recognition = false
 	_occupancy_grid = null
+	_room_properties = null
+	_room_properties_processing = false
 	_final_reveal_active = false
 	_clear_cell_inspection()
 	
@@ -609,6 +706,11 @@ func show_cancelled() -> void:
 ## Displays a cancellation message specific to the occupancy stage.
 func show_occupancy_cancelled() -> void:
 	_show_selection_message("Cell occupancy analysis cancelled", "The current map was not changed.")
+
+
+## Displays a cancellation message after abandoning directional analysis.
+func show_room_properties_cancelled() -> void:
+	_show_selection_message("Room-property analysis cancelled", "The current map was not changed.")
 
 
 ## Displays an input-view error or cancellation message without stale results.

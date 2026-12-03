@@ -7,6 +7,8 @@ signal operation_progress_changed(stage: int, operation: String, completed: int,
 signal effective_bounds_changed(bounds: ScreenshotEffectiveBounds)
 signal cell_visibility_changed(grid: ScreenshotCellGrid)
 signal occupancy_recognition_ready(grid: ScreenshotCellGrid)
+signal room_properties_changed(properties: ScreenshotRoomPropertyGrid)
+signal room_property_result_changed(result: ScreenshotRoomPropertyResult)
 
 
 enum Stage {
@@ -19,6 +21,8 @@ enum Stage {
 	CANCELLED,
 	FAILED,
 	CLOSED,
+	ANALYZING_ROOM_PROPERTIES,
+	ROOM_PROPERTIES_READY,
 }
 
 
@@ -49,6 +53,8 @@ var _accepted_selection: ScreenshotBoundsSelection = null
 # Current accepted attempt's logical cell grid. Occupancy fields are filled only
 # after the occupancy detector finishes successfully.
 var _cell_grid: ScreenshotCellGrid = null
+# A distinct attempt-scoped result set; none of its values are permanent map data.
+var _room_properties: ScreenshotRoomPropertyGrid = null
 
 
 #region Lifecycle
@@ -122,7 +128,7 @@ func close() -> void:
 
 ## Stores operation counts separately from the workflow lifecycle stage.
 func report_operation(label: String, completed: int, total: int, indeterminate: bool) -> void:
-	if stage != Stage.PREPARING_IMAGE and stage != Stage.ANALYZING_GRID and stage != Stage.ANALYZING_OCCUPANCY:
+	if stage != Stage.PREPARING_IMAGE and stage != Stage.ANALYZING_GRID and stage != Stage.ANALYZING_OCCUPANCY and stage != Stage.ANALYZING_ROOM_PROPERTIES:
 		return
 	operation_label = label
 	operation_total = maxi(0, total)
@@ -188,7 +194,9 @@ func get_accepted_bounds_selection() -> ScreenshotBoundsSelection:
 ## Resolves the only square that downstream recognition is permitted to use.
 ## Two/three-edge proposals remain suggestions until the user accepts them.
 func get_effective_bounds() -> ScreenshotEffectiveBounds:
-	if (stage != Stage.AWAITING_BOUNDS and stage != Stage.ANALYZING_OCCUPANCY and stage != Stage.OCCUPANCY_READY) or grid_result == null:
+	if (stage != Stage.AWAITING_BOUNDS and stage != Stage.ANALYZING_OCCUPANCY \
+			and stage != Stage.OCCUPANCY_READY and stage != Stage.ANALYZING_ROOM_PROPERTIES \
+			and stage != Stage.ROOM_PROPERTIES_READY) or grid_result == null:
 		return null
 	
 	if _accepted_selection != null:
@@ -252,7 +260,7 @@ static func _copy_selection(selection: ScreenshotBoundsSelection) -> ScreenshotB
 #endregion
 
 
-#region Cell Visibility
+#region Cell Grid and Occupancy
 
 ## Retains visibility records only if they belong to the currently effective square.
 ## Ownership stays with this session; UI consumers should not change these cells.
@@ -285,8 +293,18 @@ func finish_occupancy_analysis() -> bool:
 	for cell in _cell_grid.get_cells():
 		if cell.has_visible_pixels() and cell.occupancy == ScreenshotCellObservation.Occupancy.NOT_ANALYZED:
 			return false
+	
+	# Allocate only unmeasured room-property results after occupancy is final.
+	# No detector runs here, and no connection or barricade is presumed present.
+	var properties: ScreenshotRoomPropertyGrid = ScreenshotRoomPropertyGrid.create_for_occupancy(_cell_grid)
+	if properties == null or not properties.matches_cell_grid(_cell_grid):
+		return false
+	_room_properties = properties
+	_room_properties.result_changed.connect(_on_room_property_result_changed)
+	
 	_set_stage(Stage.OCCUPANCY_READY)
 	occupancy_recognition_ready.emit(_cell_grid)
+	room_properties_changed.emit(_room_properties)
 	return true
 
 
@@ -294,11 +312,55 @@ func finish_occupancy_analysis() -> bool:
 func get_cell_grid() -> ScreenshotCellGrid:
 	return _cell_grid
 
+#endregion
 
-## Discards old cell records when bounds, source, or session state changes.
+
+#region Room Properties
+
+## Starts directional property analysis only when occupancy results are complete.
+func begin_room_properties_analysis() -> bool:
+	if stage != Stage.OCCUPANCY_READY or _room_properties == null \
+			or not _room_properties.matches_cell_grid(_cell_grid):
+		return false
+	_set_stage(Stage.ANALYZING_ROOM_PROPERTIES)
+	return true
+
+
+## Finishes only when every expected direction was evaluated or marked uncertain.
+func finish_room_properties_analysis() -> bool:
+	if stage != Stage.ANALYZING_ROOM_PROPERTIES or _room_properties == null \
+			or not _room_properties.matches_cell_grid(_cell_grid) \
+			or not _room_properties.is_complete():
+		return false
+	_set_stage(Stage.ROOM_PROPERTIES_READY)
+	return true
+
+
+## Publishes only events belonging to the current active analysis attempt.
+func _on_room_property_result_changed(result: ScreenshotRoomPropertyResult) -> void:
+	if stage == Stage.ANALYZING_ROOM_PROPERTIES and _room_properties != null \
+			and _room_properties.owns_result(result):
+		room_property_result_changed.emit(result)
+
+
+## Exposes one read-only-by-convention source for all preview modes.
+func get_room_property_grid() -> ScreenshotRoomPropertyGrid:
+	return _room_properties
+
+#endregion
+
+
+#region Result Cleanup
+
+## Discards old cell and property results together when an attempt is invalidated.
 func _clear_cell_grid() -> void:
+	if _room_properties != null:
+		_room_properties = null
+		room_properties_changed.emit(null)
+	
 	if _cell_grid == null:
 		return
+	
 	_cell_grid = null
 	cell_visibility_changed.emit(null)
 

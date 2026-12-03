@@ -28,6 +28,7 @@ var _has_suggestion: bool = false
 
 # The grid owns per-cell results; this overlay only reads them and requests redraws.
 var _cell_grid: ScreenshotCellGrid = null
+var _room_properties: ScreenshotRoomPropertyGrid = null
 var _active_cell: Vector2i = Vector2i(-1, -1)
 var _inspected_cell: Vector2i = Vector2i(-1, -1)
 
@@ -50,6 +51,7 @@ func clear_preview() -> void:
 	_suggested_bounds = Rect2()
 	_has_suggestion = false
 	_cell_grid = null
+	_room_properties = null
 	_initial_occupancies.clear()
 	_active_cell = Vector2i(-1, -1)
 	_inspected_cell = Vector2i(-1, -1)
@@ -78,6 +80,7 @@ func set_effective_bounds(bounds: ScreenshotEffectiveBounds) -> void:
 ## Attaches the attempt-scoped grid without copying or mutating cell observations.
 func set_cell_grid(grid: ScreenshotCellGrid) -> void:
 	_cell_grid = grid
+	_room_properties = null
 	_initial_occupancies.clear()
 	_active_cell = Vector2i(-1, -1)
 	_inspected_cell = Vector2i(-1, -1)
@@ -156,6 +159,22 @@ func get_cell_at_local_position(local_position: Vector2) -> ScreenshotCellObserv
 #endregion
 
 
+#region Room-Property Presentation
+
+## Receives the same canonical attempt-scoped observations as the map preview.
+func set_room_property_grid(properties: ScreenshotRoomPropertyGrid) -> void:
+	_room_properties = properties if properties != null and properties.matches_cell_grid(_cell_grid) else null
+	queue_redraw()
+
+
+## Requests a repaint without modifying the displayed source image.
+func notify_room_property_result(result: ScreenshotRoomPropertyResult) -> void:
+	if _room_properties != null and _room_properties.owns_result(result):
+		queue_redraw()
+
+#endregion
+
+
 #region Presentation Candidates
 
 ## Mirrors the review dialog's preference for inferred offscreen candidates.
@@ -228,6 +247,8 @@ func _draw() -> void:
 		_draw_occupancy_cells(image_rect, source_size, focus_rect)
 	if focus_rect.has_area():
 		_draw_clipped_grid(image_rect, source_size, focus_rect)
+	
+	_draw_room_properties(image_rect, source_size, focus_rect)
 	
 	if _effective_bounds != null:
 		_draw_source_square(_effective_bounds.source_bounds_px, image_rect, source_size, ACCEPTED_COLOR, false)
@@ -325,6 +346,21 @@ static func _edge_debug_color(edge: ScreenshotSharedEdgeObservation) -> Color:
 			return Color(0.85, 0.84, 0.77, 1.0)
 		_:
 			return Color(0.52, 0.54, 0.58, 1.0)
+
+
+## Projects fully visible room-property observations onto the screenshot preview.
+## Source pixel positions remain unchanged; only lightweight glyphs are drawn.
+func _draw_room_properties(image_rect: Rect2, source_size: Vector2, focus_rect: Rect2) -> void:
+	if _room_properties == null or _cell_grid == null:
+		return
+	var cell_rect_for_property: Callable = func(map_cell: Vector2i) -> Rect2:
+		var cell: ScreenshotCellObservation = _cell_grid.get_cell(map_cell)
+		if cell == null or not cell.is_fully_visible():
+			return Rect2()
+		if not focus_rect.encloses(cell.source_rect_px):
+			return Rect2()
+		return _project_rect(cell.source_rect_px, image_rect, source_size)
+	ScreenshotRoomPropertyPreviewPainter.draw_properties(self, _room_properties, cell_rect_for_property)
 
 
 ## Draws per-cell occupancy over the screenshot without editing its texture.

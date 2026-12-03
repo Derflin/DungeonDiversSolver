@@ -86,6 +86,8 @@ func open_dialog() -> void:
 	_session.stage_changed.connect(screenshot_import_dialog.set_workflow_stage)
 	_session.operation_progress_changed.connect(_on_session_operation_progress)
 	_session.effective_bounds_changed.connect(screenshot_import_dialog.set_effective_bounds)
+	_session.room_properties_changed.connect(screenshot_import_dialog.set_room_property_grid)
+	_session.room_property_result_changed.connect(_on_room_property_result_changed)
 	session_started.emit(_session)
 	screenshot_import_dialog.show_input()
 	_set_input_active(true)
@@ -112,6 +114,11 @@ func _on_cancel_requested() -> void:
 		_shared_edge_analyzer.request_cancel()
 	elif _occupancy_detector != null and _occupancy_detector.is_analyzing():
 		_occupancy_detector.request_cancel()
+	elif _session != null and _session.stage == ScreenshotImportSession.Stage.ANALYZING_ROOM_PROPERTIES:
+		# Discard active property results without modifying the existing map.
+		_session.cancel()
+		screenshot_import_dialog.show_room_properties_cancelled()
+		_set_input_active(true)
 	else:
 		screenshot_importer.request_cancel()
 
@@ -501,6 +508,17 @@ func _on_occupancy_cell_classified(cell: ScreenshotCellObservation, _completed: 
 #endregion
 
 
+#region Room-Property Presentation
+
+## Forwards evaluated directional results to the active read-only previews.
+func _on_room_property_result_changed(result: ScreenshotRoomPropertyResult) -> void:
+	if _session != null and _session.stage == ScreenshotImportSession.Stage.ANALYZING_ROOM_PROPERTIES \
+			and screenshot_import_dialog.visible:
+		screenshot_import_dialog.notify_room_property_result(result)
+
+#endregion
+
+
 #region Session Accessors
 
 ## Returns the user's accepted geometry, if any, without replacing detector output.
@@ -516,6 +534,11 @@ func get_effective_bounds() -> ScreenshotEffectiveBounds:
 ## Returns the active logical cell grid, including completed occupancy results.
 func get_cell_grid() -> ScreenshotCellGrid:
 	return _session.get_cell_grid() if _session != null else null
+
+
+## Exposes the attempt-scoped room-property observations when occupancy is ready.
+func get_room_property_grid() -> ScreenshotRoomPropertyGrid:
+	return _session.get_room_property_grid() if _session != null else null
 
 
 ## Exposes the current read-only-by-convention session to future workflow consumers.

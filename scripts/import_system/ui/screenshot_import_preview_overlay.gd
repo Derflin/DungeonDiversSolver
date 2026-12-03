@@ -31,6 +31,9 @@ var _cell_grid: ScreenshotCellGrid = null
 var _active_cell: Vector2i = Vector2i(-1, -1)
 var _inspected_cell: Vector2i = Vector2i(-1, -1)
 
+# Temporary display-only occupancy values keyed by logical map coordinate.
+var _initial_occupancies: Dictionary = {}
+
 
 #region Lifecycle
 
@@ -47,6 +50,7 @@ func clear_preview() -> void:
 	_suggested_bounds = Rect2()
 	_has_suggestion = false
 	_cell_grid = null
+	_initial_occupancies.clear()
 	_active_cell = Vector2i(-1, -1)
 	_inspected_cell = Vector2i(-1, -1)
 	queue_redraw()
@@ -74,8 +78,28 @@ func set_effective_bounds(bounds: ScreenshotEffectiveBounds) -> void:
 ## Attaches the attempt-scoped grid without copying or mutating cell observations.
 func set_cell_grid(grid: ScreenshotCellGrid) -> void:
 	_cell_grid = grid
+	_initial_occupancies.clear()
 	_active_cell = Vector2i(-1, -1)
 	_inspected_cell = Vector2i(-1, -1)
+	queue_redraw()
+
+
+## Holds pre-refinement classifications in the preview without editing observations.
+func begin_final_reveal(occupancies: Dictionary) -> void:
+	_initial_occupancies = occupancies.duplicate()
+	queue_redraw()
+
+
+## Makes one completed final classification visible by removing its override.
+func reveal_final_cell(cell: ScreenshotCellObservation) -> void:
+	if _cell_grid != null and _cell_grid.get_cell(cell.map_cell) == cell:
+		_initial_occupancies.erase(cell.map_cell)
+		queue_redraw()
+
+
+## Shows all authoritative results after presentation completes or is discarded.
+func end_final_reveal() -> void:
+	_initial_occupancies.clear()
 	queue_redraw()
 
 
@@ -306,13 +330,16 @@ static func _edge_debug_color(edge: ScreenshotSharedEdgeObservation) -> Color:
 ## Draws per-cell occupancy over the screenshot without editing its texture.
 func _draw_occupancy_cells(image_rect: Rect2, source_size: Vector2, clip_rect: Rect2) -> void:
 	for cell in _cell_grid.get_cells():
-		if not cell.has_visible_pixels() or cell.occupancy == ScreenshotCellObservation.Occupancy.NOT_ANALYZED:
+		var shown_occupancy: int = int(_initial_occupancies.get(cell.map_cell, cell.occupancy))
+		
+		if not cell.has_visible_pixels() or shown_occupancy == ScreenshotCellObservation.Occupancy.NOT_ANALYZED:
 			continue
 		var clipped: Rect2 = cell.visible_rect_px.intersection(clip_rect)
 		if not clipped.has_area():
 			continue
 		var local_rect: Rect2 = _project_rect(clipped, image_rect, source_size)
-		match cell.occupancy:
+		
+		match shown_occupancy:
 			ScreenshotCellObservation.Occupancy.ROOM:
 				draw_rect(local_rect, ROOM_FILL, true)
 			ScreenshotCellObservation.Occupancy.EMPTY:

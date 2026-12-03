@@ -16,6 +16,10 @@ var _next_session_id: int = 0
 var _occupancy_detector: ScreenshotCellOccupancyDetector = null
 var _shared_edge_analyzer: ScreenshotCellSharedEdgeAnalyzer = null
 
+# Presentation cancellation is independent of the occupancy and edge workers.
+var _final_reveal_running: bool = false
+var _final_reveal_cancel_requested: bool = false
+
 
 # Collaborators: platform input, import worker, main dialog and review modal.
 @onready var screenshot_image_input: ScreenshotImageInput = $"../ScreenshotImageInput"
@@ -100,7 +104,11 @@ func _set_input_active(active: bool) -> void:
 
 ## Routes cancellation to the currently running operation, if any.
 func _on_cancel_requested() -> void:
-	if _shared_edge_analyzer != null and _shared_edge_analyzer.is_analyzing():
+	# Invalidate any per-frame reveal before the session is released.
+	if _final_reveal_running:
+		_final_reveal_cancel_requested = true
+	
+	elif _shared_edge_analyzer != null and _shared_edge_analyzer.is_analyzing():
 		_shared_edge_analyzer.request_cancel()
 	elif _occupancy_detector != null and _occupancy_detector.is_analyzing():
 		_occupancy_detector.request_cancel()
@@ -367,6 +375,12 @@ func _on_continue_requested() -> void:
 		_set_input_active(true)
 		return
 	
+	# Keep the classifications currently shown by the preview. The final
+	# classifier still resolves the entire grid synchronously from its snapshot.
+	var prior_occupancies: Dictionary = {}
+	for cell in grid.get_cells():
+		prior_occupancies[cell.map_cell] = cell.occupancy
+	
 	# Apply the shared-edge and interior evidence to the complete cell grid.
 	# Classifications are resolved from a stable snapshot to avoid cascading edits.
 	var refinement: Dictionary = ScreenshotBoundaryFirstOccupancyClassifier.refine_grid(grid)
@@ -383,6 +397,19 @@ func _on_continue_requested() -> void:
 		_set_input_active(true)
 		return
 	
+	# Results and edge relationships are final before any per-frame UI update.
+	# Revealing cells never alters the authoritative classification or evidence.
+	var fully_revealed: bool = await _reveal_final_occupancy(
+		active_session, current_attempt, grid, prior_occupancies
+	)
+	if not fully_revealed:
+		if _session == active_session and active_session.attempt_id == current_attempt \
+				and active_session.stage == ScreenshotImportSession.Stage.ANALYZING_OCCUPANCY:
+			active_session.cancel()
+			screenshot_import_dialog.show_occupancy_cancelled()
+			_set_input_active(true)
+		return
+	
 	if not active_session.finish_occupancy_analysis():
 		active_session.fail("Cell occupancy results could not be completed.")
 		screenshot_import_dialog.show_error("Cell occupancy results could not be completed.")
@@ -391,6 +418,62 @@ func _on_continue_requested() -> void:
 	
 	screenshot_import_dialog.show_occupancy_complete(grid)
 	cell_occupancy_ready.emit(grid, active_session.session_id, current_attempt)
+
+
+## Presents completed whole-grid results one visible cell per rendered frame.
+## Session identity and cancellation are rechecked after every await.
+func _reveal_final_occupancy(
+	active_session: ScreenshotImportSession, attempt_id: int,
+	grid: ScreenshotCellGrid, initial_occupancies: Dictionary
+) -> bool:
+	_final_reveal_running = true
+	_final_reveal_cancel_requested = false
+	
+	var visible_cells: Array[ScreenshotCellObservation] = []
+	for cell in grid.get_cells():
+		if cell.has_visible_pixels() \
+				and cell.occupancy != ScreenshotCellObservation.Occupancy.NOT_ANALYZED:
+			visible_cells.append(cell)
+	
+	var total: int = visible_cells.size()
+	screenshot_import_dialog.begin_final_occupancy_reveal(initial_occupancies)
+	active_session.report_operation("Revealing final cell classifications", 0, total, total <= 0)
+	
+	for index in range(total):
+		# Resume before the draw phase and update exactly one cell per frame.
+		await get_tree().process_frame
+		if not _is_final_reveal_valid(active_session, attempt_id):
+			_break_final_occupancy_reveal(active_session)
+			return false
+		var cell: ScreenshotCellObservation = visible_cells[index]
+		screenshot_import_dialog.reveal_final_occupancy_cell(cell, index + 1, total)
+		active_session.report_operation("Revealing final cell classifications", index + 1, total, false)
+	
+	# Allow the final highlighted result one draw before completing the stage.
+	if total > 0:
+		await get_tree().process_frame
+	if not _is_final_reveal_valid(active_session, attempt_id):
+		_break_final_occupancy_reveal(active_session)
+		return false
+	_final_reveal_running = false
+	_final_reveal_cancel_requested = false
+	screenshot_import_dialog.end_final_occupancy_reveal()
+	return true
+
+
+## Confirms that the pending repaint still belongs to the active import attempt.
+func _is_final_reveal_valid(active_session: ScreenshotImportSession, attempt_id: int) -> bool:
+	return not _final_reveal_cancel_requested \
+		and _session == active_session and active_session.attempt_id == attempt_id \
+		and active_session.stage == ScreenshotImportSession.Stage.ANALYZING_OCCUPANCY
+
+
+## Discards temporary preview overrides only for the session that created them.
+func _break_final_occupancy_reveal(active_session: ScreenshotImportSession) -> void:
+	_final_reveal_running = false
+	_final_reveal_cancel_requested = false
+	if _session == active_session and screenshot_import_dialog.visible:
+		screenshot_import_dialog.end_final_occupancy_reveal()
 
 
 func _on_shared_edge_progress(operation: String, completed: int, total: int) -> void:

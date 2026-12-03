@@ -27,6 +27,9 @@ var _ready_for_recognition: bool = false
 # Presentation-only reference; the session remains the source of truth.
 var _occupancy_grid: ScreenshotCellGrid = null
 
+# Enables both preview modes during the presentation-only final result reveal.
+var _final_reveal_active: bool = false
+
 # Inspector state is local to presentation and never edits the cell grid.
 var _inspected_cell: ScreenshotCellObservation = null
 
@@ -145,6 +148,8 @@ func show_ready_for_recognition(bounds: ScreenshotEffectiveBounds) -> void:
 func show_occupancy_processing(grid: ScreenshotCellGrid) -> void:
 	if grid == null:
 		return
+	
+	_final_reveal_active = false
 	_processing = true
 	_ready_for_recognition = true
 	_occupancy_grid = grid
@@ -197,10 +202,46 @@ func set_occupancy_cell_result(cell: ScreenshotCellObservation) -> void:
 	reconstructed_preview.notify_cell_classified(cell)
 
 
+## Freezes both previews at the pre-refinement occupancy state while the
+## completed authoritative results are revealed in a separate visual pass.
+func begin_final_occupancy_reveal(initial_occupancies: Dictionary) -> void:
+	if not _processing or _occupancy_grid == null:
+		return
+	_final_reveal_active = true
+	user_preview_overlay.begin_final_reveal(initial_occupancies)
+	reconstructed_preview.begin_final_reveal(initial_occupancies)
+	preview_mode_selector.set_item_disabled(1, false)
+	cell_progress_label.text = "Preparing final occupancy preview..."
+	_queue_scroll_area_update()
+
+
+## Reveals the authoritative result in both views without changing the grid.
+func reveal_final_occupancy_cell(cell: ScreenshotCellObservation, completed: int, total: int) -> void:
+	if not _final_reveal_active or _occupancy_grid.get_cell(cell.map_cell) != cell:
+		return
+	user_preview_overlay.reveal_final_cell(cell)
+	reconstructed_preview.reveal_final_cell(cell)
+	user_preview_overlay.set_active_cell(cell.map_cell)
+	reconstructed_preview.set_active_cell(cell.map_cell)
+	cell_progress_label.text = "Final cell preview: %d / %d (row %d, column %d)" % [
+		completed, total, cell.map_cell.y + 1, cell.map_cell.x + 1
+	]
+
+
+## Removes temporary visual overrides when the reveal completes or is cancelled.
+func end_final_occupancy_reveal() -> void:
+	_final_reveal_active = false
+	user_preview_overlay.end_final_reveal()
+	reconstructed_preview.end_final_reveal()
+	user_preview_overlay.clear_active_cell()
+	reconstructed_preview.clear_active_cell()
+
+
 ## Finishes recognition with a summary and enables the reconstructed occupancy view.
 func show_occupancy_complete(grid: ScreenshotCellGrid) -> void:
 	if grid == null:
 		return
+	end_final_occupancy_reveal()
 	_processing = false
 	_ready_for_recognition = true
 	_set_completed_stages(3)
@@ -326,7 +367,7 @@ func _on_diagnostics_toggled(enabled: bool) -> void:
 
 ## Switches between two read-only views of the same classified cell grid.
 func _on_preview_mode_selected(index: int) -> void:
-	var reconstructed: bool = index == 1 and _occupancy_grid != null and not _processing
+	var reconstructed: bool = index == 1 and _occupancy_grid != null and (not _processing or _final_reveal_active)
 	if reconstructed and diagnostics_toggle.button_pressed:
 		diagnostics_toggle.set_pressed_no_signal(false)
 		_on_diagnostics_toggled(false)
@@ -431,6 +472,7 @@ func _clear_import_presentation() -> void:
 	_effective_bounds = null
 	_ready_for_recognition = false
 	_occupancy_grid = null
+	_final_reveal_active = false
 	_clear_cell_inspection()
 	
 	# Clear the displayed screenshot and both independent overlay layers.

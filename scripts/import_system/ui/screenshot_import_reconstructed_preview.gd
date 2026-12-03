@@ -22,6 +22,9 @@ var _cell_grid: ScreenshotCellGrid = null
 var _active_cell: Vector2i = Vector2i(-1, -1)
 var _inspected_cell: Vector2i = Vector2i(-1, -1)
 
+# Temporary display-only occupancy values keyed by logical map coordinate.
+var _initial_occupancies: Dictionary = {}
+
 
 #region Lifecycle
 
@@ -34,6 +37,7 @@ func _ready() -> void:
 ## Clears data when a new screenshot attempt begins or the dialog closes.
 func clear_preview() -> void:
 	_cell_grid = null
+	_initial_occupancies.clear()
 	_active_cell = Vector2i(-1, -1)
 	_inspected_cell = Vector2i(-1, -1)
 	queue_redraw()
@@ -42,8 +46,28 @@ func clear_preview() -> void:
 ## Receives the same cell-grid reference used by the source-image overlay.
 func set_cell_grid(grid: ScreenshotCellGrid) -> void:
 	_cell_grid = grid
+	_initial_occupancies.clear()
 	_active_cell = Vector2i(-1, -1)
 	_inspected_cell = Vector2i(-1, -1)
+	queue_redraw()
+
+
+## Holds pre-refinement classifications in the preview without editing observations.
+func begin_final_reveal(occupancies: Dictionary) -> void:
+	_initial_occupancies = occupancies.duplicate()
+	queue_redraw()
+
+
+## Makes one completed final classification visible by removing its override.
+func reveal_final_cell(cell: ScreenshotCellObservation) -> void:
+	if _cell_grid != null and _cell_grid.get_cell(cell.map_cell) == cell:
+		_initial_occupancies.erase(cell.map_cell)
+		queue_redraw()
+
+
+## Shows all authoritative results after presentation completes or is discarded.
+func end_final_reveal() -> void:
+	_initial_occupancies.clear()
 	queue_redraw()
 
 
@@ -198,11 +222,13 @@ static func _edge_debug_color(edge: ScreenshotSharedEdgeObservation) -> Color:
 
 ## Renders one occupancy classification without changing the observation.
 func _draw_cell(cell: ScreenshotCellObservation, rect: Rect2) -> void:
+	var shown_occupancy: int = int(_initial_occupancies.get(cell.map_cell, cell.occupancy))
+	
 	var fill_color: Color = UNPROCESSED_FILL
 	if cell.visibility == ScreenshotCellObservation.Visibility.NOT_VISIBLE:
 		fill_color = OFFSCREEN_FILL
 	else:
-		match cell.occupancy:
+		match shown_occupancy:
 			ScreenshotCellObservation.Occupancy.ROOM:
 				fill_color = ROOM_COLOR
 			ScreenshotCellObservation.Occupancy.EMPTY:
@@ -221,7 +247,7 @@ func _draw_cell(cell: ScreenshotCellObservation, rect: Rect2) -> void:
 			Vector2(rect.end.x, rect.position.y),
 			Vector2(rect.position.x, rect.end.y), GRID_STROKE, 1.0
 		)
-	elif cell.occupancy == ScreenshotCellObservation.Occupancy.CHECKED_EMPTY:
+	elif shown_occupancy == ScreenshotCellObservation.Occupancy.CHECKED_EMPTY:
 		var radius: float = rect.size.x * 0.25
 		draw_line(
 			rect.get_center() + Vector2(-radius, -radius),

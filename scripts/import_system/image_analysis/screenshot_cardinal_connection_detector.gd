@@ -6,17 +6,20 @@ signal progress_changed(operation: String, completed: int, total: int)
 signal pair_started(map_cell: Vector2i, direction: int)
 
 
-# Each sample uses the known grid-line position and pixels inside both rooms.
-# Border decisions are conservative when image evidence is incomplete or mixed.
+# Sample multiple interior points along a known shared grid line.
+# Dark separators are identified relative to the nearby room interiors.
 const EDGE_FRACTIONS := [0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80]
 const FAR_INTERIOR_RATIO: float = 0.18
 const NEAR_INTERIOR_RATIO: float = 0.055
 const CENTER_SAMPLE_RADIUS_PX: int = 1
+const BAND_ALIGNMENT_RATIO: float = 0.045
 const MIN_VALID_SAMPLES: int = 5
 const MIN_AGREEING_SAMPLES: int = 5
+const MIN_UNOPPOSED_DIVIDER_SAMPLES: int = 4
 const MIN_FOREGROUND_LUMA: float = 55.0
-const MIN_DIVIDER_DROP: float = 21.0
 const MAX_DIVIDER_LUMA: float = 72.0
+const MIN_DIVIDER_CONTEXT_DROP: float = 10.0
+const MIN_OPPOSITE_SIDE_CONTEXT: float = -5.0
 const MAX_BRIDGE_DROP: float = 18.0
 const MAX_BRIDGE_SIDE_DIFFERENCE: float = 43.0
 
@@ -58,7 +61,7 @@ func analyze(source: Image, properties: ScreenshotRoomPropertyGrid) -> bool:
 	if not grid.has_complete_shared_edges():
 		_last_error = "The existing shared-edge measurement pass is incomplete."
 		return false
-
+	
 	_analyzing = true
 	_cancel_requested = false
 	_last_error = ""
@@ -66,7 +69,7 @@ func analyze(source: Image, properties: ScreenshotRoomPropertyGrid) -> bool:
 	var total: int = pairs.size()
 	progress_changed.emit("Inspecting cardinal room boundaries", 0, total)
 	await get_tree().process_frame
-
+	
 	for index in range(total):
 		if _cancel_requested:
 			return _abort()
@@ -79,7 +82,7 @@ func analyze(source: Image, properties: ScreenshotRoomPropertyGrid) -> bool:
 		await get_tree().process_frame
 		if _cancel_requested:
 			return _abort()
-
+		
 		var first: ScreenshotCellObservation = grid.get_cell(pair.cell_a)
 		var second: ScreenshotCellObservation = grid.get_cell(pair.cell_b)
 		var evaluation: Dictionary = evaluate_pair(source, first, second, pair.direction_from_a)
@@ -98,7 +101,7 @@ func analyze(source: Image, properties: ScreenshotRoomPropertyGrid) -> bool:
 		progress_changed.emit("Inspecting cardinal room boundaries", index + 1, total)
 		# Give the preview one render opportunity after each committed result.
 		await get_tree().process_frame
-
+	
 	if _cancel_requested:
 		return _abort()
 	_analyzing = false
@@ -150,7 +153,7 @@ static func evaluate_pair(
 		return _uncertain("unsupported_direction")
 	if second.map_cell != first.map_cell + ScreenshotRoomPropertyGrid.direction_offset(direction):
 		return _uncertain("non_neighboring_rooms")
-
+	
 	var vertical: bool = direction == ScreenshotRoomPropertyGrid.Direction.RIGHT
 	var a_rect: Rect2 = first.source_rect_px
 	var b_rect: Rect2 = second.source_rect_px
@@ -167,21 +170,26 @@ static func evaluate_pair(
 	if absf(gap) > 0.5 or absf(side_a - side_b) > 0.5 \
 			or minf(side_a, side_b) < 12.0 or span_end - span_start < 12.0:
 		return _uncertain("invalid_shared_edge_geometry")
-
+	
 	var cell_side: float = minf(side_a, side_b)
 	var far_offset: float = cell_side * FAR_INTERIOR_RATIO
 	var near_offset: float = cell_side * NEAR_INTERIOR_RATIO
+	var alignment_radius: int = maxi(1, roundi(cell_side * BAND_ALIGNMENT_RATIO))
 	var valid: int = 0
 	var dividers: int = 0
 	var bridges: int = 0
 	var ambiguous: int = 0
 	var average_drop: float = 0.0
-
-	# Examine independent slices along the same physical shared boundary.
+	var band_luma_sum: float = 0.0
+	var band_contrast_sum: float = 0.0
+	var shifted_band_slices: int = 0
+	var slice_evidence: Array[Dictionary] = []
+	
+	# Inspect the same physical border at positions away from the room corners.
 	for fraction in EDGE_FRACTIONS:
 		var along: float = lerpf(span_start, span_end, float(fraction))
 		var probe: Dictionary = _sample_profile(
-			source, line, along, vertical, far_offset, near_offset
+			source, line, along, vertical, far_offset, near_offset, alignment_radius
 		)
 		if not bool(probe.get("available", false)):
 			continue
@@ -191,24 +199,57 @@ static func evaluate_pair(
 		var near_a: float = float(probe["near_a"])
 		var near_b: float = float(probe["near_b"])
 		var center: float = float(probe["center"])
-		var reference: float = minf(far_a, far_b)
-		var drop: float = reference - center
-		average_drop += drop
-
-		var divider: bool = reference >= MIN_FOREGROUND_LUMA \
-			and center <= MAX_DIVIDER_LUMA and drop >= MIN_DIVIDER_DROP
-		var bridge: bool = far_a >= MIN_FOREGROUND_LUMA \
-			and far_b >= MIN_FOREGROUND_LUMA and drop <= MAX_BRIDGE_DROP \
+		var band_luma: float = float(probe["band_luma"])
+		var band_shift: int = int(probe["band_shift_px"])
+		var original_drop: float = minf(far_a, far_b) - center
+		var side_a_contrast: float = maxf(far_a, near_a) - band_luma
+		var side_b_contrast: float = maxf(far_b, near_b) - band_luma
+		var strongest_contrast: float = maxf(side_a_contrast, side_b_contrast)
+		average_drop += original_drop
+		band_luma_sum += band_luma
+		band_contrast_sum += strongest_contrast
+		if band_shift != 0:
+			shifted_band_slices += 1
+		
+		# A genuine divider is a dark strip close to the shared line with
+		# distinguishable room foreground on at least one of its two sides.
+		var divider: bool = band_luma <= MAX_DIVIDER_LUMA \
+			and strongest_contrast >= MIN_DIVIDER_CONTEXT_DROP \
+			and minf(side_a_contrast, side_b_contrast) >= MIN_OPPOSITE_SIDE_CONTEXT
+		
+		# A bridge must have visible foreground at the central line itself.
+		# A modest brightness drop alone cannot turn a dark divider into a join.
+		var bridge: bool = center >= MIN_FOREGROUND_LUMA \
+			and far_a >= MIN_FOREGROUND_LUMA and far_b >= MIN_FOREGROUND_LUMA \
+			and absf(center - far_a) <= MAX_BRIDGE_DROP \
+			and absf(center - far_b) <= MAX_BRIDGE_DROP \
 			and absf(far_a - far_b) <= MAX_BRIDGE_SIDE_DIFFERENCE \
 			and near_a >= far_a - MAX_BRIDGE_DROP \
 			and near_b >= far_b - MAX_BRIDGE_DROP
-		if divider and not bridge:
+		
+		var classification: String = "ambiguous"
+		if divider:
+			# Sustained near-line darkness takes precedence over a bright
+			# center pixel caused by a slightly displaced border.
 			dividers += 1
-		elif bridge and not divider:
+			classification = "divider"
+		elif bridge:
 			bridges += 1
+			classification = "bridge"
 		else:
 			ambiguous += 1
-
+		
+		# Retain a small, source-aligned diagnostic record for local inspection.
+		slice_evidence.append({
+			"fraction": float(fraction),
+			"kind": classification,
+			"center_luma": center,
+			"band_luma": band_luma,
+			"band_shift_px": band_shift,
+			"side_a_contrast": side_a_contrast,
+			"side_b_contrast": side_b_contrast,
+		})
+	
 	var evidence: Dictionary = {
 		"reason": "mixed_boundary_evidence",
 		"valid_slices": valid,
@@ -216,6 +257,10 @@ static func evaluate_pair(
 		"bridge_slices": bridges,
 		"ambiguous_slices": ambiguous,
 		"mean_luma_drop": average_drop / float(valid) if valid > 0 else 0.0,
+		"mean_band_luma": band_luma_sum / float(valid) if valid > 0 else 0.0,
+		"mean_band_contrast": band_contrast_sum / float(valid) if valid > 0 else 0.0,
+		"shifted_band_slices": shifted_band_slices,
+		"slice_profiles": slice_evidence,
 		"grid_line_px": line,
 		"cell_span_px": cell_side,
 	}
@@ -223,10 +268,12 @@ static func evaluate_pair(
 		evidence["reason"] = "insufficient_visible_slices"
 		return {"state": ScreenshotRoomPropertyResult.State.UNCERTAIN,
 			"confidence": 0.0, "evidence": evidence}
-
-	# Require a large majority and little contradictory evidence for either decision.
-	if dividers >= MIN_AGREEING_SAMPLES and bridges <= 1:
-		evidence["reason"] = "consistent_dark_divider"
+	
+	# Four unopposed dark bands support a divider; contradictory bridge
+	# evidence still prevents a forced separation.
+	if (dividers >= MIN_AGREEING_SAMPLES and bridges <= 1) \
+			or (dividers >= MIN_UNOPPOSED_DIVIDER_SAMPLES and bridges == 0):
+		evidence["reason"] = "consistent_dark_band"
 		return {"state": ScreenshotRoomPropertyResult.State.ABSENT,
 			"confidence": minf(0.95, float(dividers) / float(EDGE_FRACTIONS.size())),
 			"evidence": evidence}
@@ -249,10 +296,10 @@ static func _uncertain(reason: String) -> Dictionary:
 
 #region Pixel Sampling
 
-## Samples source-image luminance at the boundary and within both neighboring rooms.
+## Measures a narrow dark band near the exact shared grid line and both room interiors.
 static func _sample_profile(
 	source: Image, line: float, along: float, vertical: bool,
-	far_offset: float, near_offset: float
+	far_offset: float, near_offset: float, alignment_radius: int
 ) -> Dictionary:
 	var far_a: float = _luma_at(source, line, along, -far_offset, vertical)
 	var far_b: float = _luma_at(source, line, along, far_offset, vertical)
@@ -260,22 +307,38 @@ static func _sample_profile(
 	var near_b: float = _luma_at(source, line, along, near_offset, vertical)
 	if minf(minf(far_a, far_b), minf(near_a, near_b)) < 0.0:
 		return {"available": false}
-
-	# A short median around the exact grid line tolerates pixel rounding.
-	var central: Array[float] = []
-	for offset in range(-CENTER_SAMPLE_RADIUS_PX, CENTER_SAMPLE_RADIUS_PX + 1):
-		var sampled: float = _luma_at(source, line, along, float(offset), vertical)
-		if sampled < 0.0:
-			return {"available": false}
-		central.append(sampled)
-	central.sort()
+	
+	var center: float = -1.0
+	var darkest_band: float = INF
+	var band_shift: int = 0
+	for shift in range(-alignment_radius, alignment_radius + 1):
+		var band_pixels: Array[float] = []
+		for delta in range(-CENTER_SAMPLE_RADIUS_PX, CENTER_SAMPLE_RADIUS_PX + 1):
+			var brightness: float = _luma_at(
+				source, line, along, float(shift + delta), vertical
+			)
+			if brightness < 0.0:
+				return {"available": false}
+			band_pixels.append(brightness)
+		band_pixels.sort()
+		var band_median: float = band_pixels[int(band_pixels.size() / 2)]
+		if shift == 0:
+			center = band_median
+		if band_median < darkest_band:
+			darkest_band = band_median
+			band_shift = shift
+	
+	# The three-pixel median rejects a lone dark speck. Searching near the
+	# shared line accommodates subpixel rounding and slightly displaced art.
 	return {
 		"available": true,
 		"far_a": far_a,
 		"far_b": far_b,
 		"near_a": near_a,
 		"near_b": near_b,
-		"center": central[int(central.size() / 2)],
+		"center": center,
+		"band_luma": darkest_band,
+		"band_shift_px": band_shift,
 	}
 
 

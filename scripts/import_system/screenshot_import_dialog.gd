@@ -124,6 +124,8 @@ func set_workflow_stage(stage: int) -> void:
 			_set_completed_stages(3)
 		ScreenshotImportSession.Stage.CARDINAL_CONNECTIONS_READY:
 			_set_completed_stages(3)
+		ScreenshotImportSession.Stage.DIAGONAL_CONNECTIONS_READY:
+			_set_completed_stages(3)
 		ScreenshotImportSession.Stage.ROOM_PROPERTIES_READY:
 			_set_completed_stages(4)
 		ScreenshotImportSession.Stage.AWAITING_BOUNDS:
@@ -375,6 +377,60 @@ func show_cardinal_connections_complete(properties: ScreenshotRoomPropertyGrid) 
 	cell_inspection_toggle.visible = true
 	diagnostics_toggle.disabled = false
 	current_progress_detail_label.text = "Cardinal connection pass complete"
+	current_progress_bar.indeterminate = false
+	current_progress_bar.min_value = 0.0
+	current_progress_bar.max_value = 1.0
+	current_progress_bar.value = 1.0
+	close_button.text = "Close"
+	close_button.disabled = false
+	continue_button.disabled = true
+	review_bounds_button.disabled = true
+	_queue_scroll_area_update()
+
+
+## Starts diagonal inference with the same synchronized screenshot and map previews.
+func show_diagonal_connections_processing(properties: ScreenshotRoomPropertyGrid) -> void:
+	show_room_properties_processing(properties)
+	if not _room_properties_processing:
+		return
+	stage_label.text = "Inferring diagonal connections"
+	message_label.text = "Evaluating indirect cardinal routes between diagonally adjacent rooms. The map is unchanged."
+	cell_progress_label.text = "Preparing diagonal observations..."
+	current_progress_detail_label.text = "Preparing diagonal connections"
+
+
+## Reports diagonal-only results without presenting barricades as analyzed.
+func show_diagonal_connections_complete(properties: ScreenshotRoomPropertyGrid) -> void:
+	if properties == null or properties != _room_properties \
+			or not properties.has_complete_cardinal_connections() \
+			or not properties.has_complete_diagonal_connections():
+		return
+	_processing = false
+	_room_properties_processing = false
+	_set_completed_stages(3)
+	stage_label.text = "Diagonal connection inference finished"
+	var present: int = 0
+	var absent: int = 0
+	var uncertain: int = 0
+	for connection in properties.get_diagonal_connections():
+		match connection.state:
+			ScreenshotRoomPropertyResult.State.PRESENT:
+				present += 1
+			ScreenshotRoomPropertyResult.State.ABSENT:
+				absent += 1
+			ScreenshotRoomPropertyResult.State.UNCERTAIN:
+				uncertain += 1
+	message_label.text = (
+		"Diagonal pairs: %d connected, %d separated, %d uncertain. "
+		+ "Cardinal results are preserved; barricades have not been analyzed. "
+		+ "No changes were made to the map."
+	) % [present, absent, uncertain]
+	cell_progress_label.text = "%d diagonal room pairs examined" % (present + absent + uncertain)
+	user_preview_overlay.clear_active_cell()
+	reconstructed_preview.clear_active_cell()
+	cell_inspection_toggle.visible = true
+	diagnostics_toggle.disabled = false
+	current_progress_detail_label.text = "Diagonal connection pass complete"
 	current_progress_bar.indeterminate = false
 	current_progress_bar.min_value = 0.0
 	current_progress_bar.max_value = 1.0

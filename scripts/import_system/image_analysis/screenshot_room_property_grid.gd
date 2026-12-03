@@ -177,10 +177,28 @@ func get_cardinal_connections() -> Array[ScreenshotRoomPropertyResult]:
 	return cardinal
 
 
+## Returns each diagonal room pair once, in the same canonical order as other results.
+func get_diagonal_connections() -> Array[ScreenshotRoomPropertyResult]:
+	var diagonals: Array[ScreenshotRoomPropertyResult] = []
+	for connection in _connection_list:
+		if not is_cardinal(connection.direction_from_a):
+			diagonals.append(connection)
+	return diagonals
+
+
 ## Reports whether all cardinal pairs have explicit decisions, including uncertainty.
 func has_complete_cardinal_connections() -> bool:
 	for connection in _connection_list:
 		if is_cardinal(connection.direction_from_a) \
+				and connection.state == ScreenshotRoomPropertyResult.State.NOT_ANALYZED:
+			return false
+	return true
+
+
+## Reports whether all diagonal pairs have an evaluated result, including uncertainty.
+func has_complete_diagonal_connections() -> bool:
+	for connection in _connection_list:
+		if not is_cardinal(connection.direction_from_a) \
 				and connection.state == ScreenshotRoomPropertyResult.State.NOT_ANALYZED:
 			return false
 	return true

@@ -16,10 +16,13 @@ var _next_session_id: int = 0
 var _occupancy_detector: ScreenshotCellOccupancyDetector = null
 var _shared_edge_analyzer: ScreenshotCellSharedEdgeAnalyzer = null
 var _cardinal_connection_detector: ScreenshotCardinalConnectionDetector = null
+var _diagonal_connection_detector: ScreenshotDiagonalConnectionDetector = null
 
 # Worker callbacks are accepted only for the session that started the analysis.
 var _cardinal_task_session: ScreenshotImportSession = null
 var _cardinal_task_attempt: int = -1
+var _diagonal_task_session: ScreenshotImportSession = null
+var _diagonal_task_attempt: int = -1
 
 # Presentation cancellation is independent of the occupancy and edge workers.
 var _final_reveal_running: bool = false
@@ -74,13 +77,20 @@ func _ready() -> void:
 	_occupancy_detector.progress_changed.connect(_on_occupancy_progress)
 	_occupancy_detector.cell_started.connect(_on_occupancy_cell_started)
 	_occupancy_detector.cell_classified.connect(_on_occupancy_cell_classified)
-
+	
 	# Analyze neighboring occupied-room boundaries independently of occupancy.
 	_cardinal_connection_detector = ScreenshotCardinalConnectionDetector.new()
 	_cardinal_connection_detector.name = "ScreenshotCardinalConnectionDetector"
 	add_child(_cardinal_connection_detector)
 	_cardinal_connection_detector.progress_changed.connect(_on_cardinal_connection_progress)
 	_cardinal_connection_detector.pair_started.connect(_on_cardinal_connection_started)
+	
+	# Derive diagonals from completed cardinal observations without sampling pixels.
+	_diagonal_connection_detector = ScreenshotDiagonalConnectionDetector.new()
+	_diagonal_connection_detector.name = "ScreenshotDiagonalConnectionDetector"
+	add_child(_diagonal_connection_detector)
+	_diagonal_connection_detector.progress_changed.connect(_on_diagonal_connection_progress)
+	_diagonal_connection_detector.pair_started.connect(_on_diagonal_connection_started)
 
 #endregion
 
@@ -128,6 +138,8 @@ func _on_cancel_requested() -> void:
 		_occupancy_detector.request_cancel()
 	elif _cardinal_connection_detector != null and _cardinal_connection_detector.is_analyzing():
 		_cardinal_connection_detector.request_cancel()
+	elif _diagonal_connection_detector != null and _diagonal_connection_detector.is_analyzing():
+		_diagonal_connection_detector.request_cancel()
 	elif _session != null and _session.stage == ScreenshotImportSession.Stage.ANALYZING_ROOM_PROPERTIES:
 		# Discard active property results without modifying the existing map.
 		_session.cancel()
@@ -146,6 +158,8 @@ func _on_dialog_closed() -> void:
 		_occupancy_detector.request_cancel()
 	if _cardinal_connection_detector != null and _cardinal_connection_detector.is_analyzing():
 		_cardinal_connection_detector.request_cancel()
+	if _diagonal_connection_detector != null and _diagonal_connection_detector.is_analyzing():
+		_diagonal_connection_detector.request_cancel()
 	if _session != null:
 		var closed_id: int = _session.session_id
 		_session.close()
@@ -412,7 +426,7 @@ func _on_continue_requested() -> void:
 		screenshot_import_dialog.show_error("Boundary-first occupancy classification could not be completed.")
 		_set_input_active(true)
 		return
-
+	
 	# Refresh derived checked-edge relationships from the final classifications.
 	if not ScreenshotSharedEdgeCheckedResolver.resolve(grid):
 		active_session.fail("Shared-edge checked constraints could not be resolved.")
@@ -441,7 +455,7 @@ func _on_continue_requested() -> void:
 	
 	screenshot_import_dialog.show_occupancy_complete(grid)
 	cell_occupancy_ready.emit(grid, active_session.session_id, current_attempt)
-
+	
 	# The directional worker evaluates only canonical occupied-room neighbors.
 	await _analyze_cardinal_connections(active_session, current_attempt, grid)
 
@@ -544,7 +558,7 @@ func _analyze_cardinal_connections(
 		screenshot_import_dialog.show_error("Cardinal connection analysis could not be initialized.")
 		_set_input_active(true)
 		return
-
+	
 	_cardinal_task_session = active_session
 	_cardinal_task_attempt = attempt_id
 	screenshot_import_dialog.show_cardinal_connections_processing(properties)
@@ -572,6 +586,9 @@ func _analyze_cardinal_connections(
 		_set_input_active(true)
 		return
 	screenshot_import_dialog.show_cardinal_connections_complete(properties)
+	
+	# Continue with topology-only diagonal inference from finalized cardinal results.
+	await _analyze_diagonal_connections(active_session, attempt_id, grid)
 
 
 ## Checks that the requested work belongs to the completed occupancy attempt.
@@ -598,6 +615,80 @@ func _on_cardinal_connection_progress(operation: String, completed: int, total: 
 func _on_cardinal_connection_started(map_cell: Vector2i, _direction: int) -> void:
 	if _cardinal_task_session != null \
 			and _is_cardinal_task_valid(_cardinal_task_session, _cardinal_task_attempt):
+		screenshot_import_dialog.set_active_room_property_cell(map_cell)
+
+#endregion
+
+
+#region Diagonal Connections
+
+## Infers room diagonals from cardinal observations in the current screenshot attempt.
+func _analyze_diagonal_connections(
+	active_session: ScreenshotImportSession, attempt_id: int,
+	grid: ScreenshotCellGrid
+) -> void:
+	if not _is_diagonal_session_valid(active_session, attempt_id) \
+			or _diagonal_connection_detector == null or _diagonal_connection_detector.is_analyzing():
+		return
+	var properties: ScreenshotRoomPropertyGrid = active_session.get_room_property_grid()
+	if properties == null or not properties.matches_cell_grid(grid) \
+			or not active_session.begin_diagonal_connections_analysis():
+		active_session.fail("Diagonal connection analysis could not be initialized.")
+		screenshot_import_dialog.show_error("Diagonal connection analysis could not be initialized.")
+		_set_input_active(true)
+		return
+	
+	_diagonal_task_session = active_session
+	_diagonal_task_attempt = attempt_id
+	screenshot_import_dialog.show_diagonal_connections_processing(properties)
+	var succeeded: bool = await _diagonal_connection_detector.analyze(properties)
+	var valid: bool = _is_diagonal_task_valid(active_session, attempt_id)
+	_diagonal_task_session = null
+	_diagonal_task_attempt = -1
+	if not valid:
+		return
+	if not succeeded:
+		var error: String = _diagonal_connection_detector.get_last_error()
+		if error == "cancelled":
+			active_session.cancel()
+			screenshot_import_dialog.show_room_properties_cancelled()
+		else:
+			active_session.fail(error)
+			screenshot_import_dialog.show_error(error)
+		_set_input_active(true)
+		return
+	if not active_session.finish_diagonal_connections_analysis():
+		active_session.fail("Diagonal connection results could not be completed.")
+		screenshot_import_dialog.show_error("Diagonal connection results could not be completed.")
+		_set_input_active(true)
+		return
+	screenshot_import_dialog.show_diagonal_connections_complete(properties)
+
+
+## Checks that a completed cardinal pass belongs to the current import attempt.
+func _is_diagonal_session_valid(active_session: ScreenshotImportSession, attempt_id: int) -> bool:
+	return _session == active_session and active_session.attempt_id == attempt_id \
+		and active_session.stage == ScreenshotImportSession.Stage.CARDINAL_CONNECTIONS_READY
+
+
+## Rejects diagonal callbacks from cancelled, closed or replaced import attempts.
+func _is_diagonal_task_valid(active_session: ScreenshotImportSession, attempt_id: int) -> bool:
+	return _session == active_session and active_session.attempt_id == attempt_id \
+		and _diagonal_task_session == active_session and _diagonal_task_attempt == attempt_id \
+		and active_session.stage == ScreenshotImportSession.Stage.ANALYZING_ROOM_PROPERTIES
+
+
+## Publishes measured diagonal-pair progress through the active session.
+func _on_diagonal_connection_progress(operation: String, completed: int, total: int) -> void:
+	if _diagonal_task_session != null \
+			and _is_diagonal_task_valid(_diagonal_task_session, _diagonal_task_attempt):
+		_diagonal_task_session.report_operation(operation, completed, total, total <= 0)
+
+
+## Highlights the room currently being evaluated for diagonal connectivity.
+func _on_diagonal_connection_started(map_cell: Vector2i, _direction: int) -> void:
+	if _diagonal_task_session != null \
+			and _is_diagonal_task_valid(_diagonal_task_session, _diagonal_task_attempt):
 		screenshot_import_dialog.set_active_room_property_cell(map_cell)
 
 #endregion

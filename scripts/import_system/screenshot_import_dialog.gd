@@ -122,6 +122,8 @@ func set_workflow_stage(stage: int) -> void:
 			_set_completed_stages(3)
 		ScreenshotImportSession.Stage.ANALYZING_ROOM_PROPERTIES:
 			_set_completed_stages(3)
+		ScreenshotImportSession.Stage.CARDINAL_CONNECTIONS_READY:
+			_set_completed_stages(3)
 		ScreenshotImportSession.Stage.ROOM_PROPERTIES_READY:
 			_set_completed_stages(4)
 		ScreenshotImportSession.Stage.AWAITING_BOUNDS:
@@ -328,6 +330,59 @@ func show_room_properties_processing(properties: ScreenshotRoomPropertyGrid) -> 
 	continue_button.disabled = true
 	review_bounds_button.disabled = true
 	close_button.text = "Cancel"
+	_queue_scroll_area_update()
+
+
+## Starts cardinal analysis in the reconstructed preview with measured pair progress.
+func show_cardinal_connections_processing(properties: ScreenshotRoomPropertyGrid) -> void:
+	show_room_properties_processing(properties)
+	if not _room_properties_processing:
+		return
+	stage_label.text = "Analyzing cardinal connections"
+	message_label.text = "Examining boundaries between occupied neighboring rooms. The current map is unchanged."
+	cell_progress_label.text = "Preparing shared-boundary observations..."
+	current_progress_detail_label.text = "Preparing cardinal connections"
+
+
+## Finishes the cardinal-only pass without claiming all room properties are complete.
+func show_cardinal_connections_complete(properties: ScreenshotRoomPropertyGrid) -> void:
+	if properties == null or properties != _room_properties \
+			or not properties.has_complete_cardinal_connections():
+		return
+	_processing = false
+	_room_properties_processing = false
+	_set_completed_stages(3)
+	stage_label.text = "Cardinal connection analysis finished"
+	var present: int = 0
+	var absent: int = 0
+	var uncertain: int = 0
+	for connection in properties.get_cardinal_connections():
+		match connection.state:
+			ScreenshotRoomPropertyResult.State.PRESENT:
+				present += 1
+			ScreenshotRoomPropertyResult.State.ABSENT:
+				absent += 1
+			ScreenshotRoomPropertyResult.State.UNCERTAIN:
+				uncertain += 1
+	message_label.text = (
+		"Cardinal boundaries: %d connected, %d separated, %d uncertain. "
+		+ "Diagonal connections and barricades have not been analyzed. "
+		+ "No changes were made to the map."
+	) % [present, absent, uncertain]
+	cell_progress_label.text = "%d occupied-room boundaries examined" % (present + absent + uncertain)
+	user_preview_overlay.clear_active_cell()
+	reconstructed_preview.clear_active_cell()
+	cell_inspection_toggle.visible = true
+	diagnostics_toggle.disabled = false
+	current_progress_detail_label.text = "Cardinal connection pass complete"
+	current_progress_bar.indeterminate = false
+	current_progress_bar.min_value = 0.0
+	current_progress_bar.max_value = 1.0
+	current_progress_bar.value = 1.0
+	close_button.text = "Close"
+	close_button.disabled = false
+	continue_button.disabled = true
+	review_bounds_button.disabled = true
 	_queue_scroll_area_update()
 
 

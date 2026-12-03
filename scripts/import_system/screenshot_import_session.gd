@@ -23,6 +23,7 @@ enum Stage {
 	CLOSED,
 	ANALYZING_ROOM_PROPERTIES,
 	ROOM_PROPERTIES_READY,
+	CARDINAL_CONNECTIONS_READY,
 }
 
 
@@ -196,7 +197,8 @@ func get_accepted_bounds_selection() -> ScreenshotBoundsSelection:
 func get_effective_bounds() -> ScreenshotEffectiveBounds:
 	if (stage != Stage.AWAITING_BOUNDS and stage != Stage.ANALYZING_OCCUPANCY \
 			and stage != Stage.OCCUPANCY_READY and stage != Stage.ANALYZING_ROOM_PROPERTIES \
-			and stage != Stage.ROOM_PROPERTIES_READY) or grid_result == null:
+			and stage != Stage.ROOM_PROPERTIES_READY and stage != Stage.CARDINAL_CONNECTIONS_READY) \
+			or grid_result == null:
 		return null
 	
 	if _accepted_selection != null:
@@ -323,6 +325,16 @@ func begin_room_properties_analysis() -> bool:
 			or not _room_properties.matches_cell_grid(_cell_grid):
 		return false
 	_set_stage(Stage.ANALYZING_ROOM_PROPERTIES)
+	return true
+
+
+## Records completion of cardinal boundaries while retaining unmeasured directions.
+func finish_cardinal_connections_analysis() -> bool:
+	if stage != Stage.ANALYZING_ROOM_PROPERTIES or _room_properties == null \
+			or not _room_properties.matches_cell_grid(_cell_grid) \
+			or not _room_properties.has_complete_cardinal_connections():
+		return false
+	_set_stage(Stage.CARDINAL_CONNECTIONS_READY)
 	return true
 
 

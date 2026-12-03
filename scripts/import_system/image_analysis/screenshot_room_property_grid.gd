@@ -168,6 +168,24 @@ func get_connections() -> Array[ScreenshotRoomPropertyResult]:
 	return _connection_list.duplicate()
 
 
+## Returns each occupied-room cardinal boundary once in canonical order.
+func get_cardinal_connections() -> Array[ScreenshotRoomPropertyResult]:
+	var cardinal: Array[ScreenshotRoomPropertyResult] = []
+	for connection in _connection_list:
+		if is_cardinal(connection.direction_from_a):
+			cardinal.append(connection)
+	return cardinal
+
+
+## Reports whether all cardinal pairs have explicit decisions, including uncertainty.
+func has_complete_cardinal_connections() -> bool:
+	for connection in _connection_list:
+		if is_cardinal(connection.direction_from_a) \
+				and connection.state == ScreenshotRoomPropertyResult.State.NOT_ANALYZED:
+			return false
+	return true
+
+
 ## Returns the number of actual decisions, not the number of rendered arrows.
 func get_expected_result_count() -> int:
 	return _connection_list.size() + _barricades.size()

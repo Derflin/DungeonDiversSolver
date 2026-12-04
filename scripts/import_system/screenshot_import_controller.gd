@@ -9,6 +9,10 @@ signal cell_visibility_ready(grid: ScreenshotCellGrid, session_id: int, attempt_
 signal cell_occupancy_ready(grid: ScreenshotCellGrid, session_id: int, attempt_id: int)
 
 
+# Enable diagnostic exports only when investigating directional image recognition.
+const EXPORT_BARRICADE_DIAGNOSTICS: bool = true
+
+
 # Owns the current workflow session, not image-analysis algorithms or map state.
 # Session and attempt identities prevent stale calibration data from being reused.
 var _session: ScreenshotImportSession = null
@@ -731,6 +735,7 @@ func _analyze_barricades(
 	
 	_barricade_task_session = active_session
 	_barricade_task_attempt = attempt_id
+	_barricade_detector.capture_sample_diagnostics = EXPORT_BARRICADE_DIAGNOSTICS
 	screenshot_import_dialog.show_barricades_processing(properties)
 	var succeeded: bool = await _barricade_detector.analyze(
 		active_session.source_image, properties
@@ -755,6 +760,14 @@ func _analyze_barricades(
 		screenshot_import_dialog.show_error("Directional room-property results could not be completed.")
 		_set_input_active(true)
 		return
+	
+	# Export the committed observations without rereading pixels or changing decisions.
+	if EXPORT_BARRICADE_DIAGNOSTICS:
+		var exported: Dictionary = ScreenshotBarricadeDiagnosticExporter.export_reports(
+			properties, active_session.file_name
+		)
+		if exported.is_empty():
+			push_warning("Directional barricade diagnostics could not be exported.")
 	screenshot_import_dialog.show_room_properties_complete(properties)
 
 

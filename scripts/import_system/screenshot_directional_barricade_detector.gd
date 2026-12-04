@@ -27,6 +27,8 @@ const DARK_RGB: Vector3 = Vector3(35.0, 27.0, 25.0)
 const ENTRANCE_RGB: Vector3 = Vector3(53.0, 61.0, 22.0)
 
 
+# Sample-level diagnostics are retained only when explicitly requested by the caller.
+var capture_sample_diagnostics: bool = false
 var _analyzing: bool = false
 var _cancel_requested: bool = false
 var _last_error: String = ""
@@ -88,7 +90,9 @@ func analyze(source: Image, properties: ScreenshotRoomPropertyGrid) -> bool:
 			return _abort()
 		
 		var cell: ScreenshotCellObservation = grid.get_cell(observation.cell_a)
-		var evaluation: Dictionary = evaluate_side(source, cell, observation.direction_from_a)
+		var evaluation: Dictionary = evaluate_side(
+			source, cell, observation.direction_from_a, capture_sample_diagnostics
+		)
 		if not properties.set_barricade_result(
 			observation.cell_a, observation.direction_from_a, evaluation["state"],
 			float(evaluation["confidence"]), evaluation["evidence"]
@@ -120,7 +124,8 @@ func _abort(cancelled: bool = true) -> bool:
 ## Classifies one interior room edge using color-profile continuity and local contrast.
 ## A fully visible but poorly distinguishable edge remains uncertain.
 static func evaluate_side(
-	source: Image, cell: ScreenshotCellObservation, direction: int
+	source: Image, cell: ScreenshotCellObservation, direction: int,
+	capture_diagnostics: bool = false
 ) -> Dictionary:
 	if source == null or source.is_empty() or cell == null:
 		return _uncertain("missing_source_or_room")
@@ -143,6 +148,7 @@ static func evaluate_side(
 	var closest_distances: Array[float] = []
 	var profile_counts: Dictionary = {}
 	var station_matches: Array[bool] = []
+	var station_details: Array[Dictionary] = []
 	var matched_stations: int = 0
 	var current_run: int = 0
 	var longest_run: int = 0
@@ -155,11 +161,29 @@ static func evaluate_side(
 		)
 		floor_lumas.append(_luma(floor_color))
 		var best_match: Dictionary = {"distance": INF, "luma": 0.0, "profile": ""}
+		var candidate_samples: Array[Dictionary] = []
+		var selected_index: int = -1
 		for inset in EDGE_INSET_RATIOS:
 			var pixel: Color = _sample_edge_pixel(source, rect, direction, along, float(inset))
 			var match_result: Dictionary = _nearest_reference(pixel)
+			if capture_diagnostics:
+				var at: Vector2i = _edge_pixel_position(
+					source, rect, direction, along, float(inset)
+				)
+				candidate_samples.append({
+					"inset_ratio": float(inset),
+					"pixel_x": at.x,
+					"pixel_y": at.y,
+					"rgb": _rgb_8(pixel),
+					"distance": float(match_result["distance"]),
+					"profile": str(match_result["profile"]),
+					"luma": float(match_result["luma"]),
+					"matches_threshold": float(match_result["distance"]) <= MAX_RGB_DISTANCE,
+				})
 			if float(match_result["distance"]) < float(best_match["distance"]):
 				best_match = match_result
+				if capture_diagnostics:
+					selected_index = candidate_samples.size() - 1
 		closest_distances.append(float(best_match["distance"]))
 		var is_match: bool = float(best_match["distance"]) <= MAX_RGB_DISTANCE
 		station_matches.append(is_match)
@@ -172,6 +196,25 @@ static func evaluate_side(
 			profile_counts[name] = int(profile_counts.get(name, 0)) + 1
 		else:
 			current_run = 0
+		
+		# Retain the exact source pixels and alternate candidates used in each decision.
+		if capture_diagnostics:
+			var floor_at: Vector2i = _edge_pixel_position(
+				source, rect, direction, along, FLOOR_REFERENCE_RATIO
+			)
+			station_details.append({
+				"station_index": station_details.size(),
+				"along_ratio": along,
+				"floor_pixel_x": floor_at.x,
+				"floor_pixel_y": floor_at.y,
+				"floor_rgb": _rgb_8(floor_color),
+				"floor_luma": _luma(floor_color),
+				"selected_candidate_index": selected_index,
+				"selected_distance": float(best_match["distance"]),
+				"selected_profile": str(best_match["profile"]),
+				"selected_match": is_match,
+				"candidates": candidate_samples,
+			})
 	
 	var floor_luma: float = _median(floor_lumas)
 	var barricade_luma: float = _median(matched_lumas) if not matched_lumas.is_empty() else 0.0
@@ -189,8 +232,10 @@ static func evaluate_side(
 		"median_reference_distance": _median(closest_distances),
 		"profile_counts": profile_counts,
 	}
+	if capture_diagnostics:
+		evidence["station_details"] = station_details
 	
-	# When the room itself is dark, neither a match nor an absence is reliable.
+	# When the room itself is dark, neither a match nor an absence is reliable.able.
 	if floor_luma < MIN_READABLE_FLOOR_LUMA:
 		evidence["reason"] = "dark_room_reference"
 		return _result(ScreenshotRoomPropertyResult.State.UNCERTAIN, 0.0, evidence)
@@ -217,6 +262,14 @@ static func evaluate_side(
 static func _sample_edge_pixel(
 	source: Image, rect: Rect2, direction: int, along: float, inward: float
 ) -> Color:
+	var position: Vector2i = _edge_pixel_position(source, rect, direction, along, inward)
+	return source.get_pixel(position.x, position.y)
+
+
+## Converts proportional edge coordinates to the source pixel used by the detector.
+static func _edge_pixel_position(
+	source: Image, rect: Rect2, direction: int, along: float, inward: float
+) -> Vector2i:
 	var u: float = along
 	var v: float = inward
 	match direction:
@@ -232,7 +285,7 @@ static func _sample_edge_pixel(
 			v = along
 	var px: int = clampi(floori(rect.position.x + rect.size.x * u), 0, source.get_width() - 1)
 	var py: int = clampi(floori(rect.position.y + rect.size.y * v), 0, source.get_height() - 1)
-	return source.get_pixel(px, py)
+	return Vector2i(px, py)
 
 
 ## Finds the nearest supported artwork palette in ordinary RGB space.
@@ -261,6 +314,15 @@ static func _nearest_reference(pixel: Color) -> Dictionary:
 ## Measures perceptual brightness using a standard weighted RGB sum.
 static func _luma(color: Color) -> float:
 	return (0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b) * 255.0
+
+
+## Returns integer RGB channels suitable for JSON and CSV serialization.
+static func _rgb_8(color: Color) -> Array[int]:
+	return [
+		clampi(roundi(color.r * 255.0), 0, 255),
+		clampi(roundi(color.g * 255.0), 0, 255),
+		clampi(roundi(color.b * 255.0), 0, 255),
+	]
 
 
 ## Computes a robust center value without allowing a few decorative pixels to dominate.

@@ -54,6 +54,16 @@ const CHECKED_SURROUNDED_MIN_DISPERSION: float = 95.0
 const CHECKED_SURROUNDED_MIN_SPREAD: float = 95.0
 const CHECKED_SURROUNDED_MAX_BACKGROUND_MATCH: float = 0.75
 
+# A distinctive, framed interior can support occupancy when neighboring
+# shadows or textured floors leave the ordinary edge evidence incomplete.
+const DISTINCT_ROOM_MIN_BORDER_SCORE: float = 0.50
+const DISTINCT_ROOM_MAX_EMPTY_EDGES: int = 1
+const DISTINCT_ROOM_COLOR_MIN_BORDER_SCORE: float = 0.60
+const DISTINCT_ROOM_COLOR_MAX_BACKGROUND_MATCH: float = 0.40
+const DISTINCT_ROOM_TEXTURE_MIN_COLOR_DISTANCE: float = 10.0
+const DISTINCT_ROOM_TEXTURE_MIN_DISPERSION: float = 90.0
+const DISTINCT_ROOM_TEXTURE_MAX_BACKGROUND_MATCH: float = 0.85
+
 
 #region Classification
 
@@ -197,6 +207,7 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 	var gradient: float = float(evidence.get("interior_texture_gradient", 0.0))
 	var dispersion: float = float(evidence.get("interior_color_dispersion", 0.0))
 	var spread: float = float(evidence.get("interior_robust_luma_spread", 0.0))
+	var border_score: float = float(evidence.get("border_score", 0.0))
 	var color_strong: bool = reliable and dist >= STRONG_COLOR_DISTANCE and match_fraction <= 0.60
 	var color_distinct: bool = reliable and (
 		(dist >= DISTINCT_COLOR_DISTANCE and match_fraction <= 0.35)
@@ -263,7 +274,28 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 		keep["reason"] = "suspected_checked_pattern_unresolved"
 		return keep
 	
-	# Require multiple independent structural observations before using
+	# An independently measured rim can support a distinctive interior when
+	# one shared-edge observation is incomplete or misleading. Require a clear
+	# color/divider relationship or exceptionally varied interior artwork.
+	if current == ScreenshotCellObservation.Occupancy.UNCERTAIN \
+			and reliable and suspect_stripe < 0.50 \
+			and empty_edges <= DISTINCT_ROOM_MAX_EMPTY_EDGES \
+			and border_score >= DISTINCT_ROOM_MIN_BORDER_SCORE:
+		var color_with_divider: bool = color_strong \
+				and narrow_edges >= 1 and empty_edges == 0 \
+				and border_score >= DISTINCT_ROOM_COLOR_MIN_BORDER_SCORE \
+				and match_fraction <= DISTINCT_ROOM_COLOR_MAX_BACKGROUND_MATCH
+		var textured_with_rim: bool = texture_distinct \
+				and dist >= DISTINCT_ROOM_TEXTURE_MIN_COLOR_DISTANCE \
+				and dispersion >= DISTINCT_ROOM_TEXTURE_MIN_DISPERSION \
+				and match_fraction <= DISTINCT_ROOM_TEXTURE_MAX_BACKGROUND_MATCH
+		if color_with_divider or textured_with_rim:
+			return _propose(
+				ScreenshotCellObservation.Occupancy.ROOM, 0.72,
+				"distinct_interior_supported_by_room_rim"
+			)
+	
+	# Require multiple independent structural observations before usingg
 	# moderate interior variation to resolve an otherwise ambiguous cell.
 	if current == ScreenshotCellObservation.Occupancy.UNCERTAIN \
 			and suspect_stripe < 0.50 and room_edges == 0 and empty_edges == 0:

@@ -14,8 +14,11 @@ signal cell_occupancy_ready(grid: ScreenshotCellGrid, session_id: int, attempt_i
 # Write read-only occupancy and shared-edge reports after successful analysis.
 const EXPORT_EDGE_DIAGNOSTICS: bool = false
 
+# Export final cardinal classifications and their individual boundary samples.
+const EXPORT_CARDINAL_CONNECTION_DIAGNOSTICS: bool = false
+
 # Retain sample-level evidence and reports for directional barricade analysis.
-const EXPORT_BARRICADE_DIAGNOSTICS: bool = true
+const EXPORT_BARRICADE_DIAGNOSTICS: bool = false
 
 #endregion
 
@@ -620,6 +623,14 @@ func _analyze_cardinal_connections(
 		_set_input_active(true)
 		return
 	screenshot_import_dialog.show_cardinal_connections_complete(properties)
+	
+	# Write the completed pair decisions without modifying their stored evidence.
+	if EXPORT_CARDINAL_CONNECTION_DIAGNOSTICS and not OS.has_feature("web"):
+		var exported: Dictionary = ScreenshotCardinalConnectionDiagnosticExporter.export_reports(
+			properties, active_session.file_name
+		)
+		if exported.is_empty():
+			push_warning("Cardinal connection diagnostics could not be exported.")
 	
 	# Continue with topology-only diagonal inference from finalized cardinal results.
 	await _analyze_diagonal_connections(active_session, attempt_id, grid)

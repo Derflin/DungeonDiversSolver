@@ -246,8 +246,14 @@ static func evaluate_pair(
 			"center_luma": center,
 			"band_luma": band_luma,
 			"band_shift_px": band_shift,
+			"far_a_luma": far_a,
+			"near_a_luma": near_a,
+			"far_b_luma": far_b,
+			"near_b_luma": near_b,
 			"side_a_contrast": side_a_contrast,
 			"side_b_contrast": side_b_contrast,
+			"divider_candidate": divider,
+			"bridge_candidate": bridge,
 		})
 	
 	var evidence: Dictionary = {
@@ -262,6 +268,8 @@ static func evaluate_pair(
 		"shifted_band_slices": shifted_band_slices,
 		"slice_profiles": slice_evidence,
 		"grid_line_px": line,
+		"span_start_px": span_start,
+		"span_end_px": span_end,
 		"cell_span_px": cell_side,
 	}
 	if valid < MIN_VALID_SAMPLES:

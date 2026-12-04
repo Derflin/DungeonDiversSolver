@@ -186,6 +186,19 @@ func get_diagonal_connections() -> Array[ScreenshotRoomPropertyResult]:
 	return diagonals
 
 
+## Returns all room-side barricade observations in stable grid/direction order.
+func get_barricades() -> Array[ScreenshotRoomPropertyResult]:
+	var observations: Array[ScreenshotRoomPropertyResult] = []
+	for cell in _cell_grid.get_cells():
+		if cell.occupancy != ScreenshotCellObservation.Occupancy.ROOM:
+			continue
+		for direction in CARDINAL_DIRECTIONS:
+			var barricade: ScreenshotRoomPropertyResult = get_barricade(cell.map_cell, direction)
+			if barricade != null:
+				observations.append(barricade)
+	return observations
+
+
 ## Reports whether all cardinal pairs have explicit decisions, including uncertainty.
 func has_complete_cardinal_connections() -> bool:
 	for connection in _connection_list:
@@ -200,6 +213,14 @@ func has_complete_diagonal_connections() -> bool:
 	for connection in _connection_list:
 		if not is_cardinal(connection.direction_from_a) \
 				and connection.state == ScreenshotRoomPropertyResult.State.NOT_ANALYZED:
+			return false
+	return true
+
+
+## Reports whether all four sides of every occupied room were evaluated.
+func has_complete_barricades() -> bool:
+	for result in get_barricades():
+		if result.state == ScreenshotRoomPropertyResult.State.NOT_ANALYZED:
 			return false
 	return true
 

@@ -17,12 +17,15 @@ var _occupancy_detector: ScreenshotCellOccupancyDetector = null
 var _shared_edge_analyzer: ScreenshotCellSharedEdgeAnalyzer = null
 var _cardinal_connection_detector: ScreenshotCardinalConnectionDetector = null
 var _diagonal_connection_detector: ScreenshotDiagonalConnectionDetector = null
+var _barricade_detector: ScreenshotDirectionalBarricadeDetector = null
 
 # Worker callbacks are accepted only for the session that started the analysis.
 var _cardinal_task_session: ScreenshotImportSession = null
 var _cardinal_task_attempt: int = -1
 var _diagonal_task_session: ScreenshotImportSession = null
 var _diagonal_task_attempt: int = -1
+var _barricade_task_session: ScreenshotImportSession = null
+var _barricade_task_attempt: int = -1
 
 # Presentation cancellation is independent of the occupancy and edge workers.
 var _final_reveal_running: bool = false
@@ -91,6 +94,13 @@ func _ready() -> void:
 	add_child(_diagonal_connection_detector)
 	_diagonal_connection_detector.progress_changed.connect(_on_diagonal_connection_progress)
 	_diagonal_connection_detector.pair_started.connect(_on_diagonal_connection_started)
+	
+	# Analyze each room's interior cardinal sides after connection inference.
+	_barricade_detector = ScreenshotDirectionalBarricadeDetector.new()
+	_barricade_detector.name = "ScreenshotDirectionalBarricadeDetector"
+	add_child(_barricade_detector)
+	_barricade_detector.progress_changed.connect(_on_barricade_progress)
+	_barricade_detector.room_started.connect(_on_barricade_room_started)
 
 #endregion
 
@@ -140,6 +150,8 @@ func _on_cancel_requested() -> void:
 		_cardinal_connection_detector.request_cancel()
 	elif _diagonal_connection_detector != null and _diagonal_connection_detector.is_analyzing():
 		_diagonal_connection_detector.request_cancel()
+	elif _barricade_detector != null and _barricade_detector.is_analyzing():
+		_barricade_detector.request_cancel()
 	elif _session != null and _session.stage == ScreenshotImportSession.Stage.ANALYZING_ROOM_PROPERTIES:
 		# Discard active property results without modifying the existing map.
 		_session.cancel()
@@ -160,6 +172,8 @@ func _on_dialog_closed() -> void:
 		_cardinal_connection_detector.request_cancel()
 	if _diagonal_connection_detector != null and _diagonal_connection_detector.is_analyzing():
 		_diagonal_connection_detector.request_cancel()
+	if _barricade_detector != null and _barricade_detector.is_analyzing():
+		_barricade_detector.request_cancel()
 	if _session != null:
 		var closed_id: int = _session.session_id
 		_session.close()
@@ -663,9 +677,12 @@ func _analyze_diagonal_connections(
 		_set_input_active(true)
 		return
 	screenshot_import_dialog.show_diagonal_connections_complete(properties)
+	
+	# Continue with the room-side checks after both connection directions are finalized.
+	await _analyze_barricades(active_session, attempt_id, grid)
 
 
-## Checks that a completed cardinal pass belongs to the current import attempt.
+## Checks that a completed cardinal pass belongs to the current import attempt.empt.
 func _is_diagonal_session_valid(active_session: ScreenshotImportSession, attempt_id: int) -> bool:
 	return _session == active_session and active_session.attempt_id == attempt_id \
 		and active_session.stage == ScreenshotImportSession.Stage.CARDINAL_CONNECTIONS_READY
@@ -689,6 +706,82 @@ func _on_diagonal_connection_progress(operation: String, completed: int, total: 
 func _on_diagonal_connection_started(map_cell: Vector2i, _direction: int) -> void:
 	if _diagonal_task_session != null \
 			and _is_diagonal_task_valid(_diagonal_task_session, _diagonal_task_attempt):
+		screenshot_import_dialog.set_active_room_property_cell(map_cell)
+
+#endregion
+
+
+#region Barricades
+
+## Evaluates four independent interior edges per occupied room without changing map data.
+func _analyze_barricades(
+	active_session: ScreenshotImportSession, attempt_id: int,
+	grid: ScreenshotCellGrid
+) -> void:
+	if not _is_barricade_session_valid(active_session, attempt_id) \
+			or _barricade_detector == null or _barricade_detector.is_analyzing():
+		return
+	var properties: ScreenshotRoomPropertyGrid = active_session.get_room_property_grid()
+	if properties == null or not properties.matches_cell_grid(grid) \
+			or not active_session.begin_barricade_analysis():
+		active_session.fail("Barricade analysis could not be initialized.")
+		screenshot_import_dialog.show_error("Barricade analysis could not be initialized.")
+		_set_input_active(true)
+		return
+	
+	_barricade_task_session = active_session
+	_barricade_task_attempt = attempt_id
+	screenshot_import_dialog.show_barricades_processing(properties)
+	var succeeded: bool = await _barricade_detector.analyze(
+		active_session.source_image, properties
+	)
+	var valid: bool = _is_barricade_task_valid(active_session, attempt_id)
+	_barricade_task_session = null
+	_barricade_task_attempt = -1
+	if not valid:
+		return
+	if not succeeded:
+		var error: String = _barricade_detector.get_last_error()
+		if error == "cancelled":
+			active_session.cancel()
+			screenshot_import_dialog.show_room_properties_cancelled()
+		else:
+			active_session.fail(error)
+			screenshot_import_dialog.show_error(error)
+		_set_input_active(true)
+		return
+	if not active_session.finish_room_properties_analysis():
+		active_session.fail("Directional room-property results could not be completed.")
+		screenshot_import_dialog.show_error("Directional room-property results could not be completed.")
+		_set_input_active(true)
+		return
+	screenshot_import_dialog.show_room_properties_complete(properties)
+
+
+## Validates the completed diagonal checkpoint before starting barricade recognition.
+func _is_barricade_session_valid(active_session: ScreenshotImportSession, attempt_id: int) -> bool:
+	return _session == active_session and active_session.attempt_id == attempt_id \
+		and active_session.stage == ScreenshotImportSession.Stage.DIAGONAL_CONNECTIONS_READY
+
+
+## Rejects outdated callbacks after cancellation, closure or a new image attempt.
+func _is_barricade_task_valid(active_session: ScreenshotImportSession, attempt_id: int) -> bool:
+	return _session == active_session and active_session.attempt_id == attempt_id \
+		and _barricade_task_session == active_session and _barricade_task_attempt == attempt_id \
+		and active_session.stage == ScreenshotImportSession.Stage.ANALYZING_ROOM_PROPERTIES
+
+
+## Publishes the evaluated room-side count to the existing current-stage progress bar.
+func _on_barricade_progress(operation: String, completed: int, total: int) -> void:
+	if _barricade_task_session != null \
+			and _is_barricade_task_valid(_barricade_task_session, _barricade_task_attempt):
+		_barricade_task_session.report_operation(operation, completed, total, total <= 0)
+
+
+## Highlights the room whose interior edge is currently being inspected.
+func _on_barricade_room_started(map_cell: Vector2i, _direction: int) -> void:
+	if _barricade_task_session != null \
+			and _is_barricade_task_valid(_barricade_task_session, _barricade_task_attempt):
 		screenshot_import_dialog.set_active_room_property_cell(map_cell)
 
 #endregion

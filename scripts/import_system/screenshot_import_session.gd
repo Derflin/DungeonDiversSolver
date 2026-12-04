@@ -361,6 +361,17 @@ func finish_diagonal_connections_analysis() -> bool:
 	return true
 
 
+## Continues room-property analysis using the finalized connection observations.
+func begin_barricade_analysis() -> bool:
+	if stage != Stage.DIAGONAL_CONNECTIONS_READY or _room_properties == null \
+			or not _room_properties.matches_cell_grid(_cell_grid) \
+			or not _room_properties.has_complete_cardinal_connections() \
+			or not _room_properties.has_complete_diagonal_connections():
+		return false
+	_set_stage(Stage.ANALYZING_ROOM_PROPERTIES)
+	return true
+
+
 ## Finishes only when every expected direction was evaluated or marked uncertain.
 func finish_room_properties_analysis() -> bool:
 	if stage != Stage.ANALYZING_ROOM_PROPERTIES or _room_properties == null \

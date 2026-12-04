@@ -442,6 +442,17 @@ func show_diagonal_connections_complete(properties: ScreenshotRoomPropertyGrid) 
 	_queue_scroll_area_update()
 
 
+## Starts directional barricade checks with the existing property-result previews.
+func show_barricades_processing(properties: ScreenshotRoomPropertyGrid) -> void:
+	show_room_properties_processing(properties)
+	if not _room_properties_processing:
+		return
+	stage_label.text = "Analyzing barricades"
+	message_label.text = "Checking interior room edges for directional barricades. The current map is unchanged."
+	cell_progress_label.text = "Preparing directional edge observations..."
+	current_progress_detail_label.text = "Preparing barricade recognition"
+
+
 ## Shows which room is being evaluated, without inventing property values.
 func set_active_room_property_cell(map_cell: Vector2i) -> void:
 	if not _processing or _room_properties == null:
@@ -459,7 +470,21 @@ func show_room_properties_complete(properties: ScreenshotRoomPropertyGrid) -> vo
 	_room_properties_processing = false
 	_set_completed_stages(4)
 	stage_label.text = "Room-property analysis finished"
-	message_label.text = "Directional room observations are ready for review. No map changes were made."
+	var present: int = 0
+	var absent: int = 0
+	var uncertain: int = 0
+	for barricade in properties.get_barricades():
+		match barricade.state:
+			ScreenshotRoomPropertyResult.State.PRESENT:
+				present += 1
+			ScreenshotRoomPropertyResult.State.ABSENT:
+				absent += 1
+			ScreenshotRoomPropertyResult.State.UNCERTAIN:
+				uncertain += 1
+	message_label.text = (
+		"Barricade sides: %d detected, %d absent, %d uncertain. "
+		+ "Cardinal and diagonal connections are also ready. No map changes were made."
+	) % [present, absent, uncertain]
 	cell_progress_label.text = "%d directional observations evaluated" % properties.get_expected_result_count()
 	user_preview_overlay.clear_active_cell()
 	reconstructed_preview.clear_active_cell()

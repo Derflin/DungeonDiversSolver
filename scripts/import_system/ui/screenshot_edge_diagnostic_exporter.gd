@@ -2,9 +2,9 @@ class_name ScreenshotEdgeDiagnosticExporter
 extends RefCounted
 
 
-# Temporary, read-only bulk diagnostics for Milestone 3A.5A. Neither pixel
-# measurements nor occupancy decisions are recalculated by this exporter.
-# Files are written into the Godot project's user:// directory on desktop.
+# Read-only reports for completed occupancy and shared-edge observations.
+# Pixel measurements and cell classifications are never recalculated here.
+const OUTPUT_DIRECTORY: String = "user://import_diagnostics/edges"
 
 
 #region Export
@@ -15,18 +15,23 @@ static func export_reports(grid: ScreenshotCellGrid, screenshot_name: String) ->
 	if grid == null or not grid.is_complete() or not grid.has_complete_shared_edges():
 		push_warning("Shared-edge export requires a completed cell and edge analysis.")
 		return {}
+	if OS.has_feature("web"):
+		push_warning("Automatic shared-edge diagnostic files are supported on desktop builds only.")
+		return {}
 	
-	# Avoid collisions between different screenshots and attempts in one session.
-	var safe_name: String = screenshot_name.get_file().get_basename()
-	for invalid_char in [" ", ".", "/", "\\", ":", "*", "?", "\"", "<", ">", "|"]:
-		safe_name = safe_name.replace(invalid_char, "_")
-	if safe_name.is_empty():
-		safe_name = "screenshot"
-	var prefix: String = "edge_debug_%s_s%d_a%d" % [
-		safe_name, grid.session_id, grid.attempt_id
+	var output_directory: String = ProjectSettings.globalize_path(OUTPUT_DIRECTORY)
+	if DirAccess.make_dir_recursive_absolute(output_directory) != OK:
+		push_warning("Cannot create shared-edge diagnostic folder: %s" % output_directory)
+		return {}
+	
+	# Identify every export by source image, attempt and wall-clock timestamp.
+	var safe_name: String = _safe_file_stem(screenshot_name)
+	var stamp: String = Time.get_datetime_string_from_system().replace(":", "-")
+	var prefix: String = "%s_s%d_a%d_%s_%d" % [
+		safe_name, grid.session_id, grid.attempt_id, stamp, Time.get_ticks_msec()
 	]
-	var edge_path: String = "user://%s_edges.csv" % prefix
-	var cell_path: String = "user://%s_cells.txt" % prefix
+	var edge_path: String = "%s/%s_edges.csv" % [OUTPUT_DIRECTORY, prefix]
+	var cell_path: String = "%s/%s_cells.txt" % [OUTPUT_DIRECTORY, prefix]
 	
 	var edge_file: FileAccess = FileAccess.open(edge_path, FileAccess.WRITE)
 	if edge_file == null:
@@ -86,6 +91,8 @@ static func export_reports(grid: ScreenshotCellGrid, screenshot_name: String) ->
 	
 	var cell_file: FileAccess = FileAccess.open(cell_path, FileAccess.WRITE)
 	if cell_file == null:
+		# Do not leave a misleading half-complete report pair on disk.
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(edge_path))
 		push_warning("Could not write per-cell diagnostic report: %s" % cell_path)
 		return {}
 	cell_file.store_line("Screenshot: %s" % screenshot_name)
@@ -114,6 +121,14 @@ static func export_reports(grid: ScreenshotCellGrid, screenshot_name: String) ->
 
 
 #region Labels
+
+## Replaces path-sensitive characters while preserving a recognizable source name.
+static func _safe_file_stem(source_name: String) -> String:
+	var stem: String = source_name.get_file().get_basename()
+	for character in [" ", ".", "/", "\\", ":", "*", "?", "\"", "<", ">", "|"]:
+		stem = stem.replace(character, "_")
+	return stem if not stem.is_empty() else "screenshot"
+
 
 ## Converts provisional occupancy results to stable machine-readable names.
 static func _occupancy_name(cell: ScreenshotCellObservation) -> String:

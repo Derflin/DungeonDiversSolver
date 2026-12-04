@@ -9,8 +9,15 @@ signal cell_visibility_ready(grid: ScreenshotCellGrid, session_id: int, attempt_
 signal cell_occupancy_ready(grid: ScreenshotCellGrid, session_id: int, attempt_id: int)
 
 
-# Enable diagnostic exports only when investigating directional image recognition.
+#region Diagnostic Configuration
+
+# Write read-only occupancy and shared-edge reports after successful analysis.
+const EXPORT_EDGE_DIAGNOSTICS: bool = false
+
+# Retain sample-level evidence and reports for directional barricade analysis.
 const EXPORT_BARRICADE_DIAGNOSTICS: bool = true
+
+#endregion
 
 
 # Owns the current workflow session, not image-analysis algorithms or map state.
@@ -472,6 +479,15 @@ func _on_continue_requested() -> void:
 		return
 	
 	screenshot_import_dialog.show_occupancy_complete(grid)
+	
+	# Export the committed cell and shared-edge observations only when requested.
+	if EXPORT_EDGE_DIAGNOSTICS and not OS.has_feature("web"):
+		var exported: Dictionary = ScreenshotEdgeDiagnosticExporter.export_reports(
+			grid, active_session.file_name
+		)
+		if exported.is_empty():
+			push_warning("Shared-edge diagnostics could not be exported.")
+	
 	cell_occupancy_ready.emit(grid, active_session.session_id, current_attempt)
 	
 	# The directional worker evaluates only canonical occupied-room neighbors.

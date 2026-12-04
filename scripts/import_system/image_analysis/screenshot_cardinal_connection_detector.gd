@@ -16,6 +16,8 @@ const BAND_ALIGNMENT_RATIO: float = 0.045
 const MIN_VALID_SAMPLES: int = 5
 const MIN_AGREEING_SAMPLES: int = 5
 const MIN_UNOPPOSED_DIVIDER_SAMPLES: int = 4
+# A shorter bridge run is acceptable only if it crosses the center without divider evidence.
+const MIN_UNOPPOSED_BRIDGE_SAMPLES: int = 4
 const MIN_FOREGROUND_LUMA: float = 55.0
 const MAX_DIVIDER_LUMA: float = 72.0
 const MIN_DIVIDER_CONTEXT_DROP: float = 10.0
@@ -179,6 +181,9 @@ static func evaluate_pair(
 	var dividers: int = 0
 	var bridges: int = 0
 	var ambiguous: int = 0
+	var current_bridge_run: int = 0
+	var longest_bridge_run: int = 0
+	var center_bridge: bool = false
 	var average_drop: float = 0.0
 	var band_luma_sum: float = 0.0
 	var band_contrast_sum: float = 0.0
@@ -192,6 +197,7 @@ static func evaluate_pair(
 			source, line, along, vertical, far_offset, near_offset, alignment_radius
 		)
 		if not bool(probe.get("available", false)):
+			current_bridge_run = 0
 			continue
 		valid += 1
 		var far_a: float = float(probe["far_a"])
@@ -232,12 +238,18 @@ static func evaluate_pair(
 			# Sustained near-line darkness takes precedence over a bright
 			# center pixel caused by a slightly displaced border.
 			dividers += 1
+			current_bridge_run = 0
 			classification = "divider"
 		elif bridge:
 			bridges += 1
+			current_bridge_run += 1
+			longest_bridge_run = maxi(longest_bridge_run, current_bridge_run)
+			if is_equal_approx(float(fraction), 0.5):
+				center_bridge = true
 			classification = "bridge"
 		else:
 			ambiguous += 1
+			current_bridge_run = 0
 		
 		# Retain a small, source-aligned diagnostic record for local inspection.
 		slice_evidence.append({
@@ -262,6 +274,8 @@ static func evaluate_pair(
 		"divider_slices": dividers,
 		"bridge_slices": bridges,
 		"ambiguous_slices": ambiguous,
+		"longest_bridge_run": longest_bridge_run,
+		"center_bridge": center_bridge,
 		"mean_luma_drop": average_drop / float(valid) if valid > 0 else 0.0,
 		"mean_band_luma": band_luma_sum / float(valid) if valid > 0 else 0.0,
 		"mean_band_contrast": band_contrast_sum / float(valid) if valid > 0 else 0.0,
@@ -287,6 +301,15 @@ static func evaluate_pair(
 			"evidence": evidence}
 	if bridges >= MIN_AGREEING_SAMPLES and dividers <= 1:
 		evidence["reason"] = "consistent_foreground_continuity"
+		return {"state": ScreenshotRoomPropertyResult.State.PRESENT,
+			"confidence": minf(0.95, float(bridges) / float(EDGE_FRACTIONS.size())),
+			"evidence": evidence}
+	
+	# A continuous central join with no divider evidence remains valid even when
+	# decorative pixels make a few outer samples inconclusive.
+	if bridges >= MIN_UNOPPOSED_BRIDGE_SAMPLES and dividers == 0 \
+			and longest_bridge_run >= MIN_UNOPPOSED_BRIDGE_SAMPLES and center_bridge:
+		evidence["reason"] = "unopposed_central_foreground_continuity"
 		return {"state": ScreenshotRoomPropertyResult.State.PRESENT,
 			"confidence": minf(0.95, float(bridges) / float(EDGE_FRACTIONS.size())),
 			"evidence": evidence}

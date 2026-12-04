@@ -111,6 +111,12 @@ func _clear_visuals() -> void:
 		if child_node is Sprite2D:
 			child_node.texture = null
 			child_node.visible = false
+			
+			# Clear any generated barricade extension before rebuilding the connection.
+			var extension_sprite := child_node.get_node_or_null("BarricadeExtension") as Sprite2D
+			if extension_sprite != null:
+				extension_sprite.texture = null
+				extension_sprite.visible = false
 	
 	for child_node: Node in $Content/Barricades.get_children():
 		if child_node is Sprite2D:
@@ -169,18 +175,25 @@ func _refresh_room_content_connections(generate_connection_based_on_neighbour_pi
 			
 			var connection_sprite: Sprite2D = connection_sprites[direction_flag]
 			
-			var generated_texture := RoomConnectionTextureGenerator.generate_for_direction(
+			# Draw room-floor continuity and barricade extension on distinct layers.
+			var connection_layers := RoomConnectionTextureGenerator.generate_layers_for_direction(
 				floor_data,
 				room_instance_data.corridor_type,
 				room_instance_data.barricade_directions_mask,
 				direction_flag,
 			)
 			
-			connection_sprite.texture = generated_texture
+			var floor_texture: Texture2D = connection_layers.get("floor", null)
+			connection_sprite.texture = floor_texture
 			connection_sprite.hframes = 1
 			connection_sprite.vframes = 1
 			connection_sprite.frame = 0
-			connection_sprite.visible = generated_texture != null
+			connection_sprite.visible = floor_texture != null
+			
+			var extension_sprite := _get_connection_barricade_extension_sprite(connection_sprite)
+			var extension_texture: Texture2D = connection_layers.get("barricade_extension", null)
+			extension_sprite.texture = extension_texture
+			extension_sprite.visible = extension_texture != null
 	
 	else:
 		var connections_data = room_instance_data.get_room_connections_visual_data()
@@ -195,6 +208,21 @@ func _refresh_room_content_connections(generate_connection_based_on_neighbour_pi
 				connections_data.frame = frame_index
 			
 				apply_sprite_from_visual_data(connection_sprite, connections_data)
+
+
+## Returns the connection sprite's upper overlay used for barricade-colored pixels.
+## The overlay inherits the connection's position and uses the next drawing layer.
+func _get_connection_barricade_extension_sprite(connection_sprite: Sprite2D) -> Sprite2D:
+	var extension_sprite := connection_sprite.get_node_or_null("BarricadeExtension") as Sprite2D
+	if extension_sprite != null:
+		return extension_sprite
+	
+	extension_sprite = Sprite2D.new()
+	extension_sprite.name = "BarricadeExtension"
+	extension_sprite.centered = connection_sprite.centered
+	extension_sprite.z_index = 1
+	connection_sprite.add_child(extension_sprite)
+	return extension_sprite
 
 
 func _refresh_room_content_barricades() -> void:

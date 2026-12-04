@@ -10,14 +10,16 @@ signal room_started(map_cell: Vector2i, direction: int)
 # Colors represent alternative source-art palettes rather than exact pixel matches.
 const EDGE_FRACTIONS := [0.18, 0.26, 0.34, 0.42, 0.50, 0.58, 0.66, 0.74, 0.82]
 const EDGE_INSET_RATIOS := [0.105, 0.140, 0.175]
-const FLOOR_REFERENCE_RATIO: float = 0.38
+const FLOOR_REFERENCE_RATIOS := [0.32, 0.38, 0.45]
 const MIN_CELL_SIDE_PX: float = 20.0
 const MIN_READABLE_FLOOR_LUMA: float = 52.0
-const MIN_LOCAL_CONTRAST: float = 9.0
+const MAX_BARRICADE_LUMA: float = 65.0
 const MAX_RGB_DISTANCE: float = 36.0
-const MIN_PRESENT_STATIONS: int = 6
+const MIN_PRESENT_STATIONS: int = 8
 const MIN_PRESENT_RUN: int = 4
-const MAX_ABSENT_STATIONS: int = 2
+const MIN_PRESENT_CONTRAST: float = 30.0
+const MIN_POSSIBLE_STATIONS: int = 6
+const MIN_POSSIBLE_CONTRAST: float = 15.0
 
 const STANDARD_RGB: Vector3 = Vector3(48.0, 40.0, 38.0)
 const SECONDARY_RGB: Vector3 = Vector3(35.0, 31.0, 30.0)
@@ -121,8 +123,8 @@ func _abort(cancelled: bool = true) -> bool:
 
 #region Directional Evidence
 
-## Classifies one interior room edge using color-profile continuity and local contrast.
-## A fully visible but poorly distinguishable edge remains uncertain.
+## Classifies one interior room edge using a coherent color strip and room-relative contrast.
+## Directional evidence remains independent of neighboring room-property decisions.
 static func evaluate_side(
 	source: Image, cell: ScreenshotCellObservation, direction: int,
 	capture_diagnostics: bool = false
@@ -143,115 +145,181 @@ static func evaluate_side(
 			or rect.end.y > float(source.get_height()):
 		return _uncertain("invalid_source_rect")
 	
-	var floor_lumas: Array[float] = []
-	var matched_lumas: Array[float] = []
-	var closest_distances: Array[float] = []
-	var profile_counts: Dictionary = {}
-	var station_matches: Array[bool] = []
-	var station_details: Array[Dictionary] = []
-	var matched_stations: int = 0
-	var current_run: int = 0
-	var longest_run: int = 0
+	var inset_match_counts: Array[int] = []
+	var inset_lumas: Array = []
+	var inset_distances: Array = []
+	var inset_profiles: Array = []
+	var inset_matches: Array = []
+	for _index in range(EDGE_INSET_RATIOS.size()):
+		inset_match_counts.append(0)
+		inset_lumas.append([])
+		inset_distances.append([])
+		inset_profiles.append([])
+		inset_matches.append([])
 	
-	# Inspect narrow inward-facing strips and a separate room-interior reference.
+	var floor_lumas: Array = []
+	for _index in range(FLOOR_REFERENCE_RATIOS.size()):
+		floor_lumas.append([])
+	var station_details: Array[Dictionary] = []
+	
+	# Measure all candidate depths at every station before selecting a strip.
+	# Selecting one depth for the entire edge prevents unrelated pixels from combining.
 	for fraction in EDGE_FRACTIONS:
 		var along: float = float(fraction)
-		var floor_color: Color = _sample_edge_pixel(
-			source, rect, direction, along, FLOOR_REFERENCE_RATIO
-		)
-		floor_lumas.append(_luma(floor_color))
-		var best_match: Dictionary = {"distance": INF, "luma": 0.0, "profile": ""}
-		var candidate_samples: Array[Dictionary] = []
-		var selected_index: int = -1
-		for inset in EDGE_INSET_RATIOS:
-			var pixel: Color = _sample_edge_pixel(source, rect, direction, along, float(inset))
+		var floor_samples: Array[Color] = []
+		for reference_index in range(FLOOR_REFERENCE_RATIOS.size()):
+			var floor_color: Color = _sample_edge_pixel(
+				source, rect, direction, along, float(FLOOR_REFERENCE_RATIOS[reference_index])
+			)
+			floor_samples.append(floor_color)
+			floor_lumas[reference_index].append(_luma(floor_color))
+		
+		var candidates: Array[Dictionary] = []
+		for inset_index in range(EDGE_INSET_RATIOS.size()):
+			var inset: float = float(EDGE_INSET_RATIOS[inset_index])
+			var pixel: Color = _sample_edge_pixel(source, rect, direction, along, inset)
 			var match_result: Dictionary = _nearest_reference(pixel)
+			var distance: float = float(match_result["distance"])
+			var matches: bool = distance <= MAX_RGB_DISTANCE
+			inset_lumas[inset_index].append(_luma(pixel))
+			inset_distances[inset_index].append(distance)
+			inset_profiles[inset_index].append(str(match_result["profile"]))
+			inset_matches[inset_index].append(matches)
+			if matches:
+				inset_match_counts[inset_index] += 1
 			if capture_diagnostics:
 				var at: Vector2i = _edge_pixel_position(
-					source, rect, direction, along, float(inset)
+					source, rect, direction, along, inset
 				)
-				candidate_samples.append({
-					"inset_ratio": float(inset),
+				candidates.append({
+					"inset_ratio": inset,
 					"pixel_x": at.x,
 					"pixel_y": at.y,
 					"rgb": _rgb_8(pixel),
-					"distance": float(match_result["distance"]),
+					"distance": distance,
 					"profile": str(match_result["profile"]),
-					"luma": float(match_result["luma"]),
-					"matches_threshold": float(match_result["distance"]) <= MAX_RGB_DISTANCE,
+					"luma": _luma(pixel),
+					"matches_threshold": matches,
 				})
-			if float(match_result["distance"]) < float(best_match["distance"]):
-				best_match = match_result
-				if capture_diagnostics:
-					selected_index = candidate_samples.size() - 1
-		closest_distances.append(float(best_match["distance"]))
-		var is_match: bool = float(best_match["distance"]) <= MAX_RGB_DISTANCE
-		station_matches.append(is_match)
-		if is_match:
-			matched_stations += 1
-			current_run += 1
-			longest_run = maxi(longest_run, current_run)
-			matched_lumas.append(float(best_match["luma"]))
-			var name: String = str(best_match["profile"])
-			profile_counts[name] = int(profile_counts.get(name, 0)) + 1
-		else:
-			current_run = 0
 		
-		# Retain the exact source pixels and alternate candidates used in each decision.
+		# Retain the original reference pixel fields used by the CSV exporter.
 		if capture_diagnostics:
+			var middle_floor_index: int = 1
 			var floor_at: Vector2i = _edge_pixel_position(
-				source, rect, direction, along, FLOOR_REFERENCE_RATIO
+				source, rect, direction, along,
+				float(FLOOR_REFERENCE_RATIOS[middle_floor_index])
+			)
+			var deeper_floor_at: Vector2i = _edge_pixel_position(
+				source, rect, direction, along,
+				float(FLOOR_REFERENCE_RATIOS[2])
 			)
 			station_details.append({
 				"station_index": station_details.size(),
 				"along_ratio": along,
 				"floor_pixel_x": floor_at.x,
 				"floor_pixel_y": floor_at.y,
-				"floor_rgb": _rgb_8(floor_color),
-				"floor_luma": _luma(floor_color),
-				"selected_candidate_index": selected_index,
-				"selected_distance": float(best_match["distance"]),
-				"selected_profile": str(best_match["profile"]),
-				"selected_match": is_match,
-				"candidates": candidate_samples,
+				"floor_rgb": _rgb_8(floor_samples[middle_floor_index]),
+				"floor_luma": _luma(floor_samples[middle_floor_index]),
+				"deeper_floor_pixel_x": deeper_floor_at.x,
+				"deeper_floor_pixel_y": deeper_floor_at.y,
+				"deeper_floor_rgb": _rgb_8(floor_samples[2]),
+				"deeper_floor_luma": _luma(floor_samples[2]),
+				"candidates": candidates,
 			})
 	
-	var floor_luma: float = _median(floor_lumas)
-	var barricade_luma: float = _median(matched_lumas) if not matched_lumas.is_empty() else 0.0
-	var contrast: float = floor_luma - barricade_luma if not matched_lumas.is_empty() else 0.0
+	# Choose a consistent inward offset for all stations instead of selecting
+	# an unrelated nearest-color pixel at each position along the edge.
+	var best_inset_index: int = 0
+	for inset_index in range(1, inset_match_counts.size()):
+		if inset_match_counts[inset_index] > inset_match_counts[best_inset_index]:
+			best_inset_index = inset_index
+	var selected_matches: Array = inset_matches[best_inset_index]
+	var selected_profiles: Array = inset_profiles[best_inset_index]
+	var selected_lumas: Array[float] = []
+	var selected_distances: Array[float] = []
+	var matched_lumas: Array[float] = []
+	var profile_counts: Dictionary = {}
+	var matched_stations: int = inset_match_counts[best_inset_index]
+	var current_run: int = 0
+	var longest_run: int = 0
+	for station_index in range(EDGE_FRACTIONS.size()):
+		var luma: float = float(inset_lumas[best_inset_index][station_index])
+		var distance: float = float(inset_distances[best_inset_index][station_index])
+		var matches: bool = bool(selected_matches[station_index])
+		selected_lumas.append(luma)
+		selected_distances.append(distance)
+		if matches:
+			matched_lumas.append(luma)
+			current_run += 1
+			longest_run = maxi(longest_run, current_run)
+			var profile: String = str(selected_profiles[station_index])
+			profile_counts[profile] = int(profile_counts.get(profile, 0)) + 1
+		else:
+			current_run = 0
+		if capture_diagnostics:
+			var station: Dictionary = station_details[station_index]
+			station["selected_candidate_index"] = best_inset_index
+			station["selected_distance"] = distance
+			station["selected_profile"] = str(selected_profiles[station_index])
+			station["selected_match"] = matches
+	
+	# A single interior reference may land on an icon or a dark texture.
+	# The brightest of several robust interior summaries is used for contrast.
+	var reference_medians: Array[float] = []
+	for reference_index in range(FLOOR_REFERENCE_RATIOS.size()):
+		var reference_lumas: Array[float] = []
+		for value in floor_lumas[reference_index]:
+			reference_lumas.append(float(value))
+		reference_medians.append(_median(reference_lumas))
+	var floor_luma: float = reference_medians[0]
+	for reference_luma in reference_medians:
+		floor_luma = maxf(floor_luma, reference_luma)
+	var strip_luma: float = _median(selected_lumas)
+	var matched_luma: float = _median(matched_lumas) if not matched_lumas.is_empty() else 0.0
+	var contrast: float = floor_luma - strip_luma
+	
 	var evidence: Dictionary = {
-		"reason": "directional_color_and_continuity",
+		"reason": "coherent_directional_strip",
 		"direction": direction,
+		"selected_inset_ratio": float(EDGE_INSET_RATIOS[best_inset_index]),
+		"inset_match_counts": inset_match_counts.duplicate(),
+		"floor_reference_lumas": reference_medians,
 		"floor_luma": floor_luma,
-		"matched_luma": barricade_luma,
+		"sampled_strip_luma": strip_luma,
+		"matched_luma": matched_luma,
 		"floor_contrast": contrast,
 		"matched_stations": matched_stations,
 		"total_stations": EDGE_FRACTIONS.size(),
 		"longest_match_run": longest_run,
-		"station_matches": station_matches,
-		"median_reference_distance": _median(closest_distances),
+		"station_matches": selected_matches.duplicate(),
+		"median_reference_distance": _median(selected_distances),
 		"profile_counts": profile_counts,
 	}
 	if capture_diagnostics:
 		evidence["station_details"] = station_details
 	
-	# When the room itself is dark, neither a match nor an absence is reliable.able.
-	if floor_luma < MIN_READABLE_FLOOR_LUMA:
-		evidence["reason"] = "dark_room_reference"
-		return _result(ScreenshotRoomPropertyResult.State.UNCERTAIN, 0.0, evidence)
+	# A barricade requires a stable, sufficiently dark strip with a visible
+	# difference from the room interior, not merely a few palette matches.
 	if matched_stations >= MIN_PRESENT_STATIONS and longest_run >= MIN_PRESENT_RUN \
-			and contrast >= MIN_LOCAL_CONTRAST:
-		evidence["reason"] = "continuous_barricade_color"
+			and strip_luma <= MAX_BARRICADE_LUMA and contrast >= MIN_PRESENT_CONTRAST:
+		evidence["reason"] = "coherent_barricade_strip"
 		var score: float = float(matched_stations) / float(EDGE_FRACTIONS.size())
 		return _result(ScreenshotRoomPropertyResult.State.PRESENT, score, evidence)
-	if matched_stations <= MAX_ABSENT_STATIONS:
-		evidence["reason"] = "no_consistent_barricade_color"
-		var absence_score: float = 1.0 - float(matched_stations) / float(EDGE_FRACTIONS.size())
-		return _result(ScreenshotRoomPropertyResult.State.ABSENT, absence_score, evidence)
 	
-	# Partial color matches or dark segments without interior contrast are inconclusive.
-	evidence["reason"] = "mixed_or_low_contrast_edge"
-	return _result(ScreenshotRoomPropertyResult.State.UNCERTAIN, 0.0, evidence)
+	# Preserve uncertainty for a partially visible candidate or an interior
+	# too dark to establish reliable absence from the sampled colors.
+	if floor_luma < MIN_READABLE_FLOOR_LUMA:
+		evidence["reason"] = "unreadable_room_interior"
+		return _result(ScreenshotRoomPropertyResult.State.UNCERTAIN, 0.0, evidence)
+	if matched_stations >= MIN_POSSIBLE_STATIONS and strip_luma <= MAX_BARRICADE_LUMA \
+			and contrast >= MIN_POSSIBLE_CONTRAST:
+		evidence["reason"] = "incomplete_barricade_strip"
+		return _result(ScreenshotRoomPropertyResult.State.UNCERTAIN, 0.0, evidence)
+	
+	# Readable edges without a coherent, contrasting barricade strip are empty.
+	evidence["reason"] = "no_coherent_barricade_strip"
+	var absence_score: float = 1.0 - float(matched_stations) / float(EDGE_FRACTIONS.size())
+	return _result(ScreenshotRoomPropertyResult.State.ABSENT, absence_score, evidence)
 
 #endregion
 

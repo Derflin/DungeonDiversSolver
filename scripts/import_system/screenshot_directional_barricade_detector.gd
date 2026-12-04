@@ -20,7 +20,10 @@ const MIN_PRESENT_RUN: int = 4
 const MIN_PRESENT_CONTRAST: float = 30.0
 const MIN_POSSIBLE_STATIONS: int = 6
 const MIN_POSSIBLE_CONTRAST: float = 15.0
-
+# Exact source-art strips can remain readable when interior icons obscure floor samples.
+const MAX_EXACT_PALETTE_DISTANCE: float = 0.5
+const MIN_EXACT_REFERENCE_CONTRAST: float = 40.0
+const MIN_EXACT_BRIGHT_REFERENCE_STATIONS: int = 3
 const STANDARD_RGB: Vector3 = Vector3(48.0, 40.0, 38.0)
 const SECONDARY_RGB: Vector3 = Vector3(35.0, 31.0, 30.0)
 const WARM_RGB: Vector3 = Vector3(52.0, 42.0, 30.0)
@@ -306,11 +309,40 @@ static func evaluate_side(
 		var score: float = float(matched_stations) / float(EDGE_FRACTIONS.size())
 		return _result(ScreenshotRoomPropertyResult.State.PRESENT, score, evidence)
 	
-	# Preserve uncertainty for a partially visible candidate or an interior
-	# too dark to establish reliable absence from the sampled colors.
+	# A dark median interior is not sufficient to reject an uninterrupted,
+	# pixel-exact strip when several independent interior stations are brighter.
+	# Ordinary palette matches still require the normal floor-contrast checks.
 	if floor_luma < MIN_READABLE_FLOOR_LUMA:
+		var exact_palette_stations: int = 0
+		for distance in selected_distances:
+			if distance <= MAX_EXACT_PALETTE_DISTANCE:
+				exact_palette_stations += 1
+		
+		var brighter_reference_stations: int = 0
+		for station_index in range(EDGE_FRACTIONS.size()):
+			for reference_index in range(FLOOR_REFERENCE_RATIOS.size()):
+				var reference_luma: float = float(
+					floor_lumas[reference_index][station_index]
+				)
+				if reference_luma - strip_luma >= MIN_EXACT_REFERENCE_CONTRAST:
+					brighter_reference_stations += 1
+					break
+		
+		evidence["exact_palette_stations"] = exact_palette_stations
+		evidence["brighter_reference_stations"] = brighter_reference_stations
+		if matched_stations == EDGE_FRACTIONS.size() \
+				and longest_run == EDGE_FRACTIONS.size() \
+				and exact_palette_stations == EDGE_FRACTIONS.size() \
+				and int(profile_counts.get("standard_game_or_solver", 0)) == EDGE_FRACTIONS.size() \
+				and brighter_reference_stations >= MIN_EXACT_BRIGHT_REFERENCE_STATIONS \
+				and strip_luma <= MAX_BARRICADE_LUMA:
+			evidence["reason"] = "exact_palette_strip_with_obscured_reference"
+			return _result(ScreenshotRoomPropertyResult.State.PRESENT, 1.0, evidence)
+		
+		# When the exact-strip exception is not supported, retain uncertainty.
 		evidence["reason"] = "unreadable_room_interior"
 		return _result(ScreenshotRoomPropertyResult.State.UNCERTAIN, 0.0, evidence)
+	
 	if matched_stations >= MIN_POSSIBLE_STATIONS and strip_luma <= MAX_BARRICADE_LUMA \
 			and contrast >= MIN_POSSIBLE_CONTRAST:
 		evidence["reason"] = "incomplete_barricade_strip"

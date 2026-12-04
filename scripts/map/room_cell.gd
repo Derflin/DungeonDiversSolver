@@ -29,6 +29,9 @@ extends Node2D
 
 @export var room_coords: Vector2i = Vector2i(-1, -1)
 
+# Shared connections are rendered by the map instead of the room-local sprites.
+@export var use_shared_connection_rendering: bool = false
+
 
 var refresh_room_seed: int
 var background_last_frame: int = -1
@@ -158,6 +161,10 @@ func _refresh_room_content_background() -> void:
 
 
 func _refresh_room_content_connections(generate_connection_based_on_neighbour_pixels: bool = true) -> void:
+	# Leave the boundary graphics to their common map-level renderer.
+	if use_shared_connection_rendering:
+		return
+	
 	if generate_connection_based_on_neighbour_pixels:
 		if room_instance_data == null:
 			return

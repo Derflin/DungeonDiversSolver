@@ -26,7 +26,7 @@ static func compose_group(members: Array, room_connections: Dictionary, room_cel
 			return {"error": "Missing RoomCell at %s" % str(room_coords)}
 		
 		var floor_sprite := room_cell.get_node_or_null("Content/Floor") as Sprite2D
-		var floor_image := _extract_floor_frame(floor_sprite)
+		var floor_image := _extract_15px_frame(floor_sprite)
 		if floor_image == null:
 			return {"error": "Unsupported floor at %s" % str(room_coords)}
 		
@@ -115,14 +115,64 @@ static func compose_images(floor_pieces: Array[Dictionary], connection_pieces: A
 		"rect": Rect2i(lower, image_size),
 	}
 
+
+## Builds a transparent barricade layer over [param floor_rect], using only actual enabled
+## barricades in [param members]. Both images share exactly the same origin and dimensions
+## in [param render_parent]'s coordinate system. Does not generate synthetic barricades.
+static func compose_barricade_image(members: Array, room_cells: Dictionary, render_parent: Node2D, floor_rect: Rect2i) -> Dictionary:
+	if floor_rect.size.x <= 0 or floor_rect.size.y <= 0:
+		return {"error": "Invalid floor composite rectangle"}
+	
+	var overlay := Image.create_empty(floor_rect.size.x, floor_rect.size.y, false, Image.FORMAT_RGBA8)
+	overlay.fill(Color.TRANSPARENT)
+	
+	# Follow the RoomCell scene's barricade-child order for overlapping corner artwork.
+	var directions := [
+		RoomInstanceData.BarricadeDirectionFlags.UP,
+		RoomInstanceData.BarricadeDirectionFlags.RIGHT,
+		RoomInstanceData.BarricadeDirectionFlags.DOWN,
+		RoomInstanceData.BarricadeDirectionFlags.LEFT,
+	]
+	for coords_variant in members:
+		var room_coords: Vector2i = coords_variant
+		var room_cell: RoomCell = room_cells.get(room_coords, null)
+		if not is_instance_valid(room_cell) or room_cell.room_instance_data == null:
+			return {"error": "Missing room data at %s" % str(room_coords)}
+		
+		var room_data: RoomInstanceData = room_cell.room_instance_data
+		for direction in directions:
+			if not room_data.has_barricade(direction):
+				continue
+			
+			# Read the selected frame from the same sprite RoomCell would otherwise draw.
+			var barricade_sprite: Sprite2D = room_cell.barricade_sprites.get(direction, null)
+			var barricade_image := _extract_15px_frame(barricade_sprite)
+			if barricade_image == null:
+				return {"error": "Unsupported barricade at %s, direction %s" % [str(room_coords), str(direction)]}
+			var piece := _make_sprite_piece(barricade_sprite, barricade_image, render_parent)
+			if piece.is_empty():
+				return {"error": "Non-pixel-aligned barricade at %s" % str(room_coords)}
+			
+			# Refuse to clip any barricade; let RoomCell display the original sprites instead.
+			var piece_origin: Vector2i = piece["origin"]
+			var local_origin := piece_origin - floor_rect.position
+			if (local_origin.x < 0 or local_origin.y < 0
+				or local_origin.x + barricade_image.get_width() > floor_rect.size.x
+				or local_origin.y + barricade_image.get_height() > floor_rect.size.y):
+				return {"error": "Barricade outside composite rectangle at %s" % str(room_coords)}
+			
+			overlay.blend_rect(barricade_image, Rect2i(Vector2i.ZERO, barricade_image.get_size()), local_origin)
+	
+	return {"image": overlay}
+
 #endregion
 
 
 #region Sprite Image Helpers
 
-## Reads the currently selected 15x15 floor frame from [param sprite], even when that
-## sprite is hidden because a previous group composite is currently displaying it.
-static func _extract_floor_frame(sprite: Sprite2D) -> Image:
+## Extracts the active 15x15 frame of [param sprite], whether a dedicated texture or
+## a fallback spritesheet frame is used. Visibility does not affect source pixels.
+static func _extract_15px_frame(sprite: Sprite2D) -> Image:
 	if not _is_plain_sprite(sprite) or sprite.texture == null:
 		return null
 	if sprite.hframes <= 0 or sprite.vframes <= 0:

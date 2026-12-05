@@ -36,7 +36,7 @@ extends Node2D
 var refresh_room_seed: int
 var background_last_frame: int = -1
 var icon_last_frame: int = -1
-var _static_floor_composited: bool = false
+var _static_visuals_composited: bool = false
 
 
 @onready var connection_sprites: Dictionary = {
@@ -100,25 +100,31 @@ func refresh_visuals() -> void:
 		
 	_refresh_room_shadow()
 	_refresh_room_content()
-	_apply_static_floor_visibility()
+	_apply_static_visual_visibility()
 
 
-## Sets whether the connected-group renderer owns this room's static floor image.
-## [param enabled] only changes the local floor's visibility, never its underlying data,
-## shadow, background, icon, barricades, or their animation state.
-func set_static_floor_composited(enabled: bool) -> void:
-	if _static_floor_composited == enabled:
+## Assigns floor and barricade drawing to the external renderer when [param enabled]
+## is true. RoomCell retains its data, shadows, animated background, and icon.
+func set_static_visuals_composited(enabled: bool) -> void:
+	if _static_visuals_composited == enabled:
 		return
-	_static_floor_composited = enabled
-	_apply_static_floor_visibility()
+	
+	_static_visuals_composited = enabled
+	_apply_static_visual_visibility()
 
 
-## Reapplies the composite ownership flag after refresh_visuals() rebuilds the floor.
-func _apply_static_floor_visibility() -> void:
+## Reapplies presentation ownership after refresh_visuals() updates source textures.
+## Source barricade sprites remain populated so a composite can be rebuilt or restored.
+func _apply_static_visual_visibility() -> void:
 	if not is_node_ready():
 		return
+	
+	# Hide the locally drawn floor without clearing the floor image used by the manager.
 	var floor_sprite := $Content/Floor as Sprite2D
-	floor_sprite.visible = floor_sprite.texture != null and not _static_floor_composited
+	floor_sprite.visible = floor_sprite.texture != null and not _static_visuals_composited
+	
+	# Keep all four barricade textures ready, but draw none when a composite owns them.
+	$Content/Barricades.visible = not _static_visuals_composited
 
 
 func _clear_visuals() -> void:

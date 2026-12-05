@@ -9,7 +9,6 @@
 [ext_resource type="Script" uid="uid://cnk4s0xdrol85" path="res://scripts/map/connected_rooms.gd" id="5_5kqrg"]
 [ext_resource type="Script" uid="uid://tbq78tpwq" path="res://scripts/map/shared_room_connection_layer.gd" id="5_b56r7"]
 [ext_resource type="Texture2D" uid="uid://g3krt8efxnw4" path="res://assets/icons/cursor/DungeonSolvers-RoomCursor-All.png" id="5_ilqgx"]
-[ext_resource type="Script" uid="uid://dqhhtr15dl473" path="res://scripts/map/floor_connection_composite_experiment.gd" id="6_23gn1"]
 [ext_resource type="Texture2D" uid="uid://c7rltc1fvjp6u" path="res://assets/icons/cursor/RoomSelectionCursor.png" id="6_tt585"]
 [ext_resource type="Script" uid="uid://b74gmnio5bhjr" path="res://scripts/map/room_editor_menu.gd" id="7_s1iqf"]
 [ext_resource type="Script" uid="uid://dpc6vyk00y26p" path="res://scripts/map/room_editor_container.gd" id="7_v1ud3"]
@@ -117,10 +116,6 @@ script = ExtResource("5_5kqrg")
 [node name="SharedConnections" type="Node2D" parent="GridSpace" unique_id=1775943981]
 z_index = 10
 script = ExtResource("5_b56r7")
-
-[node name="FloorCompositeExperiment" type="Node2D" parent="GridSpace" unique_id=3389942]
-z_index = 10
-script = ExtResource("6_23gn1")
 
 [node name="GridInteractionOverlay" type="Node2D" parent="GridSpace" unique_id=1846869119]
 z_index = 100

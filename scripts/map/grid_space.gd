@@ -10,11 +10,6 @@ const _room_cell_scene: PackedScene = preload("res://scenes/map/room_cell.tscn")
 # Keep a direct switch for comparing shared connection rendering with the room-local renderer.
 const USE_SHARED_CONNECTION_RENDERING: bool = true
 
-# Enable an isolated comparison of one floor pair against the existing shared renderer.
-const ENABLE_FLOOR_COMPOSITE_EXPERIMENT: bool = false
-const COMPOSITE_TEST_FIRST_COORDS: Vector2i = Vector2i(10, 6)
-const COMPOSITE_TEST_SECOND_COORDS: Vector2i = Vector2i(11, 6)
-
 # Enable connected-group floor composites to be used for multiple rooms connected together to fix issue with rasterization of different connected textures/sprites not being set and processed the same.
 const USE_CONNECTED_ROOM_COMPOSITES: bool = true
 
@@ -27,7 +22,6 @@ var _initializing_room_cells: bool = false
 @onready var rooms_container: Node2D = $Rooms
 @onready var connected_rooms: ConnectedRooms = $ConnectedRooms
 @onready var shared_connections: SharedRoomConnectionLayer = $SharedConnections
-@onready var floor_composite_experiment: FloorConnectionCompositeExperiment = $FloorCompositeExperiment
 @onready var grid_interaction_overlay: Node2D = $GridInteractionOverlay
 @onready var map_solver_results_container: Node2D = $MapSolverResultsContainer
 
@@ -38,7 +32,6 @@ func _ready() -> void:
 	
 	if USE_SHARED_CONNECTION_RENDERING:
 		shared_connections.refresh_all(room_cells)
-	_refresh_floor_composite_experiment()
 	
 	if USE_SHARED_CONNECTION_RENDERING and USE_CONNECTED_ROOM_COMPOSITES:
 		connected_rooms.set_compositing_enabled(true, room_cells, shared_connections)
@@ -71,25 +64,12 @@ func update_all_room_cells_positions() -> void:
 	
 	if USE_SHARED_CONNECTION_RENDERING:
 		shared_connections.refresh_all(room_cells)
-	_refresh_floor_composite_experiment()
 	_refresh_connected_room_composites()
 
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		_update_hovered_map_cursor()
-	
-	# Toggle the experimental floor composite before GUI controls consume the shortcut.
-	if ENABLE_FLOOR_COMPOSITE_EXPERIMENT and USE_SHARED_CONNECTION_RENDERING and OS.is_debug_build() and event is InputEventKey:
-		var compare_event := event as InputEventKey
-		if compare_event.pressed and not compare_event.echo and compare_event.keycode == KEY_F3:
-			get_viewport().set_input_as_handled()
-			
-			if floor_composite_experiment.has_composite():
-				floor_composite_experiment.toggle_composite()
-				print("Floor pair composite enabled: ", floor_composite_experiment.is_composite_active())
-			else:
-				push_warning("The selected room pair has no valid floor composite.")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -206,8 +186,6 @@ func create_room_cell(room_coords: Vector2i, room_instance_data: RoomInstanceDat
 	connected_rooms.register_room_cell(room_cell_instance)
 	_refresh_shared_connections_near(room_coords)
 	_refresh_connected_room_composites(room_coords)
-	if room_coords == COMPOSITE_TEST_FIRST_COORDS or room_coords == COMPOSITE_TEST_SECOND_COORDS:
-		_refresh_floor_composite_experiment()
 
 
 ## Deletes room cell instance for the provided [param room_coords] coordinates.
@@ -223,8 +201,6 @@ func delete_room_cell(room_coords: Vector2i) -> void:
 	room_cell.queue_free()
 	_refresh_shared_connections_near(room_coords)
 	_refresh_connected_room_composites(room_coords)
-	if room_coords == COMPOSITE_TEST_FIRST_COORDS or room_coords == COMPOSITE_TEST_SECOND_COORDS:
-		_refresh_floor_composite_experiment()
 
 
 ## Updates room cell instance visuals for the provided [param room_coords] coordinates.
@@ -239,8 +215,6 @@ func update_room_cell(room_coords: Vector2i) -> void:
 	connected_rooms.notify_room_cell_updated(room_coords)
 	_refresh_shared_connections_near(room_coords)
 	_refresh_connected_room_composites(room_coords)
-	if room_coords == COMPOSITE_TEST_FIRST_COORDS or room_coords == COMPOSITE_TEST_SECOND_COORDS:
-		_refresh_floor_composite_experiment()
 
 
 ## Checks if the room cell exists for the provided [param room_coords] coordinates.
@@ -271,19 +245,6 @@ func _refresh_connected_room_composites(changed_room_coords: Variant = null) -> 
 	if not USE_CONNECTED_ROOM_COMPOSITES or not USE_SHARED_CONNECTION_RENDERING or _initializing_room_cells:
 		return
 	connected_rooms.sync_composites(room_cells, shared_connections, changed_room_coords)
-
-
-## Updates the selected composite only when room or shared-connection visuals change.
-func _refresh_floor_composite_experiment() -> void:
-	if not ENABLE_FLOOR_COMPOSITE_EXPERIMENT or not USE_SHARED_CONNECTION_RENDERING or _initializing_room_cells:
-		return
-	
-	floor_composite_experiment.refresh_pair(
-		COMPOSITE_TEST_FIRST_COORDS,
-		COMPOSITE_TEST_SECOND_COORDS,
-		room_cells,
-		shared_connections,
-	)
 
 
 func get_room_center_from_coords(coords: Vector2i) -> Vector2:

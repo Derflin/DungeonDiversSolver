@@ -12,10 +12,9 @@ extends RefCounted
 ## the currently generated [param connection_layer] sprites. All coordinates are expressed
 ## in the local coordinate space of [param render_parent]. Returns an error dictionary if
 ## the group cannot be composed without moving or resizing the original pixels.
-static func compose_group(members: Array, room_connections: Dictionary, room_cells: Dictionary, connection_layer: SharedRoomConnectionLayer, render_parent: Node2D) -> Dictionary:
+static func compose_group(members: Array, room_connections: Dictionary, room_cells: Dictionary, render_parent: Node2D) -> Dictionary:
 	var floor_pieces: Array[Dictionary] = []
 	var connection_pieces: Array[Dictionary] = []
-	var used_connections: Array[Sprite2D] = []
 	var visited_connections: Dictionary = {}
 	
 	# Require every group member to have one supported, unmodified 15-pixel floor frame.
@@ -35,40 +34,33 @@ static func compose_group(members: Array, room_connections: Dictionary, room_cel
 			return {"error": "Non-pixel-aligned floor at %s" % str(room_coords)}
 		floor_pieces.append(floor_piece)
 	
-	# Include every active directional graphic, including links leading into empty cells.
+	# Include shared and dangling connections directly, without intermediate Sprite2D nodes.
 	# Each shared boundary appears once even when both endpoint rooms reference it.
 	for coords_variant in members:
 		var room_coords: Vector2i = coords_variant
 		for target_variant in room_connections.get(room_coords, []):
 			var target_coords: Vector2i = target_variant
-			var connection_sprite := connection_layer.get_connection_sprite(room_coords, target_coords)
-			if not is_instance_valid(connection_sprite) or connection_sprite.texture == null:
-				continue
-			
-			var sprite_id := connection_sprite.get_instance_id()
-			if visited_connections.has(sprite_id):
-				continue
-			visited_connections[sprite_id] = true
-			
-			if not _is_plain_sprite(connection_sprite):
-				return {"error": "Unsupported connection sprite at %s" % str(room_coords)}
-			var connection_image := connection_sprite.texture.get_image()
-			if connection_image == null:
-				return {"error": "Could not read connection image at %s" % str(room_coords)}
-			connection_image.convert(Image.FORMAT_RGBA8)
-			var connection_piece := _make_sprite_piece(connection_sprite, connection_image, render_parent)
+			var connection_piece: Dictionary = RoomConnectionImageProvider.make_connection_piece(
+				room_coords,
+				target_coords,
+				room_cells,
+				render_parent,
+			)
+			if connection_piece.has("error"):
+				return connection_piece
 			if connection_piece.is_empty():
-				return {"error": "Non-pixel-aligned connection at %s" % str(room_coords)}
+				continue
+			var piece_key: String = connection_piece["key"]
+			if visited_connections.has(piece_key):
+				continue
+			visited_connections[piece_key] = true
 			connection_pieces.append(connection_piece)
-			used_connections.append(connection_sprite)
 	
-	# The old pair experiment drew connection artwork first and floors above it.
-	# Preserve that tested overlap rule, including for three-way and diagonal junctions.
+	# Preserve the same overlap ordering as the old shared-sprite implementation.
 	connection_pieces.sort_custom(_piece_name_less)
 	var result := compose_images(floor_pieces, connection_pieces)
 	if result.is_empty():
 		return {"error": "Could not assemble group pixels"}
-	result["used_connections"] = used_connections
 	return result
 
 

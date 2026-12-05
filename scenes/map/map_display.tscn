@@ -7,7 +7,6 @@
 [ext_resource type="Script" uid="uid://b58j6wyehrxbb" path="res://scripts/map/grid_interaction_overlay.gd" id="4_ilqgx"]
 [ext_resource type="Shader" uid="uid://ccd3pj0xk2lpi" path="res://shaders/map/grid_aa_compat.gdshader" id="4_nm57m"]
 [ext_resource type="Script" uid="uid://cnk4s0xdrol85" path="res://scripts/map/room_static_renderer.gd" id="5_5kqrg"]
-[ext_resource type="Script" uid="uid://tbq78tpwq" path="res://scripts/map/shared_room_connection_layer.gd" id="5_b56r7"]
 [ext_resource type="Texture2D" uid="uid://c7rltc1fvjp6u" path="res://assets/icons/cursor/RoomSelectionCursor.png" id="6_tt585"]
 [ext_resource type="Script" uid="uid://b74gmnio5bhjr" path="res://scripts/map/room_editor_menu.gd" id="7_s1iqf"]
 [ext_resource type="Script" uid="uid://dpc6vyk00y26p" path="res://scripts/map/room_editor_container.gd" id="7_v1ud3"]
@@ -113,10 +112,6 @@ web_shader = ExtResource("4_nm57m")
 [node name="RoomStaticRenderer" type="Node2D" parent="GridSpace" unique_id=1862646427]
 z_index = 5
 script = ExtResource("5_5kqrg")
-
-[node name="SharedConnections" type="Node2D" parent="GridSpace" unique_id=1775943981]
-z_index = 10
-script = ExtResource("5_b56r7")
 
 [node name="GridInteractionOverlay" type="Node2D" parent="GridSpace" unique_id=1846869119]
 z_index = 100

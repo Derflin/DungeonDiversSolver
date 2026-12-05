@@ -218,16 +218,19 @@ func get_debug_summary() -> String:
 
 #region Static Artwork
 
-## Switches composite rendering for [param room_cells] on or off. The state dictionary
-## and [param connection_layer] are preserved, so disabling restores the old rendering.
-func set_compositing_enabled(enabled: bool, room_cells: Dictionary, connection_layer: SharedRoomConnectionLayer) -> void:
+## Switches static composite ownership for [param room_cells] on or off.
+## Failed groups use the RoomCell-local connection fallback, without a shared sprite layer.
+func set_compositing_enabled(enabled: bool, room_cells: Dictionary) -> void:
 	if _compositing_enabled == enabled:
+		# A disabled renderer still needs to assign fallback connection visibility.
+		if not enabled:
+			_apply_visual_ownership(room_cells)
 		return
 	_compositing_enabled = enabled
 	if enabled:
-		sync_composites(room_cells, connection_layer)
+		sync_composites(room_cells)
 	else:
-		_apply_visual_ownership(room_cells, connection_layer)
+		_apply_visual_ownership(room_cells)
 
 
 ## Returns whether static floor and barricade artwork is handled by composites.
@@ -246,11 +249,12 @@ func get_composite_texture(group_root: Vector2i) -> Texture2D:
 	return sprite.texture if is_instance_valid(sprite) else null
 
 
-## Rebuilds changed static composites from [param room_cells] and [param connection_layer].
+## Rebuilds changed static composites from [param room_cells] and room connection data.
 ## [param changed_room_coords] may be omitted for a complete refresh after grid repositioning.
 ## Connected group membership remains independent from standalone barricaded rooms.
-func sync_composites(room_cells: Dictionary, connection_layer: SharedRoomConnectionLayer, changed_room_coords: Variant = null) -> void:
+func sync_composites(room_cells: Dictionary, changed_room_coords: Variant = null) -> void:
 	if not _compositing_enabled:
+		_apply_visual_ownership(room_cells)
 		return
 	
 	# Calculate presentation targets without adding standalone rooms to the connection index.
@@ -279,7 +283,6 @@ func sync_composites(room_cells: Dictionary, connection_layer: SharedRoomConnect
 			members,
 			room_connections,
 			room_cells,
-			connection_layer,
 			self,
 		)
 		if floor_result.has("error"):
@@ -329,7 +332,7 @@ func sync_composites(room_cells: Dictionary, connection_layer: SharedRoomConnect
 		barricade_sprite.visible = true
 		_composited_members[group_root] = members.duplicate()
 	
-	_apply_visual_ownership(room_cells, connection_layer)
+	_apply_visual_ownership(room_cells)
 
 
 ## Constructs the render targets from existing connected groups plus rooms whose
@@ -373,23 +376,10 @@ func _remove_composite(group_root: Vector2i) -> void:
 			sprite.queue_free()
 
 
-## Assigns floor and barricade display to either matching composites or RoomCell.
-## Also hides any [param connection_layer] sprites already included in a valid image.
-func _apply_visual_ownership(room_cells: Dictionary, connection_layer: SharedRoomConnectionLayer) -> void:
-	var hidden_connection_ids: Dictionary = {}
-	
-	# Mark connection graphics represented by committed composite textures.
-	if _compositing_enabled:
-		for group_root in _group_sprites:
-			for coords_variant in _composited_members.get(group_root, []):
-				var room_coords: Vector2i = coords_variant
-				for target_variant in room_connections.get(room_coords, []):
-					var target_coords: Vector2i = target_variant
-					var connection_sprite := connection_layer.get_connection_sprite(room_coords, target_coords)
-					if is_instance_valid(connection_sprite):
-						hidden_connection_ids[connection_sprite.get_instance_id()] = true
-	
-	# Rooms without connections may be indexed by their own coordinates when barricaded.
+## Assigns static artwork to a valid composite or to its original RoomCell visuals.
+## Rooms not covered by a valid composite regain their local connection artwork.
+func _apply_visual_ownership(room_cells: Dictionary) -> void:
+	# The graph remains unchanged; only the ownership of the currently displayed pixels moves.
 	for room_coords in room_cells:
 		var room_cell: RoomCell = room_cells[room_coords]
 		if not is_instance_valid(room_cell):
@@ -402,17 +392,14 @@ func _apply_visual_ownership(room_cells: Dictionary, connection_layer: SharedRoo
 			and _composited_members.get(group_root, []).has(room_coords)
 		)
 		room_cell.set_static_visuals_composited(external_artwork)
+		var needs_local_connections: bool = (
+			not external_artwork
+			and room_cell.room_instance_data != null
+			and room_cell.room_instance_data.connection_directions_mask != RoomInstanceData.ConnectionDirectionFlags.NONE
+		)
+		room_cell.set_connection_fallback_enabled(needs_local_connections)
 	
-	# Keep legacy connection sprites available for groups that could not be composed.
-	for connection_sprite_variant in connection_layer.connection_sprites.values():
-		var connection_sprite := connection_sprite_variant as Sprite2D
-		if is_instance_valid(connection_sprite):
-			connection_sprite.visible = (
-				connection_sprite.texture != null
-				and not hidden_connection_ids.has(connection_sprite.get_instance_id())
-			)
-	
-	# Both layers must share the same visibility state.
+	# Both generated layers share the same visibility and remain cached between updates.
 	for group_root in _group_sprites:
 		var floor_sprite: Sprite2D = _group_sprites[group_root]
 		var barricade_sprite: Sprite2D = _barricade_sprites.get(group_root, null)

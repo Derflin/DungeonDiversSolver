@@ -29,9 +29,9 @@ extends Node2D
 
 @export var room_coords: Vector2i = Vector2i(-1, -1)
 
-# Shared connections are rendered by the map instead of the room-local sprites.
-@export var use_shared_connection_rendering: bool = false
 
+# Only groups without a valid static composite draw their connections locally.
+var _connection_fallback_enabled: bool = false
 
 var refresh_room_seed: int
 var background_last_frame: int = -1
@@ -113,6 +113,38 @@ func set_static_visuals_composited(enabled: bool) -> void:
 	_apply_static_visual_visibility()
 
 
+## Enables the room-local directional connection sprites only for a group without a
+## valid static composite. [param enabled] does not change the stored connection flags.
+## Other room visuals and animation seeds are deliberately left untouched.
+func set_connection_fallback_enabled(enabled: bool) -> void:
+	if _connection_fallback_enabled == enabled:
+		return
+	
+	_connection_fallback_enabled = enabled
+	if not is_node_ready():
+		return
+	
+	# Recreate connection textures on demand without refreshing animated backgrounds.
+	if enabled:
+		_clear_local_connection_visuals()
+		_refresh_room_content_connections()
+	else:
+		_clear_local_connection_visuals()
+
+
+## Clears local connection textures and barricade continuations without touching floors,
+## room backgrounds, icons, or the authoritative RoomInstanceData connection mask.
+func _clear_local_connection_visuals() -> void:
+	for connection_sprite_variant in connection_sprites.values():
+		var connection_sprite := connection_sprite_variant as Sprite2D
+		connection_sprite.texture = null
+		connection_sprite.visible = false
+		var extension_sprite := connection_sprite.get_node_or_null("BarricadeExtension") as Sprite2D
+		if extension_sprite != null:
+			extension_sprite.texture = null
+			extension_sprite.visible = false
+
+
 ## Reapplies presentation ownership after refresh_visuals() updates source textures.
 ## Source barricade sprites remain populated so a composite can be rebuilt or restored.
 func _apply_static_visual_visibility() -> void:
@@ -187,8 +219,8 @@ func _refresh_room_content_background() -> void:
 
 
 func _refresh_room_content_connections(generate_connection_based_on_neighbour_pixels: bool = true) -> void:
-	# Leave the boundary graphics to their common map-level renderer.
-	if use_shared_connection_rendering:
+	# The permanent compositor owns connections unless the room needs a local fallback.
+	if not _connection_fallback_enabled:
 		return
 	
 	if generate_connection_based_on_neighbour_pixels:

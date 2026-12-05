@@ -17,6 +17,11 @@ var _room_cells: Dictionary[Vector2i, RoomCell] = {}
 var _batch_depth: int = 0
 var _groups_dirty: bool = false
 
+# Cached composite sprites are presentation-only; RoomInstanceData owns connection state.
+var _group_sprites: Dictionary[Vector2i, Sprite2D] = {}
+var _composited_members: Dictionary[Vector2i, Array] = {}
+var _compositing_enabled: bool = false
+
 
 #region Room Registration
 
@@ -205,5 +210,139 @@ func get_debug_summary() -> String:
 	for root in roots:
 		entries.append("%s: %s" % [str(root), str(connected_groups[root])])
 	return "Indexed rooms: %d | Groups: %d\n%s" % [room_connections.size(), connected_groups.size(), "\n".join(entries)]
+
+#endregion
+
+
+#region Connected Group Artwork
+
+## Switches composite rendering for [param room_cells] on or off. The state dictionary
+## and [param connection_layer] are preserved, so disabling restores the old rendering.
+func set_compositing_enabled(enabled: bool, room_cells: Dictionary, connection_layer: SharedRoomConnectionLayer) -> void:
+	if _compositing_enabled == enabled:
+		return
+	_compositing_enabled = enabled
+	if enabled:
+		sync_composites(room_cells, connection_layer)
+	else:
+		_apply_visual_ownership(room_cells, connection_layer)
+
+
+## Returns whether the connected-group artwork is currently replacing room-local floors.
+func is_compositing_enabled() -> bool:
+	return _compositing_enabled
+
+
+## Returns how many group sprites have a valid combined native-resolution texture.
+func get_composite_count() -> int:
+	return _group_sprites.size()
+
+
+## Retrieves an existing group texture for offline inspection or optional diagnostics.
+func get_composite_texture(group_root: Vector2i) -> Texture2D:
+	var sprite: Sprite2D = _group_sprites.get(group_root, null)
+	return sprite.texture if is_instance_valid(sprite) else null
+
+
+## Rebuilds changed groups from [param room_cells] and [param connection_layer].
+## When [param changed_room_coords] is supplied, unchanged unrelated groups keep their
+## existing images. Without it, every group is regenerated once (e.g. after a map resize).
+func sync_composites(room_cells: Dictionary, connection_layer: SharedRoomConnectionLayer, changed_room_coords: Variant = null) -> void:
+	if not _compositing_enabled:
+		return
+	
+	# Remove composites for groups that disappeared or moved to a different root key.
+	for previous_root in _group_sprites.keys():
+		if connected_groups.has(previous_root):
+			continue
+		_remove_composite(previous_root)
+	
+	# Rebuild only groups whose membership or actual static pixels might have changed.
+	var roots: Array = connected_groups.keys()
+	roots.sort_custom(_coordinates_less)
+	for root_variant in roots:
+		var group_root: Vector2i = root_variant
+		var members: Array = connected_groups[group_root]
+		var was_composited := _group_sprites.has(group_root)
+		var membership_changed: bool = not was_composited or _composited_members.get(group_root, []) != members
+		var edited_member := changed_room_coords != null and members.has(changed_room_coords)
+		if changed_room_coords != null and not membership_changed and not edited_member:
+			continue
+		
+		# Compose before changing sprite visibility. Failure restores the legacy graphics.
+		var composed := ConnectedRoomGroupCompositor.compose_group(
+			members,
+			room_connections,
+			room_cells,
+			connection_layer,
+			self,
+		)
+		if composed.has("error"):
+			_remove_composite(group_root)
+			push_warning("ConnectedRooms composite fallback for %s: %s" % [str(group_root), str(composed["error"])])
+			continue
+		
+		var group_sprite: Sprite2D = _group_sprites.get(group_root, null)
+		if not is_instance_valid(group_sprite):
+			group_sprite = Sprite2D.new()
+			group_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			add_child(group_sprite)
+			group_sprite.name = "ConnectedGroup_%d_%d" % [group_root.x, group_root.y]
+			_group_sprites[group_root] = group_sprite
+		group_sprite.texture = ImageTexture.create_from_image(composed["image"])
+		group_sprite.position = composed["position"]
+		group_sprite.visible = true
+		_composited_members[group_root] = members.duplicate()
+	
+	_apply_visual_ownership(room_cells, connection_layer)
+
+
+## Removes an old group sprite and its cached membership without modifying room data.
+func _remove_composite(group_root: Vector2i) -> void:
+	var sprite: Sprite2D = _group_sprites.get(group_root, null)
+	_group_sprites.erase(group_root)
+	_composited_members.erase(group_root)
+	if is_instance_valid(sprite):
+		sprite.visible = false
+		sprite.queue_free()
+
+
+## Ensures every [param room_cells] floor and [param connection_layer] boundary is
+## displayed exactly once: either by a valid group composite or by the baseline sprites.
+func _apply_visual_ownership(room_cells: Dictionary, connection_layer: SharedRoomConnectionLayer) -> void:
+	var hidden_connection_ids: Dictionary = {}
+	
+	# Determine all boundaries represented by active composites, including dangling links.
+	if _compositing_enabled:
+		for group_root in _group_sprites:
+			for coords_variant in _composited_members[group_root]:
+				var room_coords: Vector2i = coords_variant
+				for target_variant in room_connections.get(room_coords, []):
+					var target_coords: Vector2i = target_variant
+					var connection_sprite := connection_layer.get_connection_sprite(room_coords, target_coords)
+					if is_instance_valid(connection_sprite):
+						hidden_connection_ids[connection_sprite.get_instance_id()] = true
+	
+	# RoomCell retains its floor data and all dynamic visuals; only the floor display changes.
+	for room_coords in room_cells:
+		var room_cell: RoomCell = room_cells[room_coords]
+		if not is_instance_valid(room_cell):
+			continue
+		var group_root: Vector2i = room_to_group.get(room_coords, Vector2i(-1, -1))
+		var external_floor := _compositing_enabled and _group_sprites.has(group_root)
+		room_cell.set_static_floor_composited(external_floor)
+	
+	# The old connection layer remains available as a reversible fallback and image source.
+	for connection_sprite_variant in connection_layer.connection_sprites.values():
+		var connection_sprite := connection_sprite_variant as Sprite2D
+		if is_instance_valid(connection_sprite):
+			connection_sprite.visible = (
+				connection_sprite.texture != null
+				and not hidden_connection_ids.has(connection_sprite.get_instance_id())
+			)
+	
+	for group_sprite in _group_sprites.values():
+		if is_instance_valid(group_sprite):
+			group_sprite.visible = _compositing_enabled
 
 #endregion

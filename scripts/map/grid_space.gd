@@ -10,13 +10,13 @@ const _room_cell_scene: PackedScene = preload("res://scenes/map/room_cell.tscn")
 # Keep a direct switch for comparing shared connection rendering with the room-local renderer.
 const USE_SHARED_CONNECTION_RENDERING: bool = true
 
-# Enable an on-demand native pixel coverage report for debugging shared connections.
-const EXPORT_SHARED_CONNECTION_COVERAGE_DIAGNOSTICS: bool = false
-
 # Enable an isolated comparison of one floor pair against the existing shared renderer.
-const ENABLE_FLOOR_COMPOSITE_EXPERIMENT: bool = true
+const ENABLE_FLOOR_COMPOSITE_EXPERIMENT: bool = false
 const COMPOSITE_TEST_FIRST_COORDS: Vector2i = Vector2i(10, 6)
 const COMPOSITE_TEST_SECOND_COORDS: Vector2i = Vector2i(11, 6)
+
+# Enable connected-group floor composites to be used for multiple rooms connected together to fix issue with rasterization of different connected textures/sprites not being set and processed the same.
+const USE_CONNECTED_ROOM_COMPOSITES: bool = true
 
 
 var room_cells: Dictionary[Vector2i, RoomCell] = {}
@@ -35,9 +35,13 @@ var _initializing_room_cells: bool = false
 func _ready() -> void:
 	shared_connections.visible = USE_SHARED_CONNECTION_RENDERING
 	_initialize_room_cells()
+	
 	if USE_SHARED_CONNECTION_RENDERING:
 		shared_connections.refresh_all(room_cells)
 	_refresh_floor_composite_experiment()
+	
+	if USE_SHARED_CONNECTION_RENDERING and USE_CONNECTED_ROOM_COMPOSITES:
+		connected_rooms.set_compositing_enabled(true, room_cells, shared_connections)
 
 
 func _initialize_room_cells() -> void:
@@ -68,6 +72,7 @@ func update_all_room_cells_positions() -> void:
 	if USE_SHARED_CONNECTION_RENDERING:
 		shared_connections.refresh_all(room_cells)
 	_refresh_floor_composite_experiment()
+	_refresh_connected_room_composites()
 
 
 func _input(event: InputEvent) -> void:
@@ -88,14 +93,6 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	# Capture shared connection geometry at the current camera position on demand.
-	if EXPORT_SHARED_CONNECTION_COVERAGE_DIAGNOSTICS and OS.is_debug_build() and event is InputEventKey:
-		var key_event := event as InputEventKey
-		if key_event.pressed and not key_event.echo and key_event.keycode == KEY_F9:
-			get_viewport().set_input_as_handled()
-			_capture_shared_connection_diagnostics()
-			return
-	
 	if event.is_action_pressed("map_select"):
 		handle_input_map_select()
 		get_viewport().set_input_as_handled()
@@ -208,6 +205,7 @@ func create_room_cell(room_coords: Vector2i, room_instance_data: RoomInstanceDat
 	append_room(room_cell_instance)
 	connected_rooms.register_room_cell(room_cell_instance)
 	_refresh_shared_connections_near(room_coords)
+	_refresh_connected_room_composites(room_coords)
 	if room_coords == COMPOSITE_TEST_FIRST_COORDS or room_coords == COMPOSITE_TEST_SECOND_COORDS:
 		_refresh_floor_composite_experiment()
 
@@ -224,6 +222,7 @@ func delete_room_cell(room_coords: Vector2i) -> void:
 	room_cells.erase(room_coords)
 	room_cell.queue_free()
 	_refresh_shared_connections_near(room_coords)
+	_refresh_connected_room_composites(room_coords)
 	if room_coords == COMPOSITE_TEST_FIRST_COORDS or room_coords == COMPOSITE_TEST_SECOND_COORDS:
 		_refresh_floor_composite_experiment()
 
@@ -239,6 +238,7 @@ func update_room_cell(room_coords: Vector2i) -> void:
 	room_cell.refresh_visuals()
 	connected_rooms.notify_room_cell_updated(room_coords)
 	_refresh_shared_connections_near(room_coords)
+	_refresh_connected_room_composites(room_coords)
 	if room_coords == COMPOSITE_TEST_FIRST_COORDS or room_coords == COMPOSITE_TEST_SECOND_COORDS:
 		_refresh_floor_composite_experiment()
 
@@ -263,6 +263,14 @@ func _refresh_shared_connections_near(room_coords: Vector2i) -> void:
 		return
 	
 	shared_connections.refresh_near(room_coords, room_cells)
+
+
+## Rebuilds the changed room's composite after the shared boundary visuals are up to date.
+## [param changed_room_coords] is omitted only after wholesale grid repositioning.
+func _refresh_connected_room_composites(changed_room_coords: Variant = null) -> void:
+	if not USE_CONNECTED_ROOM_COMPOSITES or not USE_SHARED_CONNECTION_RENDERING or _initializing_room_cells:
+		return
+	connected_rooms.sync_composites(room_cells, shared_connections, changed_room_coords)
 
 
 ## Updates the selected composite only when room or shared-connection visuals change.
@@ -326,22 +334,6 @@ func get_coords_at_local_position(local_position: Vector2) -> Vector2i:
 		floori(local_position.x / (GameSettings.map_grid_room_size.x + grid_lines.GRID_LINE_WIDTH)),
 		floori(local_position.y / (GameSettings.map_grid_room_size.y + grid_lines.GRID_LINE_WIDTH)),
 	)
-
-
-## Captures a matching viewport image and native connection coverage after drawing finishes.
-func _capture_shared_connection_diagnostics() -> void:
-	await RenderingServer.frame_post_draw
-	if not is_inside_tree() or not USE_SHARED_CONNECTION_RENDERING:
-		return
-	
-	var image := get_viewport().get_texture().get_image()
-	var result := SharedConnectionCoverageDiagnostic.export_snapshot(room_cells, shared_connections, image)
-	if result.has("error"):
-		push_warning(str(result["error"]))
-		return
-	
-	print("Connection coverage diagnostics: ", result["paths"])
-	print("Native missing core samples: ", result["missing_core_samples"], " across ", result["cardinal_pairs"], " cardinal connections")
 
 
 func _clear_map_cursor() -> void:

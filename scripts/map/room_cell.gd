@@ -36,6 +36,7 @@ extends Node2D
 var refresh_room_seed: int
 var background_last_frame: int = -1
 var icon_last_frame: int = -1
+var _static_floor_composited: bool = false
 
 
 @onready var connection_sprites: Dictionary = {
@@ -68,24 +69,24 @@ func _ready() -> void:
 		
 	_connect_room_instance_data()
 	refresh_visuals()
-	
-	
+
+
 func _connect_room_instance_data() -> void:
 	if room_instance_data == null:
 		return
 	
 	if not room_instance_data.changed.is_connected(refresh_visuals):
 		room_instance_data.changed.connect(refresh_visuals)
-		
-		
+
+
 func _disconnect_room_instance_data() -> void:
 	if room_instance_data == null:
 		return
 		
 	if room_instance_data.changed.is_connected(refresh_visuals):
 		room_instance_data.changed.disconnect(refresh_visuals)
-		
-		
+
+
 func refresh_visuals() -> void:
 	if not is_node_ready():
 		return
@@ -99,8 +100,27 @@ func refresh_visuals() -> void:
 		
 	_refresh_room_shadow()
 	_refresh_room_content()
-	
-	
+	_apply_static_floor_visibility()
+
+
+## Sets whether the connected-group renderer owns this room's static floor image.
+## [param enabled] only changes the local floor's visibility, never its underlying data,
+## shadow, background, icon, barricades, or their animation state.
+func set_static_floor_composited(enabled: bool) -> void:
+	if _static_floor_composited == enabled:
+		return
+	_static_floor_composited = enabled
+	_apply_static_floor_visibility()
+
+
+## Reapplies the composite ownership flag after refresh_visuals() rebuilds the floor.
+func _apply_static_floor_visibility() -> void:
+	if not is_node_ready():
+		return
+	var floor_sprite := $Content/Floor as Sprite2D
+	floor_sprite.visible = floor_sprite.texture != null and not _static_floor_composited
+
+
 func _clear_visuals() -> void:
 	$Shadow.visible = false
 	
@@ -128,8 +148,8 @@ func _clear_visuals() -> void:
 			
 	$Content/Icon.texture = null
 	$Content/Icon.visible = false
-	
-	
+
+
 func _refresh_room_shadow() -> void:
 	$Shadow.visible = true
 	
@@ -299,7 +319,7 @@ func _draw_editor_guide() -> void:
 		Color(0.3, 0.7, 1.0, 0.35), 
 		1.0 
 	)
-	
+
 
 func apply_sprite_from_visual_data(sprite: Sprite2D, visual_data: ResolvedVisualData) -> void:
 	if visual_data is ResolvedTextureVisualData:
@@ -317,8 +337,8 @@ func apply_sprite_from_visual_data(sprite: Sprite2D, visual_data: ResolvedVisual
 			var related_timer = $Timers/VariationAnimationTimer
 			if related_timer.is_stopped():
 				related_timer.start(visual_data.animation_timer_interval)
-	
-	
+
+
 func apply_sprite_frame(sprite: Sprite2D, sprite_frames: SpriteFrames, animation_name: StringName, frame_index: int) -> void:
 	if sprite_frames == null:
 		sprite.texture = null

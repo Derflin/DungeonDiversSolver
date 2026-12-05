@@ -111,6 +111,7 @@ web_shader = ExtResource("4_nm57m")
 [node name="Rooms" type="Node2D" parent="GridSpace" unique_id=439474740]
 
 [node name="ConnectedRooms" type="Node2D" parent="GridSpace" unique_id=1862646427]
+z_index = 5
 script = ExtResource("5_5kqrg")
 
 [node name="SharedConnections" type="Node2D" parent="GridSpace" unique_id=1775943981]

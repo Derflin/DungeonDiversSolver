@@ -10,8 +10,8 @@ const _room_cell_scene: PackedScene = preload("res://scenes/map/room_cell.tscn")
 # Keep a direct switch for comparing shared connection rendering with the room-local renderer.
 const USE_SHARED_CONNECTION_RENDERING: bool = true
 
-# Enable connected-group floor composites to be used for multiple rooms connected together to fix issue with rasterization of different connected textures/sprites not being set and processed the same.
-const USE_CONNECTED_ROOM_COMPOSITES: bool = true
+# Enable static floor/connection and barricade composites.
+const USE_ROOM_STATIC_COMPOSITES: bool = true
 
 
 var room_cells: Dictionary[Vector2i, RoomCell] = {}
@@ -20,7 +20,7 @@ var _initializing_room_cells: bool = false
 
 @onready var grid_lines: Node2D = $GridBackground/GridLines
 @onready var rooms_container: Node2D = $Rooms
-@onready var connected_rooms: ConnectedRooms = $ConnectedRooms
+@onready var room_static_renderer: RoomStaticRenderer = $RoomStaticRenderer
 @onready var shared_connections: SharedRoomConnectionLayer = $SharedConnections
 @onready var grid_interaction_overlay: Node2D = $GridInteractionOverlay
 @onready var map_solver_results_container: Node2D = $MapSolverResultsContainer
@@ -33,17 +33,17 @@ func _ready() -> void:
 	if USE_SHARED_CONNECTION_RENDERING:
 		shared_connections.refresh_all(room_cells)
 	
-	if USE_SHARED_CONNECTION_RENDERING and USE_CONNECTED_ROOM_COMPOSITES:
-		connected_rooms.set_compositing_enabled(true, room_cells, shared_connections)
+	if USE_SHARED_CONNECTION_RENDERING and USE_ROOM_STATIC_COMPOSITES:
+		room_static_renderer.set_compositing_enabled(true, room_cells, shared_connections)
 
 
 func _initialize_room_cells() -> void:
 	_initializing_room_cells = true
-	connected_rooms.begin_batch()
+	room_static_renderer.begin_batch()
 	var all_room_coords := GameState.map_state.get_all_room_coords()
 	for room_coords in all_room_coords:
 		create_room_cell(room_coords, GameState.map_state.get_room_instance(room_coords))
-	connected_rooms.end_batch()
+	room_static_renderer.end_batch()
 	_initializing_room_cells = false
 
 
@@ -64,7 +64,7 @@ func update_all_room_cells_positions() -> void:
 	
 	if USE_SHARED_CONNECTION_RENDERING:
 		shared_connections.refresh_all(room_cells)
-	_refresh_connected_room_composites()
+	_refresh_room_static_composites()
 
 
 func _input(event: InputEvent) -> void:
@@ -183,9 +183,9 @@ func create_room_cell(room_coords: Vector2i, room_instance_data: RoomInstanceDat
 	# Save the room cell instance inside the room cells dictionary and append it to the room cell container.
 	room_cells[room_coords] = room_cell_instance
 	append_room(room_cell_instance)
-	connected_rooms.register_room_cell(room_cell_instance)
+	room_static_renderer.register_room_cell(room_cell_instance)
 	_refresh_shared_connections_near(room_coords)
-	_refresh_connected_room_composites(room_coords)
+	_refresh_room_static_composites(room_coords)
 
 
 ## Deletes room cell instance for the provided [param room_coords] coordinates.
@@ -196,11 +196,11 @@ func delete_room_cell(room_coords: Vector2i) -> void:
 	
 	# Delete room cell instance.
 	var room_cell = room_cells[room_coords]
-	connected_rooms.unregister_room_cell(room_coords)
+	room_static_renderer.unregister_room_cell(room_coords)
 	room_cells.erase(room_coords)
 	room_cell.queue_free()
 	_refresh_shared_connections_near(room_coords)
-	_refresh_connected_room_composites(room_coords)
+	_refresh_room_static_composites(room_coords)
 
 
 ## Updates room cell instance visuals for the provided [param room_coords] coordinates.
@@ -212,9 +212,9 @@ func update_room_cell(room_coords: Vector2i) -> void:
 	# Refresh visuals for the room cell.
 	var room_cell := room_cells[room_coords]
 	room_cell.refresh_visuals()
-	connected_rooms.notify_room_cell_updated(room_coords)
+	room_static_renderer.notify_room_cell_updated(room_coords)
 	_refresh_shared_connections_near(room_coords)
-	_refresh_connected_room_composites(room_coords)
+	_refresh_room_static_composites(room_coords)
 
 
 ## Checks if the room cell exists for the provided [param room_coords] coordinates.
@@ -239,12 +239,12 @@ func _refresh_shared_connections_near(room_coords: Vector2i) -> void:
 	shared_connections.refresh_near(room_coords, room_cells)
 
 
-## Rebuilds the changed room's composite after the shared boundary visuals are up to date.
+## Refreshes static floor and barricade composites after shared boundaries are updated.
 ## [param changed_room_coords] is omitted only after wholesale grid repositioning.
-func _refresh_connected_room_composites(changed_room_coords: Variant = null) -> void:
-	if not USE_CONNECTED_ROOM_COMPOSITES or not USE_SHARED_CONNECTION_RENDERING or _initializing_room_cells:
+func _refresh_room_static_composites(changed_room_coords: Variant = null) -> void:
+	if not USE_ROOM_STATIC_COMPOSITES or not USE_SHARED_CONNECTION_RENDERING or _initializing_room_cells:
 		return
-	connected_rooms.sync_composites(room_cells, shared_connections, changed_room_coords)
+	room_static_renderer.sync_composites(room_cells, shared_connections, changed_room_coords)
 
 
 func get_room_center_from_coords(coords: Vector2i) -> Vector2:

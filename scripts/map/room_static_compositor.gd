@@ -1,4 +1,4 @@
-class_name ConnectedRoomGroupCompositor
+class_name RoomStaticCompositor
 extends RefCounted
 
 
@@ -6,7 +6,7 @@ extends RefCounted
 # sprites. RoomInstanceData remains authoritative and animated visuals remain in RoomCell.
 
 
-#region Group Composition
+#region Static Composition
 
 ## Builds one complete static image for [param members], using their room-floor frames and
 ## the currently generated [param connection_layer] sprites. All coordinates are expressed

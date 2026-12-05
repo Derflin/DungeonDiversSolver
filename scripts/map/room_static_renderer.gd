@@ -1,4 +1,4 @@
-class_name ConnectedRooms
+class_name RoomStaticRenderer
 extends Node2D
 
 
@@ -35,7 +35,7 @@ func begin_batch() -> void:
 ## Completes a registration batch, rebuilding group membership once if needed.
 func end_batch() -> void:
 	if _batch_depth == 0:
-		push_warning("ConnectedRooms.end_batch() called without begin_batch().")
+		push_warning("RoomStaticRenderer.end_batch() called without begin_batch().")
 		return
 	
 	_batch_depth -= 1
@@ -216,7 +216,7 @@ func get_debug_summary() -> String:
 #endregion
 
 
-#region Connected Group Artwork
+#region Static Artwork
 
 ## Switches composite rendering for [param room_cells] on or off. The state dictionary
 ## and [param connection_layer] are preserved, so disabling restores the old rendering.
@@ -275,7 +275,7 @@ func sync_composites(room_cells: Dictionary, connection_layer: SharedRoomConnect
 			continue
 		
 		# Compose both layers before claiming ownership of any RoomCell artwork.
-		var floor_result: Dictionary = ConnectedRoomGroupCompositor.compose_group(
+		var floor_result: Dictionary = RoomStaticCompositor.compose_group(
 			members,
 			room_connections,
 			room_cells,
@@ -284,10 +284,10 @@ func sync_composites(room_cells: Dictionary, connection_layer: SharedRoomConnect
 		)
 		if floor_result.has("error"):
 			_remove_composite(group_root)
-			push_warning("ConnectedRooms floor fallback for %s: %s" % [str(group_root), str(floor_result["error"])])
+			push_warning("RoomStaticRenderer floor fallback for %s: %s" % [str(group_root), str(floor_result["error"])])
 			continue
 		
-		var barricade_result: Dictionary = ConnectedRoomGroupCompositor.compose_barricade_image(
+		var barricade_result: Dictionary = RoomStaticCompositor.compose_barricade_image(
 			members,
 			room_cells,
 			self,
@@ -295,7 +295,7 @@ func sync_composites(room_cells: Dictionary, connection_layer: SharedRoomConnect
 		)
 		if barricade_result.has("error"):
 			_remove_composite(group_root)
-			push_warning("ConnectedRooms barricade fallback for %s: %s" % [str(group_root), str(barricade_result["error"])])
+			push_warning("RoomStaticRenderer barricade fallback for %s: %s" % [str(group_root), str(barricade_result["error"])])
 			continue
 		
 		# Commit the matching images together so there is no half-composited group.
@@ -304,7 +304,7 @@ func sync_composites(room_cells: Dictionary, connection_layer: SharedRoomConnect
 			floor_sprite = Sprite2D.new()
 			floor_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 			add_child(floor_sprite)
-			floor_sprite.name = "ConnectedGroup_%d_%d" % [group_root.x, group_root.y]
+			floor_sprite.name = "StaticFloor_%d_%d" % [group_root.x, group_root.y]
 			_group_sprites[group_root] = floor_sprite
 		
 		var barricade_sprite: Sprite2D = _barricade_sprites.get(group_root, null)
@@ -315,7 +315,7 @@ func sync_composites(room_cells: Dictionary, connection_layer: SharedRoomConnect
 			barricade_sprite.z_as_relative = false
 			barricade_sprite.z_index = 15
 			add_child(barricade_sprite)
-			barricade_sprite.name = "BarricadesGroup_%d_%d" % [group_root.x, group_root.y]
+			barricade_sprite.name = "StaticBarricades_%d_%d" % [group_root.x, group_root.y]
 			_barricade_sprites[group_root] = barricade_sprite
 		
 		floor_sprite.texture = ImageTexture.create_from_image(floor_result["image"])

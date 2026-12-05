@@ -62,6 +62,13 @@ var barricades_texture_hframes: int = 4
 @export_range(1.0, 128.0, 1.0)
 var barricades_texture_vframes: int = 1
 
+# Dedicated textures for the four barricade directions.
+# Each texture contains one isolated frame, avoiding neighboring-frame sampling.
+@export var barricades_up_texture: Texture2D
+@export var barricades_right_texture: Texture2D
+@export var barricades_down_texture: Texture2D
+@export var barricades_left_texture: Texture2D
+
 
 func get_kind() -> Kind:
 	return kind
@@ -73,6 +80,24 @@ func get_id() -> StringName:
 
 func get_display_name() -> String:
 	return display_name
+
+
+## Returns the individual barricade texture matching [param direction_flag].
+## Returns null when the corridor has no separate texture for that direction.
+func get_barricade_texture_for_direction(direction_flag: RoomInstanceData.BarricadeDirectionFlags) -> Texture2D:
+	# Select the independently stored texture using the requested barricade direction.
+	match direction_flag:
+		RoomInstanceData.BarricadeDirectionFlags.UP:
+			return barricades_up_texture
+		RoomInstanceData.BarricadeDirectionFlags.RIGHT:
+			return barricades_right_texture
+		RoomInstanceData.BarricadeDirectionFlags.DOWN:
+			return barricades_down_texture
+		RoomInstanceData.BarricadeDirectionFlags.LEFT:
+			return barricades_left_texture
+	
+	# Undefined directions cannot resolve to a barricade texture.
+	return null
 
 
 func get_floor_variant_frame_index(seed_value: int) -> int:

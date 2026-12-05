@@ -252,19 +252,34 @@ func _get_connection_barricade_extension_sprite(connection_sprite: Sprite2D) -> 
 	return extension_sprite
 
 
+## Refreshes each enabled barricade sprite from the room corridor's visual resources.
+## Prefer dedicated textures to avoid sampling adjacent spritesheet frames.
 func _refresh_room_content_barricades() -> void:
-	var barricades_data = room_instance_data.get_room_barricades_visual_data()
+	var barricades_data := room_instance_data.get_room_barricades_visual_data() as ResolvedTextureVisualData
 	
 	if barricades_data == null:
 		return
-		
+	
 	for direction_flag: RoomInstanceData.BarricadeDirectionFlags in barricade_sprites:
-		if room_instance_data.has_barricade(direction_flag):
-			var barricade_sprite: Sprite2D = barricade_sprites[direction_flag]
-			var frame_index: int = barricades_data.dictionary_frame_per_direction[direction_flag]
-			barricades_data.frame = frame_index
-			
-			apply_sprite_from_visual_data(barricade_sprite, barricades_data)
+		if not room_instance_data.has_barricade(direction_flag):
+			continue
+		
+		var barricade_sprite: Sprite2D = barricade_sprites[direction_flag]
+		
+		# Use the specific texture assigned to this corridor and direction.
+		var isolated_texture: Texture2D = room_instance_data.corridor_type.get_barricade_texture_for_direction(direction_flag)
+		if isolated_texture != null:
+			barricade_sprite.hframes = 1
+			barricade_sprite.vframes = 1
+			barricade_sprite.frame = 0
+			barricade_sprite.texture = isolated_texture
+			barricade_sprite.visible = true
+			continue
+		
+		# Preserve spritesheet rendering for corridor resources without isolated textures.
+		var frame_index: int = barricades_data.dictionary_frame_per_direction[direction_flag]
+		barricades_data.frame = frame_index
+		apply_sprite_from_visual_data(barricade_sprite, barricades_data)
 
 
 func _refresh_room_content_icon() -> void:

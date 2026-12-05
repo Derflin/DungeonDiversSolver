@@ -25,6 +25,7 @@ var _initializing_room_cells: bool = false
 
 @onready var grid_lines: Node2D = $GridBackground/GridLines
 @onready var rooms_container: Node2D = $Rooms
+@onready var connected_rooms: ConnectedRooms = $ConnectedRooms
 @onready var shared_connections: SharedRoomConnectionLayer = $SharedConnections
 @onready var floor_composite_experiment: FloorConnectionCompositeExperiment = $FloorCompositeExperiment
 @onready var grid_interaction_overlay: Node2D = $GridInteractionOverlay
@@ -41,9 +42,11 @@ func _ready() -> void:
 
 func _initialize_room_cells() -> void:
 	_initializing_room_cells = true
+	connected_rooms.begin_batch()
 	var all_room_coords := GameState.map_state.get_all_room_coords()
 	for room_coords in all_room_coords:
 		create_room_cell(room_coords, GameState.map_state.get_room_instance(room_coords))
+	connected_rooms.end_batch()
 	_initializing_room_cells = false
 
 
@@ -70,13 +73,13 @@ func update_all_room_cells_positions() -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		_update_hovered_map_cursor()
-
+	
 	# Toggle the experimental floor composite before GUI controls consume the shortcut.
 	if ENABLE_FLOOR_COMPOSITE_EXPERIMENT and USE_SHARED_CONNECTION_RENDERING and OS.is_debug_build() and event is InputEventKey:
 		var compare_event := event as InputEventKey
 		if compare_event.pressed and not compare_event.echo and compare_event.keycode == KEY_F3:
 			get_viewport().set_input_as_handled()
-
+			
 			if floor_composite_experiment.has_composite():
 				floor_composite_experiment.toggle_composite()
 				print("Floor pair composite enabled: ", floor_composite_experiment.is_composite_active())
@@ -203,6 +206,7 @@ func create_room_cell(room_coords: Vector2i, room_instance_data: RoomInstanceDat
 	# Save the room cell instance inside the room cells dictionary and append it to the room cell container.
 	room_cells[room_coords] = room_cell_instance
 	append_room(room_cell_instance)
+	connected_rooms.register_room_cell(room_cell_instance)
 	_refresh_shared_connections_near(room_coords)
 	if room_coords == COMPOSITE_TEST_FIRST_COORDS or room_coords == COMPOSITE_TEST_SECOND_COORDS:
 		_refresh_floor_composite_experiment()
@@ -216,6 +220,7 @@ func delete_room_cell(room_coords: Vector2i) -> void:
 	
 	# Delete room cell instance.
 	var room_cell = room_cells[room_coords]
+	connected_rooms.unregister_room_cell(room_coords)
 	room_cells.erase(room_coords)
 	room_cell.queue_free()
 	_refresh_shared_connections_near(room_coords)
@@ -232,6 +237,7 @@ func update_room_cell(room_coords: Vector2i) -> void:
 	# Refresh visuals for the room cell.
 	var room_cell := room_cells[room_coords]
 	room_cell.refresh_visuals()
+	connected_rooms.notify_room_cell_updated(room_coords)
 	_refresh_shared_connections_near(room_coords)
 	if room_coords == COMPOSITE_TEST_FIRST_COORDS or room_coords == COMPOSITE_TEST_SECOND_COORDS:
 		_refresh_floor_composite_experiment()
@@ -249,15 +255,15 @@ func update_room_position(room_cell_instance: RoomCell) -> void:
 
 func append_room(room: RoomCell) -> void:
 	rooms_container.add_child(room)
-	
-	
+
+
 ## Refreshes connection graphics on boundaries neighboring a changed room.
 func _refresh_shared_connections_near(room_coords: Vector2i) -> void:
 	if not USE_SHARED_CONNECTION_RENDERING or _initializing_room_cells:
 		return
 	
 	shared_connections.refresh_near(room_coords, room_cells)
-	
+
 
 ## Updates the selected composite only when room or shared-connection visuals change.
 func _refresh_floor_composite_experiment() -> void:
@@ -270,8 +276,8 @@ func _refresh_floor_composite_experiment() -> void:
 		room_cells,
 		shared_connections,
 	)
-	
-	
+
+
 func get_room_center_from_coords(coords: Vector2i) -> Vector2:
 	return get_room_center(get_room_rect(coords))
 
@@ -375,7 +381,7 @@ func _on_room_editor_container_room_editor_action_delete_triggered() -> void:
 		return
 	
 	GameState.map_state.delete_room(selected_room_cell.room_coords)
-
+	
 	hide_selected_room_cursor()
 
 

@@ -6,6 +6,7 @@
 [ext_resource type="Script" uid="uid://d0a2gab5b665" path="res://scripts/map/map_camera.gd" id="4_1umrj"]
 [ext_resource type="Script" uid="uid://b58j6wyehrxbb" path="res://scripts/map/grid_interaction_overlay.gd" id="4_ilqgx"]
 [ext_resource type="Shader" uid="uid://ccd3pj0xk2lpi" path="res://shaders/map/grid_aa_compat.gdshader" id="4_nm57m"]
+[ext_resource type="Script" uid="uid://cnk4s0xdrol85" path="res://scripts/map/connected_rooms.gd" id="5_5kqrg"]
 [ext_resource type="Script" uid="uid://tbq78tpwq" path="res://scripts/map/shared_room_connection_layer.gd" id="5_b56r7"]
 [ext_resource type="Texture2D" uid="uid://g3krt8efxnw4" path="res://assets/icons/cursor/DungeonSolvers-RoomCursor-All.png" id="5_ilqgx"]
 [ext_resource type="Script" uid="uid://dqhhtr15dl473" path="res://scripts/map/floor_connection_composite_experiment.gd" id="6_23gn1"]
@@ -108,6 +109,9 @@ external_line_color = Color(0.4509804, 0.15294118, 0.17254902, 0.15686275)
 web_shader = ExtResource("4_nm57m")
 
 [node name="Rooms" type="Node2D" parent="GridSpace" unique_id=439474740]
+
+[node name="ConnectedRooms" type="Node2D" parent="GridSpace" unique_id=1862646427]
+script = ExtResource("5_5kqrg")
 
 [node name="SharedConnections" type="Node2D" parent="GridSpace" unique_id=1775943981]
 z_index = 10

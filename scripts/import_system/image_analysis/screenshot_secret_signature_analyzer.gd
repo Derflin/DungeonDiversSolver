@@ -107,6 +107,11 @@ static func _get_shape_masks() -> Dictionary:
 			var color: Color = reference.get_pixel(x, y)
 			if color != outer_color and color != inner_color:
 				continue
+			
+			# Ignore outer corner samples that may overlap room borders or shadows.
+			if color == outer_color and (x == 1 or x == REFERENCE_SIZE - 2) \
+					and (y == 1 or y == REFERENCE_SIZE - 2):
+				continue
 			if not _is_region_interior(reference, Vector2i(x, y), color):
 				continue
 			if color == outer_color:

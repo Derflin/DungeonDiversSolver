@@ -203,7 +203,18 @@ autowrap_mode = 3
 [node name="CellInspectionToggle" type="CheckButton" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=1232712609]
 visible = false
 layout_mode = 2
+
+[node name="CellInspectionLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/CellInspectionToggle" unique_id=1223083670]
+layout_mode = 1
+anchors_preset = 4
+anchor_top = 0.5
+anchor_bottom = 0.5
+offset_top = -6.5
+offset_right = 150.0
+offset_bottom = 6.5
+grow_vertical = 2
 text = "Inspect cell evidence (click a cell)"
+vertical_alignment = 1
 
 [node name="PreviewTexture" type="TextureRect" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=460447054]
 custom_minimum_size = Vector2(360, 200)

@@ -70,6 +70,7 @@ static func rank_cell(
 		"secret_candidate_score": best,
 		"secret_candidate_margin": best - runner_up,
 		"secret_candidate_top": candidates.slice(0, mini(TOP_CANDIDATES, candidates.size())),
+		"secret_candidate_all": candidates.duplicate(true),
 		"secret_candidate_reason": "Static reference ranking only; no room identity assigned.",
 	}
 

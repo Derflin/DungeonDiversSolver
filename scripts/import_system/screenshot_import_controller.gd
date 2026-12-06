@@ -20,6 +20,9 @@ const EXPORT_CARDINAL_CONNECTION_DIAGNOSTICS: bool = false
 # Retain sample-level evidence and reports for directional barricade analysis.
 const EXPORT_BARRICADE_DIAGNOSTICS: bool = false
 
+# Write read-only visual candidate reports after a completed room-type evidence pass.
+const EXPORT_ROOM_TYPE_CANDIDATE_DIAGNOSTICS: bool = false
+
 #endregion
 
 
@@ -45,9 +48,9 @@ var _barricade_task_attempt: int = -1
 var _final_reveal_running: bool = false
 var _final_reveal_cancel_requested: bool = false
 
-# The source-image pattern pass yields between rooms and checks attempt ownership.
-var _secret_signature_running: bool = false
-var _secret_signature_cancel_requested: bool = false
+# The room-type visual pass yields between rooms and checks attempt ownership.
+var _room_type_visual_running: bool = false
+var _room_type_visual_cancel_requested: bool = false
 
 
 # Collaborators: platform input, import worker, main dialog and review modal.
@@ -159,8 +162,8 @@ func _set_input_active(active: bool) -> void:
 ## Routes cancellation to the currently running operation, if any.
 func _on_cancel_requested() -> void:
 	# Stop the current frame-yielding operation without modifying map data.
-	if _secret_signature_running:
-		_secret_signature_cancel_requested = true
+	if _room_type_visual_running:
+		_room_type_visual_cancel_requested = true
 	elif _final_reveal_running:
 		_final_reveal_cancel_requested = true
 	
@@ -186,7 +189,7 @@ func _on_cancel_requested() -> void:
 ## Disables screenshot input and releases session-specific bounds when the dialog closes.
 func _on_dialog_closed() -> void:
 	# Invalidate the room-pattern loop before closing its active session.
-	_secret_signature_cancel_requested = true
+	_room_type_visual_cancel_requested = true
 	
 	# Guard against an asynchronous analyzer publishing into a closed session.
 	if _shared_edge_analyzer != null and _shared_edge_analyzer.is_analyzing():
@@ -808,8 +811,8 @@ func _analyze_barricades(
 			push_warning("Directional barricade diagnostics could not be exported.")
 	screenshot_import_dialog.show_room_properties_complete(properties)
 	
-	# Sample secret-room visual patterns only after the structural checkpoint.
-	await _analyze_secret_signatures(active_session, attempt_id, grid)
+	# Compare room-type visual evidence only after structural results are complete.
+	await _analyze_room_type_visual_evidence(active_session, attempt_id, grid)
 
 
 ## Validates the completed diagonal checkpoint
@@ -841,13 +844,13 @@ func _on_barricade_room_started(map_cell: Vector2i, _direction: int) -> void:
 #endregion
 
 
-#region Secret-Room Signature Recognition
+#region Room-Type Visual Evidence
 
-## Checks shared secret-room artwork geometry without assigning a final room type.
+## Collects secret-pattern and static resource comparisons without assigning types.
 ## [param active_session] is the session that completed directional recognition.
 ## [param attempt_id] identifies the unchanged screenshot import attempt.
 ## [param grid] supplies canonical source-pixel bounds for occupied cells.
-func _analyze_secret_signatures(
+func _analyze_room_type_visual_evidence(
 	active_session: ScreenshotImportSession, attempt_id: int,
 	grid: ScreenshotCellGrid
 ) -> void:
@@ -859,25 +862,25 @@ func _analyze_secret_signatures(
 	if types == null or not types.matches_room_properties(active_session.get_room_property_grid()) \
 			or active_session.source_image == null \
 			or not active_session.begin_room_type_signature_analysis():
-		active_session.fail("Secret-room pattern recognition could not be initialized.")
-		screenshot_import_dialog.show_error("Secret-room pattern recognition could not be initialized.")
+		active_session.fail("Room-type visual analysis could not be initialized.")
+		screenshot_import_dialog.show_error("Room-type visual analysis could not be initialized.")
 		_set_input_active(true)
 		return
 	
 	# Store only attempt-scoped observations and keep the preview responsive.
-	_secret_signature_running = true
-	_secret_signature_cancel_requested = false
+	_room_type_visual_running = true
+	_room_type_visual_cancel_requested = false
 	screenshot_import_dialog.show_secret_signature_processing(types)
 	var rooms: Array[ScreenshotRoomTypeResult] = types.get_results()
 	var total: int = rooms.size()
-	active_session.report_operation("Comparing secret-room patterns", 0, total, total <= 0)
+	active_session.report_operation("Comparing room-type artwork", 0, total, total <= 0)
 	for index in range(total):
 		# A closed dialog or newer screenshot cannot accept the old result.
-		if not _is_secret_signature_task_valid(active_session, attempt_id):
-			_secret_signature_running = false
+		if not _is_room_type_visual_task_valid(active_session, attempt_id):
+			_room_type_visual_running = false
 			return
-		if _secret_signature_cancel_requested:
-			_secret_signature_running = false
+		if _room_type_visual_cancel_requested:
+			_room_type_visual_running = false
 			active_session.cancel()
 			screenshot_import_dialog.show_secret_signature_cancelled()
 			_set_input_active(true)
@@ -907,7 +910,7 @@ func _analyze_secret_signatures(
 			room.map_cell, ScreenshotRoomTypeResult.State.UNCERTAIN,
 			RoomSpecialType.Kind.NONE, RoomSecretType.Kind.NONE, 0.0, evidence
 		):
-			_secret_signature_running = false
+			_room_type_visual_running = false
 			active_session.fail("A secret-room pattern result could not be recorded.")
 			screenshot_import_dialog.show_error("A secret-room pattern result could not be recorded.")
 			_set_input_active(true)
@@ -915,35 +918,45 @@ func _analyze_secret_signatures(
 		
 		# Advance progress by one room and yield to redraw/cancellation input.
 		screenshot_import_dialog.set_active_room_property_cell(room.map_cell)
-		active_session.report_operation("Comparing secret-room patterns", index + 1, total, false)
+		active_session.report_operation("Comparing room-type artwork", index + 1, total, false)
 		await get_tree().process_frame
 	
 	# Finalize only after the last yield has passed the same ownership checks.
-	if not _is_secret_signature_task_valid(active_session, attempt_id):
-		_secret_signature_running = false
+	if not _is_room_type_visual_task_valid(active_session, attempt_id):
+		_room_type_visual_running = false
 		return
-	if _secret_signature_cancel_requested:
-		_secret_signature_running = false
+	if _room_type_visual_cancel_requested:
+		_room_type_visual_running = false
 		active_session.cancel()
 		screenshot_import_dialog.show_secret_signature_cancelled()
 		_set_input_active(true)
 		return
-	_secret_signature_running = false
+	_room_type_visual_running = false
 	if not active_session.finish_room_type_signature_analysis():
-		active_session.fail("Secret-room pattern observations could not be completed.")
-		screenshot_import_dialog.show_error("Secret-room pattern observations could not be completed.")
+		active_session.fail("Room-type visual observations could not be completed.")
+		screenshot_import_dialog.show_error("Room-type visual observations could not be completed.")
 		_set_input_active(true)
 		return
+	
+	# Export the committed visual evidence only after this attempt has completed.
+	if EXPORT_ROOM_TYPE_CANDIDATE_DIAGNOSTICS:
+		var exported: Dictionary = ScreenshotRoomTypeDiagnosticExporter.export_reports(
+			types, active_session.get_room_property_grid(), active_session.file_name
+		)
+		if exported.is_empty():
+			push_warning("Room-type candidate diagnostics could not be exported.")
+	
+	# Present the completed evidence without assigning a final room identity.
 	screenshot_import_dialog.show_secret_signature_complete(types)
 
 
-## Rejects signature results after cancellation, dialog closure or attempt changes.
+## Rejects room-type evidence after cancellation, closure or attempt changes.
 ## [param active_session] is the session that started the visual pass.
 ## [param attempt_id] is the screenshot attempt captured before analysis.
-func _is_secret_signature_task_valid(
+func _is_room_type_visual_task_valid(
 	active_session: ScreenshotImportSession, attempt_id: int
 ) -> bool:
-	return _secret_signature_running and _session == active_session \
+	return _room_type_visual_running and _session == active_session \
 		and active_session.attempt_id == attempt_id \
 		and active_session.stage == ScreenshotImportSession.Stage.ANALYZING_ROOM_TYPES \
 		and screenshot_import_dialog.visible

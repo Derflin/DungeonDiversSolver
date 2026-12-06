@@ -61,6 +61,7 @@ static func rank_cell(source: Image, cell: ScreenshotCellObservation) -> Diction
 		"special_candidate_score": best,
 		"special_candidate_margin": best - second,
 		"special_candidate_top": candidates.slice(0, mini(TOP_CANDIDATES, candidates.size())),
+		"special_candidate_all": candidates.duplicate(true),
 		"special_candidate_reason": "Opaque icon silhouette and clear-space ranking only; no room identity assigned.",
 	}
 

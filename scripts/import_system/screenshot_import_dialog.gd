@@ -526,11 +526,11 @@ func show_secret_signature_processing(types: ScreenshotRoomTypeGrid) -> void:
 	_set_completed_stages(4)
 	
 	# Keep both existing preview modes available without drawing type guesses.
-	stage_label.text = "Checking secret-room patterns"
-	message_label.text = "Comparing the shared two-region secret-room pattern. Individual room types are not being assigned."
+	stage_label.text = "Comparing room-type artwork"
+	message_label.text = "Evaluating secret-room patterns and static secret/special candidates. Individual room types are not being assigned."
 	cell_progress_label.visible = true
 	cell_progress_label.text = "Preparing room signatures..."
-	current_progress_detail_label.text = "Preparing secret-room signature measurements"
+	current_progress_detail_label.text = "Preparing room-type visual measurements"
 	current_progress_bar.indeterminate = true
 	diagnostics_toggle.disabled = true
 	continue_button.disabled = true
@@ -555,7 +555,7 @@ func show_secret_signature_complete(types: ScreenshotRoomTypeGrid) -> void:
 	_processing = false
 	_room_properties_processing = false
 	_set_completed_stages(4)
-	stage_label.text = "Secret-room pattern check finished"
+	stage_label.text = "Room-type visual evidence ready"
 	message_label.text = (
 		"Provisional patterns: %d likely, %d ambiguous, %d not observed; "
 		+ "%d excluded by confirmed structure, %d unavailable. "
@@ -572,7 +572,7 @@ func show_secret_signature_complete(types: ScreenshotRoomTypeGrid) -> void:
 	reconstructed_preview.clear_active_cell()
 	cell_inspection_toggle.visible = true
 	diagnostics_toggle.disabled = false
-	current_progress_detail_label.text = "Signature evidence ready for inspection"
+	current_progress_detail_label.text = "Room-type evidence ready for inspection"
 	current_progress_bar.indeterminate = false
 	current_progress_bar.min_value = 0.0
 	current_progress_bar.max_value = 1.0

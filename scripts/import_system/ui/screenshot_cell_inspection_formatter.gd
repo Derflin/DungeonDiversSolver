@@ -95,6 +95,20 @@ static func _append_room_type_report(
 			lines.append("Secret candidates: excluded (confirmed connection and barricade)")
 		_:
 			lines.append("Secret candidates: unavailable")
+	
+	# The provisional pattern score is not a classified secret identity.
+	if not result.evidence.has("secret_signature_state"):
+		return
+	lines.append("Secret pattern: %s" % str(result.evidence["secret_signature_state"]))
+	lines.append("Pattern score: %.3f (heuristic; not a probability)" % float(result.evidence.get("secret_signature_score", 0.0)))
+	lines.append("Pattern reason: %s" % str(result.evidence.get("secret_signature_reason", "not recorded")))
+	if result.evidence.has("secret_signature_contrast"):
+		lines.append("Outer/inner RGB contrast: %.3f" % float(result.evidence["secret_signature_contrast"]))
+		lines.append("Region noise/contrast: %.3f" % float(result.evidence.get("secret_signature_noise_ratio", 0.0)))
+		lines.append("Alignment offset (cell units): (%.3f, %.3f)" % [
+			float(result.evidence.get("secret_signature_shift_x", 0.0)),
+			float(result.evidence.get("secret_signature_shift_y", 0.0))
+		])
 
 
 ## Formats one shared-edge measurement without changing its stored decision.

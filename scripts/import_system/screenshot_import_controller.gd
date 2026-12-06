@@ -45,6 +45,10 @@ var _barricade_task_attempt: int = -1
 var _final_reveal_running: bool = false
 var _final_reveal_cancel_requested: bool = false
 
+# The source-image pattern pass yields between rooms and checks attempt ownership.
+var _secret_signature_running: bool = false
+var _secret_signature_cancel_requested: bool = false
+
 
 # Collaborators: platform input, import worker, main dialog and review modal.
 @onready var screenshot_image_input: ScreenshotImageInput = $"../ScreenshotImageInput"
@@ -154,8 +158,10 @@ func _set_input_active(active: bool) -> void:
 
 ## Routes cancellation to the currently running operation, if any.
 func _on_cancel_requested() -> void:
-	# Invalidate any per-frame reveal before the session is released.
-	if _final_reveal_running:
+	# Stop the current frame-yielding operation without modifying map data.
+	if _secret_signature_running:
+		_secret_signature_cancel_requested = true
+	elif _final_reveal_running:
 		_final_reveal_cancel_requested = true
 	
 	elif _shared_edge_analyzer != null and _shared_edge_analyzer.is_analyzing():
@@ -179,6 +185,9 @@ func _on_cancel_requested() -> void:
 
 ## Disables screenshot input and releases session-specific bounds when the dialog closes.
 func _on_dialog_closed() -> void:
+	# Invalidate the room-pattern loop before closing its active session.
+	_secret_signature_cancel_requested = true
+	
 	# Guard against an asynchronous analyzer publishing into a closed session.
 	if _shared_edge_analyzer != null and _shared_edge_analyzer.is_analyzing():
 		_shared_edge_analyzer.request_cancel()
@@ -798,9 +807,12 @@ func _analyze_barricades(
 		if exported.is_empty():
 			push_warning("Directional barricade diagnostics could not be exported.")
 	screenshot_import_dialog.show_room_properties_complete(properties)
+	
+	# Sample secret-room visual patterns only after the structural checkpoint.
+	await _analyze_secret_signatures(active_session, attempt_id, grid)
 
 
-## Validates the completed diagonal checkpoint before starting barricade recognition.
+## Validates the completed diagonal checkpoint
 func _is_barricade_session_valid(active_session: ScreenshotImportSession, attempt_id: int) -> bool:
 	return _session == active_session and active_session.attempt_id == attempt_id \
 		and active_session.stage == ScreenshotImportSession.Stage.DIAGONAL_CONNECTIONS_READY
@@ -825,6 +837,102 @@ func _on_barricade_room_started(map_cell: Vector2i, _direction: int) -> void:
 	if _barricade_task_session != null \
 			and _is_barricade_task_valid(_barricade_task_session, _barricade_task_attempt):
 		screenshot_import_dialog.set_active_room_property_cell(map_cell)
+
+#endregion
+
+
+#region Secret-Room Signature Recognition
+
+## Checks shared secret-room artwork geometry without assigning a final room type.
+## [param active_session] is the session that completed directional recognition.
+## [param attempt_id] identifies the unchanged screenshot import attempt.
+## [param grid] supplies canonical source-pixel bounds for occupied cells.
+func _analyze_secret_signatures(
+	active_session: ScreenshotImportSession, attempt_id: int,
+	grid: ScreenshotCellGrid
+) -> void:
+	# Start only from a completed and still-current structural checkpoint.
+	if _session != active_session or active_session.attempt_id != attempt_id \
+			or active_session.stage != ScreenshotImportSession.Stage.ROOM_PROPERTIES_READY:
+		return
+	var types: ScreenshotRoomTypeGrid = active_session.get_room_type_grid()
+	if types == null or not types.matches_room_properties(active_session.get_room_property_grid()) \
+			or active_session.source_image == null \
+			or not active_session.begin_room_type_signature_analysis():
+		active_session.fail("Secret-room pattern recognition could not be initialized.")
+		screenshot_import_dialog.show_error("Secret-room pattern recognition could not be initialized.")
+		_set_input_active(true)
+		return
+	
+	# Store only attempt-scoped observations and keep the preview responsive.
+	_secret_signature_running = true
+	_secret_signature_cancel_requested = false
+	screenshot_import_dialog.show_secret_signature_processing(types)
+	var rooms: Array[ScreenshotRoomTypeResult] = types.get_results()
+	var total: int = rooms.size()
+	active_session.report_operation("Comparing secret-room patterns", 0, total, total <= 0)
+	for index in range(total):
+		# A closed dialog or newer screenshot cannot accept the old result.
+		if not _is_secret_signature_task_valid(active_session, attempt_id):
+			_secret_signature_running = false
+			return
+		if _secret_signature_cancel_requested:
+			_secret_signature_running = false
+			active_session.cancel()
+			screenshot_import_dialog.show_secret_signature_cancelled()
+			_set_input_active(true)
+			return
+		
+		# Compare only the canonical screenshot cell; restrictions are authoritative.
+		var room: ScreenshotRoomTypeResult = rooms[index]
+		var cell: ScreenshotCellObservation = grid.get_cell(room.map_cell)
+		var evidence: Dictionary = ScreenshotSecretSignatureAnalyzer.analyze_cell(
+			active_session.source_image, cell, types.get_secret_restriction(room.map_cell)
+		)
+		if not types.set_type_result(
+			room.map_cell, ScreenshotRoomTypeResult.State.UNCERTAIN,
+			RoomSpecialType.Kind.NONE, RoomSecretType.Kind.NONE, 0.0, evidence
+		):
+			_secret_signature_running = false
+			active_session.fail("A secret-room pattern result could not be recorded.")
+			screenshot_import_dialog.show_error("A secret-room pattern result could not be recorded.")
+			_set_input_active(true)
+			return
+		
+		# Advance progress by one room and yield to redraw/cancellation input.
+		screenshot_import_dialog.set_active_room_property_cell(room.map_cell)
+		active_session.report_operation("Comparing secret-room patterns", index + 1, total, false)
+		await get_tree().process_frame
+	
+	# Finalize only after the last yield has passed the same ownership checks.
+	if not _is_secret_signature_task_valid(active_session, attempt_id):
+		_secret_signature_running = false
+		return
+	if _secret_signature_cancel_requested:
+		_secret_signature_running = false
+		active_session.cancel()
+		screenshot_import_dialog.show_secret_signature_cancelled()
+		_set_input_active(true)
+		return
+	_secret_signature_running = false
+	if not active_session.finish_room_type_signature_analysis():
+		active_session.fail("Secret-room pattern observations could not be completed.")
+		screenshot_import_dialog.show_error("Secret-room pattern observations could not be completed.")
+		_set_input_active(true)
+		return
+	screenshot_import_dialog.show_secret_signature_complete(types)
+
+
+## Rejects signature results after cancellation, dialog closure or attempt changes.
+## [param active_session] is the session that started the visual pass.
+## [param attempt_id] is the screenshot attempt captured before analysis.
+func _is_secret_signature_task_valid(
+	active_session: ScreenshotImportSession, attempt_id: int
+) -> bool:
+	return _secret_signature_running and _session == active_session \
+		and active_session.attempt_id == attempt_id \
+		and active_session.stage == ScreenshotImportSession.Stage.ANALYZING_ROOM_TYPES \
+		and screenshot_import_dialog.visible
 
 #endregion
 

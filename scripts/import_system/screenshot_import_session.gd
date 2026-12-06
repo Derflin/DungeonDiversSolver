@@ -26,6 +26,8 @@ enum Stage {
 	ROOM_PROPERTIES_READY,
 	CARDINAL_CONNECTIONS_READY,
 	DIAGONAL_CONNECTIONS_READY,
+	ANALYZING_ROOM_TYPES,
+	ROOM_TYPE_SIGNATURES_READY,
 }
 
 
@@ -133,7 +135,10 @@ func close() -> void:
 
 ## Stores operation counts separately from the workflow lifecycle stage.
 func report_operation(label: String, completed: int, total: int, indeterminate: bool) -> void:
-	if stage != Stage.PREPARING_IMAGE and stage != Stage.ANALYZING_GRID and stage != Stage.ANALYZING_OCCUPANCY and stage != Stage.ANALYZING_ROOM_PROPERTIES:
+	# The signature pass reports one completed occupied room per update.
+	if stage != Stage.PREPARING_IMAGE and stage != Stage.ANALYZING_GRID \
+			and stage != Stage.ANALYZING_OCCUPANCY and stage != Stage.ANALYZING_ROOM_PROPERTIES \
+			and stage != Stage.ANALYZING_ROOM_TYPES:
 		return
 	operation_label = label
 	operation_total = maxi(0, total)
@@ -202,7 +207,9 @@ func get_effective_bounds() -> ScreenshotEffectiveBounds:
 	if (stage != Stage.AWAITING_BOUNDS and stage != Stage.ANALYZING_OCCUPANCY \
 			and stage != Stage.OCCUPANCY_READY and stage != Stage.ANALYZING_ROOM_PROPERTIES \
 			and stage != Stage.ROOM_PROPERTIES_READY and stage != Stage.CARDINAL_CONNECTIONS_READY \
-			and stage != Stage.DIAGONAL_CONNECTIONS_READY) \
+			and stage != Stage.DIAGONAL_CONNECTIONS_READY \
+			and stage != Stage.ANALYZING_ROOM_TYPES \
+			and stage != Stage.ROOM_TYPE_SIGNATURES_READY) \
 			or grid_result == null:
 		return null
 	
@@ -415,6 +422,32 @@ func get_room_property_grid() -> ScreenshotRoomPropertyGrid:
 ## Returns the current attempt's visual-type result grid, when structure is complete.
 func get_room_type_grid() -> ScreenshotRoomTypeGrid:
 	return _room_types
+
+
+## Begins measuring visual patterns only after completed directional results exist.
+func begin_room_type_signature_analysis() -> bool:
+	# Preserve the completed room-property snapshot as the sole eligibility source.
+	if stage != Stage.ROOM_PROPERTIES_READY or _room_types == null \
+			or not _room_types.matches_room_properties(_room_properties):
+		return false
+	_set_stage(Stage.ANALYZING_ROOM_TYPES)
+	return true
+
+
+## Completes a diagnostic signature pass without assigning actual room identities.
+func finish_room_type_signature_analysis() -> bool:
+	# Require evidence for each occupied room, including excluded and cropped rooms.
+	if stage != Stage.ANALYZING_ROOM_TYPES or _room_types == null \
+			or not _room_types.matches_room_properties(_room_properties):
+		return false
+	for result in _room_types.get_results():
+		if result.state != ScreenshotRoomTypeResult.State.UNCERTAIN \
+				or not result.evidence.has("secret_signature_state"):
+			return false
+	
+	# A completed signature pass is not equivalent to completed type recognition.
+	_set_stage(Stage.ROOM_TYPE_SIGNATURES_READY)
+	return true
 
 #endregion
 

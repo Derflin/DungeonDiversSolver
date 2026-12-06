@@ -512,6 +512,75 @@ func show_room_properties_complete(properties: ScreenshotRoomPropertyGrid) -> vo
 	close_button.text = "Close"
 	_queue_scroll_area_update()
 
+## Displays the provisional secret-pattern pass without claiming type recognition.
+## [param types] is the current session's room-type evidence grid.
+func show_secret_signature_processing(types: ScreenshotRoomTypeGrid) -> void:
+	# The presented grid must come from the completed directional snapshot.
+	if types == null or types != _room_types or _room_properties == null \
+			or not types.matches_room_properties(_room_properties):
+		return
+	_processing = true
+	_room_properties_processing = false
+	_clear_cell_inspection()
+	_set_progress_view_active(true)
+	_set_completed_stages(4)
+	
+	# Keep both existing preview modes available without drawing type guesses.
+	stage_label.text = "Checking secret-room patterns"
+	message_label.text = "Comparing the shared two-region secret-room pattern. Individual room types are not being assigned."
+	cell_progress_label.visible = true
+	cell_progress_label.text = "Preparing room signatures..."
+	current_progress_detail_label.text = "Preparing secret-room signature measurements"
+	current_progress_bar.indeterminate = true
+	diagnostics_toggle.disabled = true
+	continue_button.disabled = true
+	review_bounds_button.disabled = true
+	close_button.text = "Cancel"
+	close_button.disabled = false
+	_queue_scroll_area_update()
+
+
+## Shows provisional pattern totals while leaving all type identities unresolved.
+## [param types] is the session's completed room-signature evidence grid.
+func show_secret_signature_complete(types: ScreenshotRoomTypeGrid) -> void:
+	if types == null or types != _room_types or _room_properties == null \
+			or not types.matches_room_properties(_room_properties):
+		return
+	
+	# Report evidence categories rather than treating a pattern as a secret type.
+	var counts: Dictionary = {}
+	for result in types.get_results():
+		var state: String = str(result.evidence.get("secret_signature_state", "UNAVAILABLE"))
+		counts[state] = int(counts.get(state, 0)) + 1
+	_processing = false
+	_room_properties_processing = false
+	_set_completed_stages(4)
+	stage_label.text = "Secret-room pattern check finished"
+	message_label.text = (
+		"Provisional patterns: %d likely, %d ambiguous, %d not observed; "
+		+ "%d excluded by confirmed structure, %d unavailable. "
+		+ "All individual room types remain uncertain. The map is unchanged."
+	) % [
+		int(counts.get("LIKELY", 0)), int(counts.get("AMBIGUOUS", 0)),
+		int(counts.get("NOT_OBSERVED", 0)), int(counts.get("EXCLUDED", 0)),
+		int(counts.get("UNAVAILABLE", 0))
+	]
+	cell_progress_label.text = "%d occupied rooms examined" % types.get_results().size()
+	
+	# Restore inspection and preserve directional preview results for calibration.
+	user_preview_overlay.clear_active_cell()
+	reconstructed_preview.clear_active_cell()
+	cell_inspection_toggle.visible = true
+	diagnostics_toggle.disabled = false
+	current_progress_detail_label.text = "Signature evidence ready for inspection"
+	current_progress_bar.indeterminate = false
+	current_progress_bar.min_value = 0.0
+	current_progress_bar.max_value = 1.0
+	current_progress_bar.value = 1.0
+	close_button.text = "Close"
+	close_button.disabled = false
+	_queue_scroll_area_update()
+
 #endregion
 
 
@@ -864,6 +933,11 @@ func show_occupancy_cancelled() -> void:
 ## Displays a cancellation message after abandoning directional analysis.
 func show_room_properties_cancelled() -> void:
 	_show_selection_message("Room-property analysis cancelled", "The current map was not changed.")
+
+
+## Reports cancellation of the provisional visual-pattern pass.
+func show_secret_signature_cancelled() -> void:
+	_show_selection_message("Secret-room pattern check cancelled", "The current map was not changed.")
 
 
 ## Displays an input-view error or cancellation message without stale results.

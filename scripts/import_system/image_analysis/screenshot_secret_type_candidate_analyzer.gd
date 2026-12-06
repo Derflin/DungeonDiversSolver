@@ -1,0 +1,175 @@
+class_name ScreenshotSecretTypeCandidateAnalyzer
+extends RefCounted
+
+
+# Resource-based candidates are diagnostic evidence, not accepted room identities.
+const SECRET_CATALOG = preload("res://data/room_secret_types/room_secret_catalog.tres")
+const REFERENCE_SPAN: int = 15
+const TOP_CANDIDATES: int = 3
+const ALIGNMENT_OFFSETS = [-0.025, 0.0, 0.025]
+const COMPARISON_SCALE: float = 0.30
+
+# Reference images are reused across rooms within the same import attempt.
+static var _reference_images: Dictionary = {}
+
+
+#region Candidate Ranking
+
+## Ranks static secret-room resources relative to the photographed room image.
+## [param source] is the original-resolution screenshot.
+## [param cell] is a fully visible, confirmed occupied cell.
+## [param signature] is the previously computed shared-pattern observation.
+## [param restriction] contains confirmed structural restrictions from the type grid.
+## Returns diagnostic evidence only, without selecting a final secret kind.
+static func rank_cell(
+	source: Image, cell: ScreenshotCellObservation,
+	signature: Dictionary, restriction: int
+) -> Dictionary:
+	# Do not score excluded, cropped, or unconfirmed source cells.
+	if restriction != ScreenshotRoomTypeGrid.SecretRestriction.NONE:
+		return _skipped("EXCLUDED", "Confirmed structure excludes secret rooms.")
+	if source == null or source.is_empty() or cell == null \
+			or cell.occupancy != ScreenshotCellObservation.Occupancy.ROOM \
+			or not cell.is_fully_visible() or not cell.has_visible_pixels():
+		return _skipped("UNAVAILABLE", "The source room is missing or partly cropped.")
+	if minf(cell.source_rect_px.size.x, cell.source_rect_px.size.y) < float(REFERENCE_SPAN):
+		return _skipped("UNAVAILABLE", "The source room is too small for static artwork ranking.")
+	var signature_state: String = str(signature.get("secret_signature_state", "UNAVAILABLE"))
+	if signature_state != "LIKELY" and signature_state != "AMBIGUOUS":
+		return _skipped("NOT_EVALUATED", "The shared secret pattern did not provide candidate evidence.")
+	
+	# Compare color differences relative to each artwork's outer background.
+	# This reduces the effect of overall floor-color and lighting changes.
+	var candidates: Array[Dictionary] = []
+	for room_type: RoomSecretType in SECRET_CATALOG.get_all():
+		if room_type == null:
+			continue
+		var reference: Image = _get_reference_image(room_type)
+		if reference == null:
+			continue
+		var best_score: float = 0.0
+		for offset_y in ALIGNMENT_OFFSETS:
+			for offset_x in ALIGNMENT_OFFSETS:
+				best_score = maxf(best_score, _score_alignment(
+					source, cell.source_rect_px, reference, float(offset_x), float(offset_y)
+				))
+		candidates.append({
+			"kind": int(room_type.kind),
+			"name": room_type.get_display_name(),
+			"score": best_score,
+		})
+	
+	# Preserve the best alternatives and score margin for manual calibration.
+	if candidates.is_empty():
+		return _skipped("UNAVAILABLE", "No compatible static reference images were available.")
+	candidates.sort_custom(_higher_score_first)
+	var best: float = float(candidates[0]["score"])
+	var runner_up: float = float(candidates[1]["score"]) if candidates.size() > 1 else 0.0
+	return {
+		"secret_candidate_state": "RANKED",
+		"secret_candidate_score": best,
+		"secret_candidate_margin": best - runner_up,
+		"secret_candidate_top": candidates.slice(0, mini(TOP_CANDIDATES, candidates.size())),
+		"secret_candidate_reason": "Static reference ranking only; no room identity assigned.",
+	}
+
+
+## Creates a documented outcome when candidate matching must be skipped.
+## [param state] describes the reason no ranking was attempted.
+## [param reason] is a readable explanation for inspection.
+static func _skipped(state: String, reason: String) -> Dictionary:
+	return {"secret_candidate_state": state, "secret_candidate_reason": reason}
+
+
+## Orders result dictionaries by descending heuristic similarity.
+## [param first] is the left candidate.
+## [param second] is the right candidate.
+static func _higher_score_first(first: Dictionary, second: Dictionary) -> bool:
+	return float(first["score"]) > float(second["score"])
+
+#endregion
+
+
+#region Reference Images
+
+## Returns the existing resource's full static artwork at its native resolution.
+## [param room_type] is one resource from the project's secret-room catalog.
+static func _get_reference_image(room_type: RoomSecretType) -> Image:
+	if _reference_images.has(room_type.kind):
+		return _reference_images[room_type.kind] as Image
+	
+	# Error Room uses its static frame only; animation matching is deliberately deferred.
+	var texture: Texture2D = room_type.get_static_texture()
+	if texture == null:
+		return null
+	var image: Image = texture.get_image()
+	if image == null or image.is_empty() \
+			or image.get_size() != Vector2i(REFERENCE_SPAN, REFERENCE_SPAN):
+		return null
+	_reference_images[room_type.kind] = image
+	return image
+
+#endregion
+
+
+#region Normalized Artwork Comparison
+
+## Measures agreement of sprite details after removing each tile's base color.
+## [param source] is the unscaled original screenshot.
+## [param bounds] is the source-pixel rectangle of the room.
+## [param reference] is the existing 15x15 composite static artwork.
+## [param offset_x] is a small horizontal registration adjustment in cell units.
+## [param offset_y] is a small vertical registration adjustment in cell units.
+static func _score_alignment(
+	source: Image, bounds: Rect2, reference: Image,
+	offset_x: float, offset_y: float
+) -> float:
+	# Use corner colors as a local anchor rather than matching absolute RGB values.
+	var source_base: Color = _sample_source(source, bounds, 1, 1, offset_x, offset_y)
+	var reference_base: Color = reference.get_pixel(1, 1)
+	var total_error: float = 0.0
+	var count: int = 0
+	for y in range(2, REFERENCE_SPAN - 2, 2):
+		for x in range(2, REFERENCE_SPAN - 2, 2):
+			var observed: Color = _sample_source(source, bounds, x, y, offset_x, offset_y)
+			var expected: Color = reference.get_pixel(x, y)
+			total_error += _relative_color_error(observed, source_base, expected, reference_base)
+			count += 1
+	
+	# Return a bounded heuristic score, not a probability.
+	return clampf(1.0 - (total_error / float(maxi(1, count))) / COMPARISON_SCALE, 0.0, 1.0)
+
+
+## Samples a point expressed in native 15x15 texture coordinates.
+## [param source] is the original screenshot.
+## [param bounds] is the detected cell rectangle.
+## [param x] is the horizontal reference pixel position.
+## [param y] is the vertical reference pixel position.
+## [param shift_x] is an optional fraction-of-cell translation.
+## [param shift_y] is an optional fraction-of-cell translation.
+static func _sample_source(
+	source: Image, bounds: Rect2, x: int, y: int,
+	shift_x: float, shift_y: float
+) -> Color:
+	var u: float = (float(x) + 0.5) / float(REFERENCE_SPAN) + shift_x
+	var v: float = (float(y) + 0.5) / float(REFERENCE_SPAN) + shift_y
+	var px: int = clampi(roundi(bounds.position.x + bounds.size.x * u), 0, source.get_width() - 1)
+	var py: int = clampi(roundi(bounds.position.y + bounds.size.y * v), 0, source.get_height() - 1)
+	return source.get_pixel(px, py)
+
+
+## Compares RGB differences relative to the reference and observed base colors.
+## [param observed] is a pixel from the screenshot.
+## [param observed_base] is the screenshot's local background reference.
+## [param expected] is a corresponding resource-art pixel.
+## [param expected_base] is the resource's local background reference.
+static func _relative_color_error(
+	observed: Color, observed_base: Color,
+	expected: Color, expected_base: Color
+) -> float:
+	var red: float = (observed.r - observed_base.r) - (expected.r - expected_base.r)
+	var green: float = (observed.g - observed_base.g) - (expected.g - expected_base.g)
+	var blue: float = (observed.b - observed_base.b) - (expected.b - expected_base.b)
+	return sqrt(red * red + green * green + blue * blue) / sqrt(3.0)
+
+#endregion

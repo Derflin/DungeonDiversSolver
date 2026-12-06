@@ -109,6 +109,22 @@ static func _append_room_type_report(
 			float(result.evidence.get("secret_signature_shift_x", 0.0)),
 			float(result.evidence.get("secret_signature_shift_y", 0.0))
 		])
+	
+	# Ranked artwork comparisons are diagnostic, not accepted room-type identities.
+	if not result.evidence.has("secret_candidate_state"):
+		return
+	lines.append("Static secret candidates: %s" % str(result.evidence["secret_candidate_state"]))
+	lines.append("Candidate reason: %s" % str(result.evidence.get("secret_candidate_reason", "not recorded")))
+	if str(result.evidence["secret_candidate_state"]) == "RANKED":
+		lines.append("Best score: %.3f (heuristic; not a probability)" % float(result.evidence.get("secret_candidate_score", 0.0)))
+		lines.append("Best-versus-second score gap: %.3f" % float(result.evidence.get("secret_candidate_margin", 0.0)))
+		
+		# Show a short sorted list to make visual comparison possible during inspection.
+		for candidate in result.evidence.get("secret_candidate_top", []):
+			lines.append("  %s [kind %d]: %.3f" % [
+				str(candidate.get("name", "Unknown")), int(candidate.get("kind", -1)),
+				float(candidate.get("score", 0.0))
+			])
 
 
 ## Formats one shared-edge measurement without changing its stored decision.

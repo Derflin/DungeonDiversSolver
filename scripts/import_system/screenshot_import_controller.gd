@@ -884,11 +884,19 @@ func _analyze_secret_signatures(
 			return
 		
 		# Compare only the canonical screenshot cell; restrictions are authoritative.
+		# Measure the shared secret pattern before ranking individual static resources.
 		var room: ScreenshotRoomTypeResult = rooms[index]
 		var cell: ScreenshotCellObservation = grid.get_cell(room.map_cell)
+		var restriction: int = types.get_secret_restriction(room.map_cell)
 		var evidence: Dictionary = ScreenshotSecretSignatureAnalyzer.analyze_cell(
-			active_session.source_image, cell, types.get_secret_restriction(room.map_cell)
+			active_session.source_image, cell, restriction
 		)
+		
+		# Store ranked candidates as extra evidence without assigning a room type.
+		var candidate_evidence: Dictionary = ScreenshotSecretTypeCandidateAnalyzer.rank_cell(
+			active_session.source_image, cell, evidence, restriction
+		)
+		evidence.merge(candidate_evidence, true)
 		if not types.set_type_result(
 			room.map_cell, ScreenshotRoomTypeResult.State.UNCERTAIN,
 			RoomSpecialType.Kind.NONE, RoomSecretType.Kind.NONE, 0.0, evidence

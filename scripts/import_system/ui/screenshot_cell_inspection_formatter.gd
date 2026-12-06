@@ -9,8 +9,14 @@ extends RefCounted
 #region Cell Report
 
 ## Describes one logical cell using its recorded occupancy and image evidence.
+## [param cell] is the selected logical cell observation.
+## [param grid] supplies optional shared-edge evidence for that same cell.
+## [param types] supplies optional room-type and structural eligibility results.
 ## Displayed confidence is a heuristic score, not a calibrated probability.
-static func format_cell(cell: ScreenshotCellObservation, grid: ScreenshotCellGrid = null) -> String:
+static func format_cell(
+	cell: ScreenshotCellObservation, grid: ScreenshotCellGrid = null,
+	types: ScreenshotRoomTypeGrid = null
+) -> String:
 	if cell == null:
 		return "No cell selected."
 	
@@ -44,6 +50,8 @@ static func format_cell(cell: ScreenshotCellObservation, grid: ScreenshotCellGri
 	_append_interior_color_report(lines, evidence)
 	_append_overlay_occlusion_report(lines, evidence)
 	_append_boundary_decision_report(lines, evidence)
+	# Show type eligibility separately from occupancy and pixel measurements.
+	_append_room_type_report(lines, cell, types)
 	lines.append("Source rect (px): %s" % str(cell.source_rect_px))
 	lines.append("Visible rect (px): %s" % str(cell.visible_rect_px))
 	
@@ -57,6 +65,41 @@ static func format_cell(cell: ScreenshotCellObservation, grid: ScreenshotCellGri
 	return "\n".join(lines)
 
 
+## Adds visual-classification status and confirmed-structure secret restrictions.
+## [param lines] receives the inspector report lines.
+## [param cell] is the selected logical cell observation.
+## [param types] is the optional completed room-type result grid.
+static func _append_room_type_report(
+	lines: PackedStringArray, cell: ScreenshotCellObservation,
+	types: ScreenshotRoomTypeGrid
+) -> void:
+	# Empty, checked, and unknown occupancy cells have no room-type result.
+	if types == null:
+		return
+	var result: ScreenshotRoomTypeResult = types.get_result(cell.map_cell)
+	if result == null:
+		return
+	
+	# Keep structural restrictions separate from actual visual classification.
+	lines.append("")
+	lines.append("Room-type recognition:")
+	lines.append("Classification: %s" % result.get_state_label())
+	match types.get_secret_restriction(cell.map_cell):
+		ScreenshotRoomTypeGrid.SecretRestriction.NONE:
+			lines.append("Secret candidates: allowed (no confirmed connection/barricade)")
+		ScreenshotRoomTypeGrid.SecretRestriction.CONNECTION:
+			lines.append("Secret candidates: excluded (confirmed connection)")
+		ScreenshotRoomTypeGrid.SecretRestriction.BARRICADE:
+			lines.append("Secret candidates: excluded (confirmed barricade)")
+		ScreenshotRoomTypeGrid.SecretRestriction.CONNECTION_AND_BARRICADE:
+			lines.append("Secret candidates: excluded (confirmed connection and barricade)")
+		_:
+			lines.append("Secret candidates: unavailable")
+
+
+## Formats one shared-edge measurement without changing its stored decision.
+## [param map_cell] identifies the selected cell endpoint.
+## [param edge] is the stored measurement shared by neighboring cells.
 static func _format_shared_edge(
 	map_cell: Vector2i, edge: ScreenshotSharedEdgeObservation
 ) -> String:

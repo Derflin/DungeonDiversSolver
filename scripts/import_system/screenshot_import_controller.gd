@@ -134,6 +134,8 @@ func open_dialog() -> void:
 	_session.effective_bounds_changed.connect(screenshot_import_dialog.set_effective_bounds)
 	_session.room_properties_changed.connect(screenshot_import_dialog.set_room_property_grid)
 	_session.room_property_result_changed.connect(_on_room_property_result_changed)
+	# Publish type eligibility through the session without changing map state.
+	_session.room_types_changed.connect(screenshot_import_dialog.set_room_type_grid)
 	session_started.emit(_session)
 	screenshot_import_dialog.show_input()
 	_set_input_active(true)
@@ -858,6 +860,11 @@ func get_cell_grid() -> ScreenshotCellGrid:
 ## Exposes the attempt-scoped room-property observations when occupancy is ready.
 func get_room_property_grid() -> ScreenshotRoomPropertyGrid:
 	return _session.get_room_property_grid() if _session != null else null
+
+
+## Returns attempt-scoped room-type decisions without invoking the classifier.
+func get_room_type_grid() -> ScreenshotRoomTypeGrid:
+	return _session.get_room_type_grid() if _session != null else null
 
 
 ## Exposes the current read-only-by-convention session to future workflow consumers.

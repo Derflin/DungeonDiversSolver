@@ -9,6 +9,7 @@ signal cell_visibility_changed(grid: ScreenshotCellGrid)
 signal occupancy_recognition_ready(grid: ScreenshotCellGrid)
 signal room_properties_changed(properties: ScreenshotRoomPropertyGrid)
 signal room_property_result_changed(result: ScreenshotRoomPropertyResult)
+signal room_types_changed(types: ScreenshotRoomTypeGrid)
 
 
 enum Stage {
@@ -57,6 +58,8 @@ var _accepted_selection: ScreenshotBoundsSelection = null
 var _cell_grid: ScreenshotCellGrid = null
 # A distinct attempt-scoped result set; none of its values are permanent map data.
 var _room_properties: ScreenshotRoomPropertyGrid = null
+# Room-type results retain the completed directional observations as their source.
+var _room_types: ScreenshotRoomTypeGrid = null
 
 
 #region Lifecycle
@@ -373,12 +376,23 @@ func begin_barricade_analysis() -> bool:
 
 
 ## Finishes only when every expected direction was evaluated or marked uncertain.
+## Creates unclassified type results without making any visual recognition decision.
 func finish_room_properties_analysis() -> bool:
+	# Final type eligibility depends on the completed directional snapshot.
 	if stage != Stage.ANALYZING_ROOM_PROPERTIES or _room_properties == null \
 			or not _room_properties.matches_cell_grid(_cell_grid) \
 			or not _room_properties.is_complete():
 		return false
+	
+	# Create room-only type placeholders without changing room properties.
+	var types: ScreenshotRoomTypeGrid = ScreenshotRoomTypeGrid.create_for_room_properties(_room_properties)
+	if types == null or not types.matches_room_properties(_room_properties):
+		return false
+	
+	# Publish the type grid only after the property checkpoint becomes final.
+	_room_types = types
 	_set_stage(Stage.ROOM_PROPERTIES_READY)
+	room_types_changed.emit(_room_types)
 	return true
 
 
@@ -396,17 +410,32 @@ func get_room_property_grid() -> ScreenshotRoomPropertyGrid:
 #endregion
 
 
+#region Room Type Results
+
+## Returns the current attempt's visual-type result grid, when structure is complete.
+func get_room_type_grid() -> ScreenshotRoomTypeGrid:
+	return _room_types
+
+#endregion
+
+
 #region Result Cleanup
 
-## Discards old cell and property results together when an attempt is invalidated.
+## Discards attempt-scoped type, directional and occupancy results in source order.
 func _clear_cell_grid() -> void:
+	# Release visual classifications before their directional source is discarded.
+	if _room_types != null:
+		_room_types = null
+		room_types_changed.emit(null)
+	
+	# Release directional observations before removing their occupancy source.
 	if _room_properties != null:
 		_room_properties = null
 		room_properties_changed.emit(null)
 	
+	# Notify occupancy consumers only when there was a retained cell grid.
 	if _cell_grid == null:
 		return
-	
 	_cell_grid = null
 	cell_visibility_changed.emit(null)
 

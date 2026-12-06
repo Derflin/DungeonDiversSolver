@@ -30,6 +30,8 @@ var _occupancy_grid: ScreenshotCellGrid = null
 # The session remains responsible for result ownership and invalidation.
 var _room_properties: ScreenshotRoomPropertyGrid = null
 var _room_properties_processing: bool = false
+# Type classifications are a presentation reference owned by the active session.
+var _room_types: ScreenshotRoomTypeGrid = null
 
 # Enables both preview modes during the presentation-only final result reveal.
 var _final_reveal_active: bool = false
@@ -297,6 +299,19 @@ func set_room_property_grid(properties: ScreenshotRoomPropertyGrid) -> void:
 	user_preview_overlay.set_room_property_grid(properties)
 	reconstructed_preview.set_room_property_grid(properties)
 	_queue_scroll_area_update()
+
+
+## Accepts only the type grid derived from the current directional observations.
+## [param types] is the attempt-scoped grid or null during result cleanup.
+func set_room_type_grid(types: ScreenshotRoomTypeGrid) -> void:
+	# Ignore an unrelated classification grid even when its dimensions match.
+	if types != null and (_room_properties == null or not types.matches_room_properties(_room_properties)):
+		return
+	_room_types = types
+	
+	# Refresh an open inspection report when its source becomes available.
+	if _inspected_cell != null and cell_inspection_toggle.button_pressed:
+		_inspect_cell(_inspected_cell)
 
 
 ## Repaints both presentation modes after one evaluated property changes.
@@ -671,13 +686,14 @@ func _is_inspection_click(event: InputEvent) -> bool:
 
 
 ## Shows a read-only report for the exact shared observation instance.
+## [param cell] is the selected occupancy record from the current screenshot.
 func _inspect_cell(cell: ScreenshotCellObservation) -> void:
 	if cell == null or _occupancy_grid == null:
 		return
 	if _occupancy_grid.get_cell(cell.map_cell) != cell:
 		return
 	_inspected_cell = cell
-	cell_inspection_details_label.text = ScreenshotCellInspectionFormatter.format_cell(cell, _occupancy_grid)
+	cell_inspection_details_label.text = ScreenshotCellInspectionFormatter.format_cell(cell, _occupancy_grid, _room_types)
 	cell_inspection_details_label.visible = true
 	user_preview_overlay.set_inspected_cell(cell.map_cell)
 	reconstructed_preview.set_inspected_cell(cell.map_cell)
@@ -704,6 +720,7 @@ func _clear_import_presentation() -> void:
 	_ready_for_recognition = false
 	_occupancy_grid = null
 	_room_properties = null
+	_room_types = null
 	_room_properties_processing = false
 	_final_reveal_active = false
 	_clear_cell_inspection()

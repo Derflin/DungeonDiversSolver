@@ -125,6 +125,22 @@ static func _append_room_type_report(
 				str(candidate.get("name", "Unknown")), int(candidate.get("kind", -1)),
 				float(candidate.get("score", 0.0))
 			])
+	
+	# Report special icon silhouettes independently of secret-room eligibility.
+	if not result.evidence.has("special_candidate_state"):
+		return
+	lines.append("Static special candidates: %s" % str(result.evidence["special_candidate_state"]))
+	lines.append("Special candidate reason: %s" % str(result.evidence.get("special_candidate_reason", "not recorded")))
+	if str(result.evidence["special_candidate_state"]) == "RANKED":
+		lines.append("Best special score: %.3f (heuristic; not a probability)" % float(result.evidence.get("special_candidate_score", 0.0)))
+		lines.append("Best-versus-second special gap: %.3f" % float(result.evidence.get("special_candidate_margin", 0.0)))
+		
+		# Display the leading catalog identities without accepting one as the result.
+		for candidate in result.evidence.get("special_candidate_top", []):
+			lines.append("  %s [kind %d]: %.3f" % [
+				str(candidate.get("name", "Unknown")), int(candidate.get("kind", -1)),
+				float(candidate.get("score", 0.0))
+			])
 
 
 ## Formats one shared-edge measurement without changing its stored decision.

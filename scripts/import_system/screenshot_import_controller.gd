@@ -892,11 +892,17 @@ func _analyze_secret_signatures(
 			active_session.source_image, cell, restriction
 		)
 		
-		# Store ranked candidates as extra evidence without assigning a room type.
+		# Store ranked secret candidates as evidence without assigning a room type.
 		var candidate_evidence: Dictionary = ScreenshotSecretTypeCandidateAnalyzer.rank_cell(
 			active_session.source_image, cell, evidence, restriction
 		)
 		evidence.merge(candidate_evidence, true)
+		
+		# Compare special-room icon silhouettes independently of secret eligibility.
+		var special_evidence: Dictionary = ScreenshotSpecialTypeCandidateAnalyzer.rank_cell(
+			active_session.source_image, cell
+		)
+		evidence.merge(special_evidence, true)
 		if not types.set_type_result(
 			room.map_cell, ScreenshotRoomTypeResult.State.UNCERTAIN,
 			RoomSpecialType.Kind.NONE, RoomSecretType.Kind.NONE, 0.0, evidence

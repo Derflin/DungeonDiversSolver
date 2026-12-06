@@ -24,9 +24,16 @@ const MIN_PIXEL_RED: float = 65.0
 const MIN_RED_GREEN_GAP: float = 30.0
 const MIN_RED_BLUE_GAP: float = 24.0
 const MAX_DARK_LUMINANCE: float = 84.0
-const MIN_SUSPECTED_MATCHING_ROWS: int = 2
 const MIN_SUSPECTED_DIAGONAL_PAIRS: int = 1
 const MIN_SUSPECTED_CELL_CONFIDENCE: float = 0.48
+
+# Require stripe colors to extend into multiple outer cell regions before verification.
+const OUTER_REGION_SAMPLE_COUNT: int = 4
+const OUTER_REGION_FIRST_FRACTION: float = 0.06
+const OUTER_REGION_FRACTION_STEP: float = 0.05
+const MIN_OUTER_RED_FRACTION: float = 0.125
+const MIN_OUTER_RED_REGIONS: int = 2
+const MIN_SUSPECTED_MATCHING_ROWS: int = 2
 
 
 var _cancel_requested: bool = false
@@ -265,6 +272,12 @@ func _measure_stripe_evidence(rgba: PackedByteArray, image_size: Vector2i, cell_
 		and maxi(positive_shifts, negative_shifts) >= MIN_DIAGONAL_PAIRS
 	)
 	
+	# Verify that the red bands extend beyond a central icon into the cell corners.
+	if is_verified:
+		var outer_red_regions: int = _count_outer_red_regions(rgba, image_size, cell_rect)
+		if outer_red_regions < MIN_OUTER_RED_REGIONS:
+			is_verified = false
+	
 	# Use both repeated-row coverage and diagonal consistency for the final score.
 	var row_coverage: float = float(matching_rows) / float(SAMPLE_ROWS)
 	var diagonal_coverage: float = float(diagonal_pairs) / float(SAMPLE_ROWS - 1)
@@ -283,6 +296,39 @@ func _measure_stripe_evidence(rgba: PackedByteArray, image_size: Vector2i, cell_
 		"qualifying_rows": matching_rows,
 		"diagonal_pairs": diagonal_pairs,
 	}
+
+
+## Counts outer cell regions containing the red bands expected from full-cell markings.
+## [param rgba] contains the source image pixels in RGBA8 format.
+## [param image_size] is the pixel width and height of the sampled image.
+## [param cell_rect] identifies the cell boundaries in the sampled image.
+func _count_outer_red_regions(rgba: PackedByteArray, image_size: Vector2i, cell_rect: Rect2) -> int:
+	var qualifying_regions: int = 0
+	var samples_per_region: int = OUTER_REGION_SAMPLE_COUNT * OUTER_REGION_SAMPLE_COUNT
+	
+	# Sample four corner regions away from the grid lines and the central room icon.
+	for region_y in range(2):
+		for region_x in range(2):
+			var red_samples: int = 0
+			for sample_y in range(OUTER_REGION_SAMPLE_COUNT):
+				var fraction_y: float = OUTER_REGION_FIRST_FRACTION + float(sample_y) * OUTER_REGION_FRACTION_STEP
+				if region_y == 1:
+					fraction_y = 1.0 - fraction_y
+				var pixel_y: int = roundi(cell_rect.position.y + cell_rect.size.y * fraction_y)
+				for sample_x in range(OUTER_REGION_SAMPLE_COUNT):
+					var fraction_x: float = OUTER_REGION_FIRST_FRACTION + float(sample_x) * OUTER_REGION_FRACTION_STEP
+					if region_x == 1:
+						fraction_x = 1.0 - fraction_x
+					var pixel_x: int = roundi(cell_rect.position.x + cell_rect.size.x * fraction_x)
+					if classify_band_pixel(rgba, image_size, pixel_x, pixel_y) > 0:
+						red_samples += 1
+			
+			# Count only corners with enough red pixels to demonstrate outer coverage.
+			var red_fraction: float = float(red_samples) / float(samples_per_region)
+			if red_fraction >= MIN_OUTER_RED_FRACTION:
+				qualifying_regions += 1
+	
+	return qualifying_regions
 
 
 ## Classifies a pixel as red, dark, or unrelated to the striped pattern.

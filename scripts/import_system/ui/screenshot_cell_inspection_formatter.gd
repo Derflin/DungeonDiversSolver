@@ -135,11 +135,13 @@ static func _append_room_type_report(
 		lines.append("Best special score: %.3f (heuristic; not a probability)" % float(result.evidence.get("special_candidate_score", 0.0)))
 		lines.append("Best-versus-second special gap: %.3f" % float(result.evidence.get("special_candidate_margin", 0.0)))
 		
-		# Display the leading catalog identities without accepting one as the result.
+		# Display the leading candidates with their independently measured icon evidence.
 		for candidate in result.evidence.get("special_candidate_top", []):
-			lines.append("  %s [kind %d]: %.3f" % [
+			lines.append("  %s [kind %d]: %.3f (shape %.3f; luminance %.3f)" % [
 				str(candidate.get("name", "Unknown")), int(candidate.get("kind", -1)),
-				float(candidate.get("score", 0.0))
+				float(candidate.get("score", 0.0)),
+				float(candidate.get("silhouette_score", 0.0)),
+				float(candidate.get("luminance_pattern_score", 0.0))
 			])
 
 

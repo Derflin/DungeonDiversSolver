@@ -2,12 +2,14 @@ class_name ScreenshotSpecialTypeCandidateAnalyzer
 extends RefCounted
 
 
-# Compare icon silhouettes independently of the room's floor and secret-pattern palette.
+# Compare each special-room icon's silhouette and relative luminance pattern.
 const SPECIAL_CATALOG = preload("res://data/room_special_types/room_special_catalog.tres")
 const REFERENCE_SPAN: int = 15
 const TOP_CANDIDATES: int = 3
 const ALIGNMENT_OFFSETS: Array[float] = [-0.025, 0.0, 0.025]
 const FOREGROUND_WEIGHT: float = 0.65
+const LUMINANCE_PATTERN_WEIGHT: float = 0.30
+const LUMINANCE_PATTERN_TOLERANCE: float = 0.25
 const MIN_ICON_PIXELS: int = 8
 const MIN_CLEAR_PIXELS: int = 8
 
@@ -20,7 +22,7 @@ static var _reference_masks: Dictionary = {}
 ## Ranks static special-room icons without assigning an accepted room identity.
 ## [param source] is the original-resolution screenshot image.
 ## [param cell] is an occupied cell with its source-pixel bounds.
-## Returns diagnostic evidence describing the three strongest silhouettes.
+## Returns diagnostic rankings from silhouette and reference-pixel luminance.
 static func rank_cell(source: Image, cell: ScreenshotCellObservation) -> Dictionary:
 	# Preserve cropped, unknown and insufficient-resolution rooms as unavailable.
 	if source == null or source.is_empty() or cell == null \
@@ -38,16 +40,25 @@ static func rank_cell(source: Image, cell: ScreenshotCellObservation) -> Diction
 		var mask: Dictionary = _get_icon_mask(room_type)
 		if mask.is_empty():
 			continue
-		var best_score: float = 0.0
+		# Retain the strongest combined alignment and the independent silhouette baseline.
+		var best_alignment: Dictionary = {}
+		var best_silhouette: float = 0.0
 		for offset_y: float in ALIGNMENT_OFFSETS:
 			for offset_x: float in ALIGNMENT_OFFSETS:
-				best_score = maxf(best_score, _score_alignment(
+				var measurement: Dictionary = _score_alignment(
 					source, cell.source_rect_px, mask, offset_x, offset_y
-				))
+				)
+				best_silhouette = maxf(best_silhouette, float(measurement["silhouette_score"]))
+				if best_alignment.is_empty() or float(measurement["score"]) > float(best_alignment["score"]):
+					best_alignment = measurement
+		
+		# Report independent score components without accepting a room identity.
 		candidates.append({
 			"kind": int(room_type.kind),
 			"name": room_type.get_display_name(),
-			"score": best_score,
+			"score": float(best_alignment["score"]),
+			"silhouette_score": best_silhouette,
+			"luminance_pattern_score": float(best_alignment["luminance_pattern_score"]),
 		})
 	
 	# Record alternatives and separation without treating the leading score as a type.
@@ -62,7 +73,7 @@ static func rank_cell(source: Image, cell: ScreenshotCellObservation) -> Diction
 		"special_candidate_margin": best - second,
 		"special_candidate_top": candidates.slice(0, mini(TOP_CANDIDATES, candidates.size())),
 		"special_candidate_all": candidates.duplicate(true),
-		"special_candidate_reason": "Opaque icon silhouette and clear-space ranking only; no room identity assigned.",
+		"special_candidate_reason": "Icon silhouette and exposure-adjusted luminance-pattern ranking; no room identity assigned.",
 	}
 
 
@@ -73,7 +84,7 @@ static func _skipped(state: String, reason: String) -> Dictionary:
 	return {"special_candidate_state": state, "special_candidate_reason": reason}
 
 
-## Orders candidate dictionaries from strongest to weakest silhouette agreement.
+## Orders candidate dictionaries by combined visual evidence.
 ## [param first] is the first ranked candidate.
 ## [param second] is the comparison candidate.
 static func _higher_score_first(first: Dictionary, second: Dictionary) -> bool:
@@ -84,7 +95,7 @@ static func _higher_score_first(first: Dictionary, second: Dictionary) -> bool:
 
 #region Reference Silhouettes
 
-## Returns opaque icon pixels and safely empty neighboring pixels for one catalog type.
+## Returns opaque icon coordinates/colors and safely clear pixels for one catalog type.
 ## [param room_type] is one special-room resource with a 15x15 static icon.
 static func _get_icon_mask(room_type: RoomSpecialType) -> Dictionary:
 	# Reuse masks so each room only resamples the screenshot, not resource textures.
@@ -98,21 +109,27 @@ static func _get_icon_mask(room_type: RoomSpecialType) -> Dictionary:
 			or image.get_size() != Vector2i(REFERENCE_SPAN, REFERENCE_SPAN):
 		return {}
 	
-	# Ignore the perimeter and classify opaque artwork separately from clear space.
+	# Record opaque reference pixels and their colors in the same sampling order.
 	var foreground: Array[Vector2i] = []
+	var foreground_colors: Array[Color] = []
 	var clear: Array[Vector2i] = []
 	for y in range(2, REFERENCE_SPAN - 2):
 		for x in range(2, REFERENCE_SPAN - 2):
-			var alpha: float = image.get_pixel(x, y).a
-			if alpha >= 0.75:
+			var pixel: Color = image.get_pixel(x, y)
+			if pixel.a >= 0.75:
 				foreground.append(Vector2i(x, y))
-			elif alpha <= 0.05 and _is_clear_in_neighbors(image, x, y):
+				foreground_colors.append(pixel)
+			elif pixel.a <= 0.05 and _is_clear_in_neighbors(image, x, y):
 				clear.append(Vector2i(x, y))
 	
 	# Decline references with too little positive or negative evidence to rank safely.
 	if foreground.size() < MIN_ICON_PIXELS or clear.size() < MIN_CLEAR_PIXELS:
 		return {}
-	var mask: Dictionary = {"foreground": foreground, "clear": clear}
+	var mask: Dictionary = {
+		"foreground": foreground,
+		"foreground_colors": foreground_colors,
+		"clear": clear,
+	}
 	_reference_masks[room_type.kind] = mask
 	return mask
 
@@ -132,30 +149,36 @@ static func _is_clear_in_neighbors(image: Image, x: int, y: int) -> bool:
 
 #region Silhouette Sampling
 
-## Scores local icon contrast and the expected unpainted region at one alignment.
-## [param source] is the original screenshot image.
+## Scores local icon contrast and exposure-adjusted per-pixel luminance at one alignment.
+## [param source] is the original-resolution screenshot image.
 ## [param bounds] is the measured full cell rectangle in source pixels.
-## [param mask] contains the reference foreground and clear pixel positions.
+## [param mask] contains opaque reference pixels, colors and safely clear positions.
 ## [param shift_x] is the horizontal alignment adjustment in cell units.
 ## [param shift_y] is the vertical alignment adjustment in cell units.
+## Returns the combined score and independent diagnostic components.
 static func _score_alignment(
 	source: Image, bounds: Rect2, mask: Dictionary,
 	shift_x: float, shift_y: float
-) -> float:
-	# Estimate the local background from outer samples rather than fixed floor RGB.
+) -> Dictionary:
+	# Estimate the local background without assuming a fixed floor palette.
 	var base: Color = _sample_base_color(source, bounds, shift_x, shift_y)
 	var foreground: Array = mask["foreground"]
+	var reference_colors: Array = mask["foreground_colors"]
 	var clear: Array = mask["clear"]
 	
-	# An opaque icon pixel should visibly differ from its own room background.
+	# Measure opaque-shape contrast and preserve relative reference-pixel brightness.
 	var foreground_score: float = 0.0
-	for point: Vector2i in foreground:
+	var luminance_offsets: Array[float] = []
+	for index in range(foreground.size()):
+		var point: Vector2i = foreground[index]
 		var observed: Color = _sample_source(source, bounds, point, shift_x, shift_y)
+		var expected: Color = reference_colors[index]
 		var delta: float = _rgb_distance(observed, base)
 		foreground_score += clampf((delta - 0.075) / 0.15, 0.0, 1.0)
+		luminance_offsets.append(_luminance(observed) - _luminance(expected))
 	foreground_score /= float(maxi(1, foreground.size()))
 	
-	# The unpainted area should resemble its background, not unrelated artwork.
+	# Measure safely clear space without treating barricades as icon colors.
 	var clear_score: float = 0.0
 	for point: Vector2i in clear:
 		var observed: Color = _sample_source(source, bounds, point, shift_x, shift_y)
@@ -163,11 +186,42 @@ static func _score_alignment(
 		clear_score += 1.0 - clampf((delta - 0.045) / 0.15, 0.0, 1.0)
 	clear_score /= float(maxi(1, clear.size()))
 	
-	# Balance both regions so a uniformly flat or uniformly busy room scores poorly.
-	return clampf(
+	# Keep the original silhouette measurement separately for diagnostics.
+	var silhouette_score: float = clampf(
 		FOREGROUND_WEIGHT * foreground_score + (1.0 - FOREGROUND_WEIGHT) * clear_score,
 		0.0, 1.0
 	)
+	
+	# Remove a common brightness shift, then compare the internal icon pattern.
+	luminance_offsets.sort()
+	var middle: int = int(luminance_offsets.size() / 2)
+	var exposure_shift: float = luminance_offsets[middle]
+	if luminance_offsets.size() % 2 == 0:
+		exposure_shift = (luminance_offsets[middle - 1] + luminance_offsets[middle]) * 0.5
+	var luminance_score: float = 0.0
+	for offset: float in luminance_offsets:
+		luminance_score += 1.0 - clampf(
+			absf(offset - exposure_shift) / LUMINANCE_PATTERN_TOLERANCE, 0.0, 1.0
+		)
+	luminance_score /= float(maxi(1, luminance_offsets.size()))
+	
+	# Rank candidates using both shape and relative artwork, without assigning types.
+	var combined: float = clampf(
+		(1.0 - LUMINANCE_PATTERN_WEIGHT) * silhouette_score
+		+ LUMINANCE_PATTERN_WEIGHT * luminance_score,
+		0.0, 1.0
+	)
+	return {
+		"score": combined,
+		"silhouette_score": silhouette_score,
+		"luminance_pattern_score": luminance_score,
+	}
+
+
+## Converts a sampled color into its luminance for relative icon-pattern comparison.
+## [param color] is a source or reference pixel in normalized RGB channels.
+static func _luminance(color: Color) -> float:
+	return color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722
 
 
 ## Estimates a robust base color without assuming the game's floor palette.

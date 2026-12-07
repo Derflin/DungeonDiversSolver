@@ -84,7 +84,7 @@ static func export_reports(
 	
 	# Save a compact provenance summary without mixing in user-supplied ground truth.
 	var summary: Dictionary = {
-		"format_version": 1,
+		"format_version": 2,
 		"screenshot": screenshot_name,
 		"session_id": types.session_id,
 		"attempt_id": types.attempt_id,
@@ -97,7 +97,7 @@ static func export_reports(
 		"occupancy_counts": occupancy_counts,
 		"secret_signature_counts": signature_counts,
 		"candidate_scores_comparable_across_families": false,
-		"special_matcher": "Icon silhouette and clear-space contrast, diagnostic only",
+		"special_matcher": "Silhouette plus exposure-adjusted icon luminance pattern, diagnostic only",
 		"secret_matcher": "Static relative-color artwork comparison, diagnostic only",
 	}
 	var summary_file: FileAccess = FileAccess.open(summary_path, FileAccess.WRITE)
@@ -144,6 +144,7 @@ static func _write_candidates_header(file: FileAccess) -> void:
 	file.store_csv_line(PackedStringArray([
 		"screenshot", "map_row", "map_column", "family", "rank",
 		"kind", "type_name", "score", "gap_from_best",
+		"silhouette_score", "luminance_pattern_score",
 	]))
 
 
@@ -204,10 +205,13 @@ static func _write_candidate_rows(
 	for index in range(candidates.size()):
 		var candidate: Dictionary = candidates[index]
 		var score: float = float(candidate.get("score", 0.0))
+		# Keep component columns blank for secret types, which use another scoring model.
 		file.store_csv_line(PackedStringArray([
 			screenshot_name, str(cell.map_cell.y + 1), str(cell.map_cell.x + 1),
 			family, str(index + 1), str(candidate.get("kind", -1)),
 			str(candidate.get("name", "")), str(score), str(best - score),
+			str(candidate.get("silhouette_score", "")) if family == "SPECIAL" else "",
+			str(candidate.get("luminance_pattern_score", "")) if family == "SPECIAL" else "",
 		]))
 	return candidates.size()
 

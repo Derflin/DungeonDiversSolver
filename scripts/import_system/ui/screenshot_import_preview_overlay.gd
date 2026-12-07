@@ -29,6 +29,8 @@ var _has_suggestion: bool = false
 # The grid owns per-cell results; this overlay only reads them and requests redraws.
 var _cell_grid: ScreenshotCellGrid = null
 var _room_properties: ScreenshotRoomPropertyGrid = null
+# Optional type markers are projected over the original screenshot without editing it.
+var _room_types: ScreenshotRoomTypeGrid = null
 var _active_cell: Vector2i = Vector2i(-1, -1)
 var _inspected_cell: Vector2i = Vector2i(-1, -1)
 
@@ -52,6 +54,7 @@ func clear_preview() -> void:
 	_has_suggestion = false
 	_cell_grid = null
 	_room_properties = null
+	_room_types = null
 	_initial_occupancies.clear()
 	_active_cell = Vector2i(-1, -1)
 	_inspected_cell = Vector2i(-1, -1)
@@ -81,6 +84,7 @@ func set_effective_bounds(bounds: ScreenshotEffectiveBounds) -> void:
 func set_cell_grid(grid: ScreenshotCellGrid) -> void:
 	_cell_grid = grid
 	_room_properties = null
+	_room_types = null
 	_initial_occupancies.clear()
 	_active_cell = Vector2i(-1, -1)
 	_inspected_cell = Vector2i(-1, -1)
@@ -172,6 +176,22 @@ func notify_room_property_result(result: ScreenshotRoomPropertyResult) -> void:
 	if _room_properties != null and _room_properties.owns_result(result):
 		queue_redraw()
 
+## Receives the same validated room-type grid as the reconstructed preview.
+## [param types] is the optional current attempt's classification grid.
+func set_room_type_grid(types: ScreenshotRoomTypeGrid) -> void:
+	# Do not display type data from an unrelated structure or previous attempt.
+	_room_types = types if types != null and _room_properties != null \
+			and types.matches_room_properties(_room_properties) else null
+	queue_redraw()
+
+
+## Repaints this overlay without editing the original screenshot image.
+## [param result] is the currently displayed room-type result.
+func notify_room_type_result(result: ScreenshotRoomTypeResult) -> void:
+	if _room_types != null and result != null \
+			and _room_types.get_result(result.map_cell) == result:
+		queue_redraw()
+
 #endregion
 
 
@@ -249,6 +269,7 @@ func _draw() -> void:
 		_draw_clipped_grid(image_rect, source_size, focus_rect)
 	
 	_draw_room_properties(image_rect, source_size, focus_rect)
+	_draw_room_types(image_rect, source_size, focus_rect)
 	
 	if _effective_bounds != null:
 		_draw_source_square(_effective_bounds.source_bounds_px, image_rect, source_size, ACCEPTED_COLOR, false)
@@ -361,6 +382,25 @@ func _draw_room_properties(image_rect: Rect2, source_size: Vector2, focus_rect: 
 			return Rect2()
 		return _project_rect(cell.source_rect_px, image_rect, source_size)
 	ScreenshotRoomPropertyPreviewPainter.draw_properties(self, _room_properties, cell_rect_for_property)
+
+
+## Projects accepted type icons through the same screenshot-coordinate transform.
+## [param image_rect] is the letterboxed screenshot's displayed rectangle.
+## [param source_size] is the original screenshot's pixel dimensions.
+## [param focus_rect] is the permitted source-pixel projection region.
+func _draw_room_types(image_rect: Rect2, source_size: Vector2, focus_rect: Rect2) -> void:
+	if _room_types == null or _cell_grid == null:
+		return
+	
+	# Omit clipped/unseen rooms rather than positioning icons outside their source cells.
+	var cell_rect_for_type: Callable = func(map_cell: Vector2i) -> Rect2:
+		var cell: ScreenshotCellObservation = _cell_grid.get_cell(map_cell)
+		if cell == null or not cell.is_fully_visible():
+			return Rect2()
+		if not focus_rect.encloses(cell.source_rect_px):
+			return Rect2()
+		return _project_rect(cell.source_rect_px, image_rect, source_size)
+	ScreenshotRoomTypePreviewPainter.draw_types(self, _room_types, cell_rect_for_type)
 
 
 ## Draws per-cell occupancy over the screenshot without editing its texture.

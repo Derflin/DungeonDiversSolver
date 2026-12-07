@@ -1,0 +1,151 @@
+class_name ScreenshotRoomTypeDecisionAnalyzer
+extends RefCounted
+
+
+# Heuristic acceptance limits are deliberately more restrictive than candidate ranking.
+# Scores are similarities, not calibrated probabilities of correct classification.
+const SECRET_MIN_SCORE: float = 0.78
+const SECRET_MIN_MARGIN: float = 0.05
+const SPECIAL_MIN_SCORE: float = 0.78
+const SPECIAL_MIN_MARGIN: float = 0.07
+const ORDINARY_MAX_SPECIAL_SCORE: float = 0.60
+const ORDINARY_MAX_SPECIAL_MARGIN: float = 0.12
+
+
+#region Classification
+
+## Converts completed room-artwork observations into one reviewable classification.
+## [param cell] is the confirmed occupied cell and its original visibility record.
+## [param types] owns the completed structural restrictions and room-type results.
+## [param evidence] contains shared-pattern, shared-glyph, and ranked-candidate observations.
+## Returns a state, optional catalog kind, heuristic score, and decision explanation.
+static func classify_cell(
+	cell: ScreenshotCellObservation, types: ScreenshotRoomTypeGrid,
+	evidence: Dictionary
+) -> Dictionary:
+	# Reject unavailable source geometry and unowned or non-room observations.
+	if cell == null or types == null or types.get_result(cell.map_cell) == null \
+			or cell.occupancy != ScreenshotCellObservation.Occupancy.ROOM:
+		return _uncertain("No confirmed occupied room is available for classification.", "INVALID_SOURCE")
+	if not cell.is_fully_visible() or not cell.has_visible_pixels():
+		return _uncertain("The room is not fully visible in the screenshot.", "PARTIAL_VISIBILITY")
+	
+	# The shared question-mark glyph is strong secret evidence, but an ambiguous
+	# individual candidate or glyph-only fallback must never become a guessed type.
+	var restriction: int = types.get_secret_restriction(cell.map_cell)
+	if restriction < 0:
+		return _uncertain("Structural secret eligibility is unavailable.", "STRUCTURE_UNAVAILABLE")
+	var pattern: String = str(evidence.get("secret_signature_state", "UNAVAILABLE"))
+	var glyph: String = str(evidence.get("secret_glyph_state", "UNAVAILABLE"))
+	var secret_state: String = str(evidence.get("secret_candidate_state", "UNAVAILABLE"))
+	if restriction == ScreenshotRoomTypeGrid.SecretRestriction.NONE and glyph == "LIKELY":
+		if secret_state != "RANKED":
+			return _uncertain("A secret glyph is visible, but its individual type is unresolved.", "SECRET_GLYPH_UNRESOLVED")
+		if pattern != "LIKELY" and pattern != "AMBIGUOUS":
+			return _uncertain("The secret glyph has no supported layered-artwork comparison.", "SECRET_PATTERN_UNSUPPORTED")
+		var secret_candidates: Array = evidence.get("secret_candidate_all", [])
+		if secret_candidates.is_empty():
+			return _uncertain("No secret reference was available for this glyph.", "SECRET_CANDIDATES_MISSING")
+		var secret_best: Dictionary = secret_candidates[0]
+		var secret_score: float = float(secret_best.get("score", 0.0))
+		var secret_margin: float = float(evidence.get("secret_candidate_margin", 0.0))
+		var secret_kind: int = int(secret_best.get("kind", -1))
+		if secret_score >= SECRET_MIN_SCORE and secret_margin >= SECRET_MIN_MARGIN \
+				and RoomSecretType.Kind.values().has(secret_kind) \
+				and secret_kind != RoomSecretType.Kind.NONE:
+			return _decision(
+				ScreenshotRoomTypeResult.State.SECRET,
+				RoomSpecialType.Kind.NONE, secret_kind, secret_score,
+				"A shared secret glyph and layered artwork support a distinct static type.",
+				"STATIC_SECRET_MATCH"
+			)
+		return _uncertain("Secret candidates do not separate sufficiently to identify a type.", "SECRET_CANDIDATES_AMBIGUOUS")
+	
+	# Do not choose an ordinary or special room when secret evidence is unresolved.
+	if restriction == ScreenshotRoomTypeGrid.SecretRestriction.NONE \
+			and (glyph == "AMBIGUOUS" or pattern == "LIKELY" or pattern == "AMBIGUOUS"):
+		return _uncertain("Possible secret artwork is not resolved to a specific type.", "POSSIBLE_SECRET")
+	if glyph == "UNAVAILABLE" or pattern == "UNAVAILABLE":
+		return _uncertain("Visual observations are incomplete.", "VISUAL_EVIDENCE_UNAVAILABLE")
+	
+	# Select a special only when its strongest icon match is sufficiently distinct.
+	if str(evidence.get("special_candidate_state", "")) != "RANKED":
+		return _uncertain("No complete special-room reference ranking exists.", "SPECIAL_CANDIDATES_UNAVAILABLE")
+	var special_candidates: Array = evidence.get("special_candidate_all", [])
+	if special_candidates.is_empty():
+		return _uncertain("No special-room reference was ranked.", "SPECIAL_CANDIDATES_MISSING")
+	var special_best: Dictionary = special_candidates[0]
+	var special_score: float = float(special_best.get("score", 0.0))
+	var special_margin: float = float(evidence.get("special_candidate_margin", 0.0))
+	var special_kind: int = int(special_best.get("kind", -1))
+	if special_score >= SPECIAL_MIN_SCORE and special_margin >= SPECIAL_MIN_MARGIN \
+			and RoomSpecialType.Kind.values().has(special_kind) \
+			and special_kind != RoomSpecialType.Kind.NONE:
+		# High-scoring Entrance-like patterns can also be caused by barricaded floor art.
+		# Preserve these as uncertain until stronger entrance-specific evidence is available.
+		var has_barricade: bool = (restriction & ScreenshotRoomTypeGrid.SecretRestriction.BARRICADE) != 0
+		if special_kind == RoomSpecialType.Kind.ENTRANCE and has_barricade:
+			return _uncertain("A barricaded cell can imitate the Entrance icon pattern.", "BARRICADED_ENTRANCE_AMBIGUITY")
+		return _decision(
+			ScreenshotRoomTypeResult.State.SPECIAL,
+			special_kind, RoomSecretType.Kind.NONE, special_score,
+			"One special-room icon is supported by a distinct static reference match.",
+			"STATIC_SPECIAL_MATCH"
+		)
+	
+	# Ordinary means the room exists AND several independent type checks are negative.
+	# Keep weakly matched icons unresolved instead of interpreting any mismatch as NONE.
+	var secret_negative: bool = restriction != ScreenshotRoomTypeGrid.SecretRestriction.NONE \
+			or (glyph == "NOT_OBSERVED" and pattern == "NOT_OBSERVED")
+	if secret_negative and special_score <= ORDINARY_MAX_SPECIAL_SCORE \
+			and special_margin <= ORDINARY_MAX_SPECIAL_MARGIN:
+		return _decision(
+			ScreenshotRoomTypeResult.State.NONE,
+			RoomSpecialType.Kind.NONE, RoomSecretType.Kind.NONE,
+			clampf(1.0 - special_score, 0.0, 1.0),
+			"Confirmed room with strong negative secret and special-icon evidence.",
+			"SUPPORTED_ORDINARY_ROOM"
+		)
+	return _uncertain("No individual type is sufficiently supported; ordinary status is not proven.", "TYPE_EVIDENCE_INCONCLUSIVE")
+
+#endregion
+
+
+#region Results
+
+## Constructs an accepted classification and a separate explanation for inspection.
+## [param state] is the accepted room-type classification.
+## [param special_kind] identifies the special type or NONE.
+## [param secret_kind] identifies the secret type or NONE.
+## [param score] is a bounded heuristic score, not a probability.
+## [param reason] describes why the evidence supports this decision.
+## [param rule] identifies the decision rule for diagnostics.
+static func _decision(
+	state: ScreenshotRoomTypeResult.State,
+	special_kind: int, secret_kind: int,
+	score: float, reason: String, rule: String
+) -> Dictionary:
+	return {
+		"state": state,
+		"special_kind": special_kind,
+		"secret_kind": secret_kind,
+		"score": clampf(score, 0.0, 1.0),
+		"details": {
+			"type_decision_reason": reason,
+			"type_decision_rule": rule,
+			"type_decision_score": clampf(score, 0.0, 1.0),
+		},
+	}
+
+
+## Creates a non-committal classification when visual evidence is insufficient.
+## [param reason] explains which uncertainty remains unresolved.
+## [param rule] identifies the unresolved condition for diagnostics.
+static func _uncertain(reason: String, rule: String) -> Dictionary:
+	return _decision(
+		ScreenshotRoomTypeResult.State.UNCERTAIN,
+		RoomSpecialType.Kind.NONE, RoomSecretType.Kind.NONE,
+		0.0, reason, rule
+	)
+
+#endregion

@@ -309,8 +309,28 @@ func set_room_type_grid(types: ScreenshotRoomTypeGrid) -> void:
 		return
 	_room_types = types
 	
+	# Both preview modes consume the same attempt-scoped result objects.
+	user_preview_overlay.set_room_type_grid(types)
+	reconstructed_preview.set_room_type_grid(types)
+	
 	# Refresh an open inspection report when its source becomes available.
 	if _inspected_cell != null and cell_inspection_toggle.button_pressed:
+		_inspect_cell(_inspected_cell)
+
+
+## Refreshes both previews after one classification result changes.
+## [param result] belongs to the currently presented room-type grid.
+func notify_room_type_result(result: ScreenshotRoomTypeResult) -> void:
+	# Reject outdated results from a cancelled or replaced screenshot attempt.
+	if _room_types == null or result == null \
+			or _room_types.get_result(result.map_cell) != result:
+		return
+	
+	# Repaint labels and optional icon markers without regenerating textures.
+	user_preview_overlay.notify_room_type_result(result)
+	reconstructed_preview.notify_room_type_result(result)
+	if _inspected_cell != null and _inspected_cell.map_cell == result.map_cell \
+			and cell_inspection_toggle.button_pressed:
 		_inspect_cell(_inspected_cell)
 
 
@@ -526,8 +546,8 @@ func show_secret_signature_processing(types: ScreenshotRoomTypeGrid) -> void:
 	_set_completed_stages(4)
 	
 	# Keep both existing preview modes available without drawing type guesses.
-	stage_label.text = "Comparing room-type artwork"
-	message_label.text = "Evaluating secret-room patterns and static secret/special candidates. Individual room types are not being assigned."
+	stage_label.text = "Recognizing room types"
+	message_label.text = "Comparing visual evidence and assigning supported room types. Uncertain identities remain unresolved."
 	cell_progress_label.visible = true
 	cell_progress_label.text = "Preparing room signatures..."
 	current_progress_detail_label.text = "Preparing room-type visual measurements"
@@ -540,30 +560,31 @@ func show_secret_signature_processing(types: ScreenshotRoomTypeGrid) -> void:
 	_queue_scroll_area_update()
 
 
-## Shows provisional pattern totals while leaving all type identities unresolved.
-## [param types] is the session's completed room-signature evidence grid.
+## Presents the accepted and uncertain room-type results for user review.
+## [param types] is the session's completed room-type result grid.
 func show_secret_signature_complete(types: ScreenshotRoomTypeGrid) -> void:
 	if types == null or types != _room_types or _room_properties == null \
 			or not types.matches_room_properties(_room_properties):
 		return
 	
-	# Report evidence categories rather than treating a pattern as a secret type.
-	var counts: Dictionary = {}
-	for result in types.get_results():
-		var state: String = str(result.evidence.get("secret_signature_state", "UNAVAILABLE"))
-		counts[state] = int(counts.get(state, 0)) + 1
 	_processing = false
 	_room_properties_processing = false
-	_set_completed_stages(4)
-	stage_label.text = "Room-type visual evidence ready"
+	
+	# The recognition checkpoint is complete; later HUD/review stages remain pending.
+	_set_completed_stages(5)
+	stage_label.text = "Room-type recognition ready for review"
+	
+	# Summarize actual stored decisions without interpreting candidate rankings as accepted types.
+	var type_counts: Dictionary = {}
+	for result in types.get_results():
+		var label: String = result.get_state_label()
+		type_counts[label] = int(type_counts.get(label, 0)) + 1
 	message_label.text = (
-		"Provisional patterns: %d likely, %d ambiguous, %d not observed; "
-		+ "%d excluded by confirmed structure, %d unavailable. "
-		+ "All individual room types remain uncertain. The map is unchanged."
+		"Recognized: %d special, %d secret, %d ordinary; %d uncertain. "
+		+ "Please inspect uncertain cells before applying a map. The current map is unchanged."
 	) % [
-		int(counts.get("LIKELY", 0)), int(counts.get("AMBIGUOUS", 0)),
-		int(counts.get("NOT_OBSERVED", 0)), int(counts.get("EXCLUDED", 0)),
-		int(counts.get("UNAVAILABLE", 0))
+		int(type_counts.get("SPECIAL", 0)), int(type_counts.get("SECRET", 0)),
+		int(type_counts.get("NONE (ordinary room)", 0)), int(type_counts.get("UNCERTAIN", 0))
 	]
 	cell_progress_label.text = "%d occupied rooms examined" % types.get_results().size()
 	
@@ -572,7 +593,7 @@ func show_secret_signature_complete(types: ScreenshotRoomTypeGrid) -> void:
 	reconstructed_preview.clear_active_cell()
 	cell_inspection_toggle.visible = true
 	diagnostics_toggle.disabled = false
-	current_progress_detail_label.text = "Room-type evidence ready for inspection"
+	current_progress_detail_label.text = "Room-type decisions ready for inspection"
 	current_progress_bar.indeterminate = false
 	current_progress_bar.min_value = 0.0
 	current_progress_bar.max_value = 1.0

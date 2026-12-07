@@ -907,20 +907,30 @@ func _analyze_room_type_visual_evidence(
 		)
 		evidence.merge(candidate_evidence, true)
 		
-		# Compare special-room icon silhouettes independently of secret eligibility.
+		# Compare special-room icon candidates independently of secret eligibility.
 		var special_evidence: Dictionary = ScreenshotSpecialTypeCandidateAnalyzer.rank_cell(
 			active_session.source_image, cell
 		)
 		evidence.merge(special_evidence, true)
+		
+		# Accept only type identities supported by independent completed observations.
+		var decision: Dictionary = ScreenshotRoomTypeDecisionAnalyzer.classify_cell(
+			cell, types, evidence
+		)
+		evidence.merge(decision.get("details", {}), true)
 		if not types.set_type_result(
-			room.map_cell, ScreenshotRoomTypeResult.State.UNCERTAIN,
-			RoomSpecialType.Kind.NONE, RoomSecretType.Kind.NONE, 0.0, evidence
+			room.map_cell, decision["state"],
+			decision["special_kind"], decision["secret_kind"],
+			float(decision["score"]), evidence
 		):
 			_room_type_visual_running = false
 			active_session.fail("A secret-room pattern result could not be recorded.")
 			screenshot_import_dialog.show_error("A secret-room pattern result could not be recorded.")
 			_set_input_active(true)
 			return
+		
+		# Refresh both read-only views from the newly stored classification result.
+		screenshot_import_dialog.notify_room_type_result(room)
 		
 		# Advance progress by one room and yield to redraw/cancellation input.
 		screenshot_import_dialog.set_active_room_property_cell(room.map_cell)

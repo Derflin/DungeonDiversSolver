@@ -20,6 +20,8 @@ const MARGIN: float = 12.0
 
 var _cell_grid: ScreenshotCellGrid = null
 var _room_properties: ScreenshotRoomPropertyGrid = null
+# Visual-type decorations are read from the same attempt-scoped session grid.
+var _room_types: ScreenshotRoomTypeGrid = null
 var _active_cell: Vector2i = Vector2i(-1, -1)
 var _inspected_cell: Vector2i = Vector2i(-1, -1)
 
@@ -39,6 +41,7 @@ func _ready() -> void:
 func clear_preview() -> void:
 	_cell_grid = null
 	_room_properties = null
+	_room_types = null
 	_initial_occupancies.clear()
 	_active_cell = Vector2i(-1, -1)
 	_inspected_cell = Vector2i(-1, -1)
@@ -49,6 +52,7 @@ func clear_preview() -> void:
 func set_cell_grid(grid: ScreenshotCellGrid) -> void:
 	_cell_grid = grid
 	_room_properties = null
+	_room_types = null
 	_initial_occupancies.clear()
 	_active_cell = Vector2i(-1, -1)
 	_inspected_cell = Vector2i(-1, -1)
@@ -136,6 +140,22 @@ func notify_room_property_result(result: ScreenshotRoomPropertyResult) -> void:
 	if _room_properties != null and _room_properties.owns_result(result):
 		queue_redraw()
 
+## Receives the visual decisions derived from this preview's completed structure.
+## [param types] is the current attempt's room-only type grid.
+func set_room_type_grid(types: ScreenshotRoomTypeGrid) -> void:
+	# Refuse a result grid that belongs to a different structural snapshot.
+	_room_types = types if types != null and _room_properties != null \
+			and types.matches_room_properties(_room_properties) else null
+	queue_redraw()
+
+
+## Repaints accepted icons without modifying the stored observation.
+## [param result] is one result from the currently displayed grid.
+func notify_room_type_result(result: ScreenshotRoomTypeResult) -> void:
+	if _room_types != null and result != null \
+			and _room_types.get_result(result.map_cell) == result:
+		queue_redraw()
+
 #endregion
 
 
@@ -165,6 +185,7 @@ func _draw() -> void:
 		_draw_cell(cell, cell_rect)
 	
 	_draw_room_properties(board_origin, cell_side)
+	_draw_room_types(board_origin, cell_side)
 	
 	if _active_cell.x >= 0:
 		var active: ScreenshotCellObservation = _cell_grid.get_cell(_active_cell)
@@ -191,6 +212,21 @@ func _draw_room_properties(board_origin: Vector2, cell_side: float) -> void:
 			return Rect2()
 		return Rect2(board_origin + Vector2(map_cell) * cell_side, Vector2.ONE * cell_side)
 	ScreenshotRoomPropertyPreviewPainter.draw_properties(self, _room_properties, cell_rect_for_property)
+
+
+## Draws compact accepted type icons without replacing the occupancy artwork.
+## [param board_origin] is the displayed logical map's upper-left position.
+## [param cell_side] is the displayed side length of one logical map cell.
+func _draw_room_types(board_origin: Vector2, cell_side: float) -> void:
+	if _room_types == null or _cell_grid == null:
+		return
+	
+	# Project only confirmed room coordinates into the existing map layout.
+	var cell_rect_for_type: Callable = func(map_cell: Vector2i) -> Rect2:
+		if _cell_grid.get_cell(map_cell) == null:
+			return Rect2()
+		return Rect2(board_origin + Vector2(map_cell) * cell_side, Vector2.ONE * cell_side)
+	ScreenshotRoomTypePreviewPainter.draw_types(self, _room_types, cell_rect_for_type)
 
 
 func _draw_inspected_shared_edges(board_origin: Vector2, cell_side: float) -> void:

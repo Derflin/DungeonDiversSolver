@@ -59,6 +59,7 @@ static func export_reports(
 	# Include every logical cell so labeling can also reveal missing room detections.
 	var occupancy_counts: Dictionary = {}
 	var signature_counts: Dictionary = {}
+	var type_decision_counts: Dictionary = {}
 	var candidate_rows: int = 0
 	var room_rows: int = 0
 	for cell: ScreenshotCellObservation in grid.get_cells():
@@ -68,8 +69,11 @@ static func export_reports(
 		occupancy_counts[occupancy] = int(occupancy_counts.get(occupancy, 0)) + 1
 		var signature: String = str(evidence.get("secret_signature_state", "NO_ROOM_RESULT"))
 		if room != null:
+			# Count the accepted and unresolved outcomes without rerunning recognition.
 			room_rows += 1
 			signature_counts[signature] = int(signature_counts.get(signature, 0)) + 1
+			var state_label: String = room.get_state_label()
+			type_decision_counts[state_label] = int(type_decision_counts.get(state_label, 0)) + 1
 			candidate_rows += _write_candidate_rows(
 				candidates_file, screenshot_name, cell, "SECRET",
 				evidence.get("secret_candidate_all", [])
@@ -84,7 +88,7 @@ static func export_reports(
 	
 	# Save a compact provenance summary without mixing in user-supplied ground truth.
 	var summary: Dictionary = {
-		"format_version": 4,
+		"format_version": 5,
 		"screenshot": screenshot_name,
 		"session_id": types.session_id,
 		"attempt_id": types.attempt_id,
@@ -96,6 +100,7 @@ static func export_reports(
 		"candidate_rows": candidate_rows,
 		"occupancy_counts": occupancy_counts,
 		"secret_signature_counts": signature_counts,
+		"room_type_decision_counts": type_decision_counts,
 		"candidate_scores_comparable_across_families": false,
 		"special_matcher": "Silhouette plus exposure-adjusted icon luminance pattern, diagnostic only",
 		"secret_matcher": "Static reference ranking with targeted red accents and glyph-aligned or glyph-only icon evidence; diagnostic only",
@@ -131,7 +136,8 @@ static func _write_cells_header(file: FileAccess) -> void:
 		"screenshot", "map_row", "map_column", "measured_row", "measured_column",
 		"visibility", "visible_fraction", "occupancy", "occupancy_reason",
 		"expected_category", "expected_type", "label_notes",
-		"type_state", "secret_restriction", "secret_pattern_state", "secret_pattern_score",
+		"type_state", "accepted_type_kind", "decision_score", "decision_rule", "decision_reason",
+		"secret_restriction", "secret_pattern_state", "secret_pattern_score",
 		"secret_pattern_contrast", "secret_pattern_noise_ratio",
 		"secret_candidates_state", "secret_best_type", "secret_best_score", "secret_margin",
 		"special_candidates_state", "special_best_type", "special_best_score", "special_margin",
@@ -169,6 +175,14 @@ static func _write_cell_row(
 	var special_candidates: Array = evidence.get("special_candidate_all", [])
 	var restriction: int = types.get_secret_restriction(cell.map_cell) if room != null else -1
 	var rect: Rect2 = cell.source_rect_px
+	
+	# Only accepted special and secret results have a meaningful catalog kind.
+	var accepted_kind: String = ""
+	if room != null:
+		if room.state == ScreenshotRoomTypeResult.State.SPECIAL:
+			accepted_kind = str(room.special_kind)
+		elif room.state == ScreenshotRoomTypeResult.State.SECRET:
+			accepted_kind = str(room.secret_kind)
 	file.store_csv_line(PackedStringArray([
 		screenshot_name, str(cell.map_cell.y + 1), str(cell.map_cell.x + 1),
 		str(cell.measured_grid_cell.y + 1), str(cell.measured_grid_cell.x + 1),
@@ -176,6 +190,10 @@ static func _write_cell_row(
 		_occupancy_name(cell.occupancy), str(cell.occupancy_evidence.get("reason", "")),
 		"", "", "",
 		room.get_state_label() if room != null else "NO_ROOM_RESULT",
+		accepted_kind,
+		str(room.confidence) if room != null and room.state != ScreenshotRoomTypeResult.State.NOT_ANALYZED else "",
+		str(evidence.get("type_decision_rule", "")),
+		str(evidence.get("type_decision_reason", "")),
 		_restriction_name(restriction),
 		str(evidence.get("secret_signature_state", "")),
 		_number_or_empty(evidence, "secret_signature_score"),

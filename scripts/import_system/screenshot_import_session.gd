@@ -434,15 +434,18 @@ func begin_room_type_signature_analysis() -> bool:
 	return true
 
 
-## Completes a diagnostic signature pass without assigning actual room identities.
+## Completes visual recognition after every occupied room has a validated decision.
 func finish_room_type_signature_analysis() -> bool:
-	# Require evidence for each occupied room, including excluded and cropped rooms.
+	# Confirm the current attempt still owns all completed structural observations.
 	if stage != Stage.ANALYZING_ROOM_TYPES or _room_types == null \
 			or not _room_types.matches_room_properties(_room_properties):
 		return false
+	
+	# Require a supported result and the original source evidence for every room.
 	for result in _room_types.get_results():
-		if result.state != ScreenshotRoomTypeResult.State.UNCERTAIN \
-				or not result.evidence.has("secret_signature_state"):
+		if result.state == ScreenshotRoomTypeResult.State.NOT_ANALYZED \
+				or not result.evidence.has("secret_signature_state") \
+				or not result.evidence.has("type_decision_rule"):
 			return false
 	
 	# A completed signature pass is not equivalent to completed type recognition.

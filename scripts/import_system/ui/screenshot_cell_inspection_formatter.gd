@@ -84,6 +84,24 @@ static func _append_room_type_report(
 	lines.append("")
 	lines.append("Room-type recognition:")
 	lines.append("Classification: %s" % result.get_state_label())
+	
+	# Show an accepted catalog identity only when the stored state contains one.
+	if result.state == ScreenshotRoomTypeResult.State.SPECIAL:
+		var special_catalog: RoomSpecialCatalog = GameData.room_special_types
+		var special_type: RoomSpecialType = special_catalog.get_type(result.special_kind) if special_catalog != null else null
+		lines.append("Recognized type: %s" % (special_type.get_display_name() if special_type != null else str(result.special_kind)))
+	elif result.state == ScreenshotRoomTypeResult.State.SECRET:
+		var secret_catalog: RoomSecretCatalog = GameData.room_secret_types
+		var secret_type: RoomSecretType = secret_catalog.get_type(result.secret_kind) if secret_catalog != null else null
+		lines.append("Recognized type: %s" % (secret_type.get_display_name() if secret_type != null else str(result.secret_kind)))
+	elif result.state == ScreenshotRoomTypeResult.State.NONE:
+		lines.append("Recognized type: Ordinary room (no special or secret type)")
+	
+	# Preserve candidate scores separately from the classification explanation.
+	if result.state != ScreenshotRoomTypeResult.State.NOT_ANALYZED:
+		lines.append("Decision score: %.3f (heuristic; not a probability)" % result.confidence)
+		lines.append("Decision rule: %s" % str(result.evidence.get("type_decision_rule", "not recorded")))
+		lines.append("Decision reason: %s" % str(result.evidence.get("type_decision_reason", "not recorded")))
 	match types.get_secret_restriction(cell.map_cell):
 		ScreenshotRoomTypeGrid.SecretRestriction.NONE:
 			lines.append("Secret candidates: allowed (no confirmed connection/barricade)")

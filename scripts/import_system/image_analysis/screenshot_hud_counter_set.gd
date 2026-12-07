@@ -1,0 +1,117 @@
+class_name ScreenshotHudCounterSet
+extends RefCounted
+
+
+# This collection belongs to exactly one screenshot session and attempt.
+# It contains observational candidates, not an authoritative settings dictionary.
+var session_id: int = -1
+var attempt_id: int = -1
+var source_image_size: Vector2i = Vector2i.ZERO
+var _results: Array[ScreenshotHudCounterResult] = []
+var _analysis_complete: bool = false
+
+
+#region Construction
+
+## Allocates an empty HUD candidate collection for the active screenshot attempt.
+## [param id] is the owning import session identity.
+## [param attempt] is the owning screenshot attempt identity.
+## [param image] is the source screenshot, not its scaled preview.
+static func create_for_attempt(id: int, attempt: int, image: Image) -> ScreenshotHudCounterSet:
+	if id < 0 or attempt < 1 or image == null or image.is_empty():
+		return null
+	
+	# Preserve source-image dimensions for validating all future rectangles.
+	var created := ScreenshotHudCounterSet.new()
+	created.session_id = id
+	created.attempt_id = attempt
+	created.source_image_size = image.get_size()
+	return created
+
+
+## Confirms that the collection still belongs to the expected source image/attempt.
+## [param id] is the currently active session identity.
+## [param attempt] is the currently active attempt identity.
+## [param image] is the currently retained original screenshot.
+func matches_attempt(id: int, attempt: int, image: Image) -> bool:
+	return image != null and not image.is_empty() \
+		and session_id == id and attempt_id == attempt \
+		and source_image_size == image.get_size()
+
+#endregion
+
+
+#region Observation Storage
+
+## Stores one validated observation; never assigns a GameSettings maximum.
+## [param result] is one fully classified candidate, including uncertain candidates.
+func add_result(result: ScreenshotHudCounterResult) -> bool:
+	if _analysis_complete or result == null \
+			or result.state == ScreenshotHudCounterResult.State.NOT_ANALYZED:
+		return false
+	if _results.has(result):
+		return false
+	
+	# Reject pixel regions outside the screenshot rather than silently clipping them.
+	for area in result.get_source_rectangles().values():
+		var rect: Rect2i = area
+		if rect.position.x < 0 or rect.position.y < 0 \
+				or rect.end.x > source_image_size.x or rect.end.y > source_image_size.y:
+			return false
+	
+	# Publish only frozen observations; later analysis must add a new candidate.
+	if not result.seal():
+		return false
+	_results.append(result)
+	return true
+
+
+## Marks a genuinely executed HUD analysis as complete, even if some values are unknown.
+func finish_analysis() -> bool:
+	if _analysis_complete:
+		return false
+	_analysis_complete = true
+	return true
+
+#endregion
+
+
+#region Queries
+
+## Reports whether recognition actually finished rather than being merely prepared.
+func is_complete() -> bool:
+	return _analysis_complete
+
+
+## Returns the collected candidates in insertion order without exposing the list.
+func get_results() -> Array[ScreenshotHudCounterResult]:
+	return _results.duplicate()
+
+
+## Returns only unambiguous identified maxima; a duplicated kind is withheld.
+## Missing kinds are not interpreted as zero, and X is never returned as Y.
+func get_proposed_maxima() -> Dictionary:
+	# Until recognition finishes, there are no safe proposals to report.
+	if not _analysis_complete:
+		return {}
+	
+	var kind_occurrences: Dictionary = {}
+	var proposed: Dictionary = {}
+	
+	# Count every identified candidate, including ambiguous competitors for one kind.
+	for result in _results:
+		if result.secret_kind == RoomSecretType.Kind.NONE:
+			continue
+		var kind: RoomSecretType.Kind = result.secret_kind
+		kind_occurrences[kind] = int(kind_occurrences.get(kind, 0)) + 1
+	
+	# Promote only a unique READABLE candidate with its independently parsed Y.
+	for result in _results:
+		if not result.has_proposed_maximum():
+			continue
+		if int(kind_occurrences.get(result.secret_kind, 0)) != 1:
+			continue
+		proposed[result.secret_kind] = result.get_proposed_maximum()
+	return proposed
+
+#endregion

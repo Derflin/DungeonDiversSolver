@@ -143,6 +143,8 @@ func open_dialog() -> void:
 	_session.room_property_result_changed.connect(_on_room_property_result_changed)
 	# Publish type eligibility through the session without changing map state.
 	_session.room_types_changed.connect(screenshot_import_dialog.set_room_type_grid)
+	# Forward uncommitted HUD observations for later read-only review.
+	_session.hud_counters_changed.connect(screenshot_import_dialog.set_hud_counter_set)
 	session_started.emit(_session)
 	screenshot_import_dialog.show_input()
 	_set_input_active(true)
@@ -974,7 +976,17 @@ func _analyze_room_type_visual_evidence(
 		if exported.is_empty():
 			push_warning("Room-type candidate diagnostics could not be exported.")
 	
-	# Present the completed evidence without assigning a final room identity.
+	# Allocate a separate HUD result set without running or completing HUD detection.
+	if _session != active_session or active_session.attempt_id != attempt_id \
+			or not screenshot_import_dialog.visible:
+		return
+	if not active_session.prepare_hud_counter_results():
+		active_session.fail("HUD counter observations could not be prepared.")
+		screenshot_import_dialog.show_error("HUD counter observations could not be prepared.")
+		_set_input_active(true)
+		return
+	
+	# Present unchanged room-type evidence; HUD recognition remains pending.
 	screenshot_import_dialog.show_secret_signature_complete(types)
 
 
@@ -1028,6 +1040,11 @@ func get_room_property_grid() -> ScreenshotRoomPropertyGrid:
 ## Returns attempt-scoped room-type decisions without invoking the classifier.
 func get_room_type_grid() -> ScreenshotRoomTypeGrid:
 	return _session.get_room_type_grid() if _session != null else null
+
+
+## Returns the attempt-scoped HUD candidates without performing recognition.
+func get_hud_counter_set() -> ScreenshotHudCounterSet:
+	return _session.get_hud_counter_set() if _session != null else null
 
 
 ## Exposes the current read-only-by-convention session to future workflow consumers.

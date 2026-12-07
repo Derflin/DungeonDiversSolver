@@ -10,6 +10,7 @@ signal occupancy_recognition_ready(grid: ScreenshotCellGrid)
 signal room_properties_changed(properties: ScreenshotRoomPropertyGrid)
 signal room_property_result_changed(result: ScreenshotRoomPropertyResult)
 signal room_types_changed(types: ScreenshotRoomTypeGrid)
+signal hud_counters_changed(counters: ScreenshotHudCounterSet)
 
 
 enum Stage {
@@ -28,6 +29,8 @@ enum Stage {
 	DIAGONAL_CONNECTIONS_READY,
 	ANALYZING_ROOM_TYPES,
 	ROOM_TYPE_SIGNATURES_READY,
+	ANALYZING_HUD_COUNTERS,
+	HUD_COUNTERS_READY,
 }
 
 
@@ -62,6 +65,8 @@ var _cell_grid: ScreenshotCellGrid = null
 var _room_properties: ScreenshotRoomPropertyGrid = null
 # Room-type results retain the completed directional observations as their source.
 var _room_types: ScreenshotRoomTypeGrid = null
+# Original-image HUD readings are independent attempt-scoped observations.
+var _hud_counters: ScreenshotHudCounterSet = null
 
 
 #region Lifecycle
@@ -135,10 +140,10 @@ func close() -> void:
 
 ## Stores operation counts separately from the workflow lifecycle stage.
 func report_operation(label: String, completed: int, total: int, indeterminate: bool) -> void:
-	# The signature pass reports one completed occupied room per update.
+	# Analysis passes report measured progress without estimating elapsed time.
 	if stage != Stage.PREPARING_IMAGE and stage != Stage.ANALYZING_GRID \
 			and stage != Stage.ANALYZING_OCCUPANCY and stage != Stage.ANALYZING_ROOM_PROPERTIES \
-			and stage != Stage.ANALYZING_ROOM_TYPES:
+			and stage != Stage.ANALYZING_ROOM_TYPES and stage != Stage.ANALYZING_HUD_COUNTERS:
 		return
 	operation_label = label
 	operation_total = maxi(0, total)
@@ -209,7 +214,9 @@ func get_effective_bounds() -> ScreenshotEffectiveBounds:
 			and stage != Stage.ROOM_PROPERTIES_READY and stage != Stage.CARDINAL_CONNECTIONS_READY \
 			and stage != Stage.DIAGONAL_CONNECTIONS_READY \
 			and stage != Stage.ANALYZING_ROOM_TYPES \
-			and stage != Stage.ROOM_TYPE_SIGNATURES_READY) \
+			and stage != Stage.ROOM_TYPE_SIGNATURES_READY \
+			and stage != Stage.ANALYZING_HUD_COUNTERS \
+			and stage != Stage.HUD_COUNTERS_READY) \
 			or grid_result == null:
 		return null
 	
@@ -455,10 +462,63 @@ func finish_room_type_signature_analysis() -> bool:
 #endregion
 
 
+#region HUD Counter Results
+
+## Allocates unrecognized HUD observations only after room-type recognition succeeds.
+func prepare_hud_counter_results() -> bool:
+	# Keep screenshot pixels and room-type observations tied to the same attempt.
+	if stage != Stage.ROOM_TYPE_SIGNATURES_READY or _hud_counters != null \
+			or source_image == null or source_image.is_empty() \
+			or _room_types == null or not _room_types.matches_room_properties(_room_properties):
+		return false
+	
+	# This empty set is NOT_ANALYZED; it must not count as a completed HUD stage.
+	var prepared: ScreenshotHudCounterSet = ScreenshotHudCounterSet.create_for_attempt(
+		session_id, attempt_id, source_image
+	)
+	if prepared == null:
+		return false
+	_hud_counters = prepared
+	hud_counters_changed.emit(_hud_counters)
+	return true
+
+
+## Returns the current attempt's observations, or null before preparation/after cleanup.
+func get_hud_counter_set() -> ScreenshotHudCounterSet:
+	return _hud_counters
+
+
+## Starts the HUD pass only after the current attempt has prepared its result set.
+func begin_hud_counter_analysis() -> bool:
+	if stage != Stage.ROOM_TYPE_SIGNATURES_READY or _hud_counters == null \
+			or not _hud_counters.matches_attempt(session_id, attempt_id, source_image) \
+			or _hud_counters.is_complete():
+		return false
+	_set_stage(Stage.ANALYZING_HUD_COUNTERS)
+	return true
+
+
+## Completes the HUD stage only after an analyzer explicitly finishes the result set.
+func finish_hud_counter_analysis() -> bool:
+	if stage != Stage.ANALYZING_HUD_COUNTERS or _hud_counters == null \
+			or not _hud_counters.matches_attempt(session_id, attempt_id, source_image) \
+			or not _hud_counters.is_complete():
+		return false
+	_set_stage(Stage.HUD_COUNTERS_READY)
+	return true
+
+#endregion
+
+
 #region Result Cleanup
 
-## Discards attempt-scoped type, directional and occupancy results in source order.
+## Discards HUD, type, directional and occupancy observations in dependency order.
 func _clear_cell_grid() -> void:
+	# Release HUD readings before the room-type checkpoint that created them.
+	if _hud_counters != null:
+		_hud_counters = null
+		hud_counters_changed.emit(null)
+	
 	# Release visual classifications before their directional source is discarded.
 	if _room_types != null:
 		_room_types = null

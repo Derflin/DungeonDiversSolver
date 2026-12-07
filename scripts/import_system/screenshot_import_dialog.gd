@@ -32,6 +32,8 @@ var _room_properties: ScreenshotRoomPropertyGrid = null
 var _room_properties_processing: bool = false
 # Type classifications are a presentation reference owned by the active session.
 var _room_types: ScreenshotRoomTypeGrid = null
+# Proposed HUD observations remain owned by the import session, never the UI.
+var _hud_counter_set: ScreenshotHudCounterSet = null
 
 # Enables both preview modes during the presentation-only final result reveal.
 var _final_reveal_active: bool = false
@@ -130,6 +132,12 @@ func set_workflow_stage(stage: int) -> void:
 			_set_completed_stages(3)
 		ScreenshotImportSession.Stage.ROOM_PROPERTIES_READY:
 			_set_completed_stages(4)
+		ScreenshotImportSession.Stage.ROOM_TYPE_SIGNATURES_READY:
+			_set_completed_stages(5)
+		ScreenshotImportSession.Stage.ANALYZING_HUD_COUNTERS:
+			_set_completed_stages(5)
+		ScreenshotImportSession.Stage.HUD_COUNTERS_READY:
+			_set_completed_stages(6)
 		ScreenshotImportSession.Stage.AWAITING_BOUNDS:
 			_refresh_checkpoint()
 		_:
@@ -316,6 +324,17 @@ func set_room_type_grid(types: ScreenshotRoomTypeGrid) -> void:
 	# Refresh an open inspection report when its source becomes available.
 	if _inspected_cell != null and cell_inspection_toggle.button_pressed:
 		_inspect_cell(_inspected_cell)
+
+
+## Receives attempt-scoped HUD observations for later inspection without applying them.
+## [param counters] is the current session's HUD set or null during cleanup.
+func set_hud_counter_set(counters: ScreenshotHudCounterSet) -> void:
+	# Ignore stale collections that cannot belong to the displayed room types.
+	if counters != null and (_room_types == null \
+			or counters.session_id != _room_types.session_id \
+			or counters.attempt_id != _room_types.attempt_id):
+		return
+	_hud_counter_set = counters
 
 
 ## Refreshes both previews after one classification result changes.
@@ -581,7 +600,8 @@ func show_secret_signature_complete(types: ScreenshotRoomTypeGrid) -> void:
 		type_counts[label] = int(type_counts.get(label, 0)) + 1
 	message_label.text = (
 		"Recognized: %d special, %d secret, %d ordinary; %d uncertain. "
-		+ "Please inspect uncertain cells before applying a map. The current map is unchanged."
+		+ "HUD secret maxima have not been analyzed yet. "
+		+ "No map or settings changes were made."
 	) % [
 		int(type_counts.get("SPECIAL", 0)), int(type_counts.get("SECRET", 0)),
 		int(type_counts.get("NONE (ordinary room)", 0)), int(type_counts.get("UNCERTAIN", 0))
@@ -811,6 +831,7 @@ func _clear_import_presentation() -> void:
 	_occupancy_grid = null
 	_room_properties = null
 	_room_types = null
+	_hud_counter_set = null
 	_room_properties_processing = false
 	_final_reveal_active = false
 	_clear_cell_inspection()

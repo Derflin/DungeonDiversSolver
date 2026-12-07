@@ -3,7 +3,6 @@ extends RefCounted
 
 
 # Compare each special-room icon's silhouette and relative luminance pattern.
-const SPECIAL_CATALOG = preload("res://data/room_special_types/room_special_catalog.tres")
 const REFERENCE_SPAN: int = 15
 const TOP_CANDIDATES: int = 3
 const ALIGNMENT_OFFSETS: Array[float] = [-0.025, 0.0, 0.025]
@@ -32,9 +31,14 @@ static func rank_cell(source: Image, cell: ScreenshotCellObservation) -> Diction
 	if minf(cell.source_rect_px.size.x, cell.source_rect_px.size.y) < float(REFERENCE_SPAN):
 		return _skipped("UNAVAILABLE", "The source room is too small for icon matching.")
 	
+	# Use the shared special-room catalog assigned to the GameData autoload.
+	var catalog: RoomSpecialCatalog = GameData.room_special_types
+	if catalog == null:
+		return _skipped("UNAVAILABLE", "The special-room catalog is unavailable.")
+	
 	# Compare all catalog entries, regardless of secret-pattern or connection evidence.
 	var candidates: Array[Dictionary] = []
-	for room_type: RoomSpecialType in SPECIAL_CATALOG.get_all():
+	for room_type: RoomSpecialType in catalog.get_all():
 		if room_type == null:
 			continue
 		var mask: Dictionary = _get_icon_mask(room_type)

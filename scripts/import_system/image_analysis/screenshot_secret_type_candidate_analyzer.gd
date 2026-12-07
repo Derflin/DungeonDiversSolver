@@ -3,7 +3,6 @@ extends RefCounted
 
 
 # Resource-based candidates are diagnostic evidence, not accepted room identities.
-const SECRET_CATALOG = preload("res://data/room_secret_types/room_secret_catalog.tres")
 const REFERENCE_SPAN: int = 15
 const TOP_CANDIDATES: int = 3
 const ALIGNMENT_OFFSETS = [-0.025, 0.0, 0.025]
@@ -38,10 +37,15 @@ static func rank_cell(
 	if signature_state != "LIKELY" and signature_state != "AMBIGUOUS":
 		return _skipped("NOT_EVALUATED", "The shared secret pattern did not provide candidate evidence.")
 	
+	# Use the shared secret-room catalog assigned to the GameData autoload.
+	var catalog: RoomSecretCatalog = GameData.room_secret_types
+	if catalog == null:
+		return _skipped("UNAVAILABLE", "The secret-room catalog is unavailable.")
+	
 	# Compare color differences relative to each artwork's outer background.
 	# This reduces the effect of overall floor-color and lighting changes.
 	var candidates: Array[Dictionary] = []
-	for room_type: RoomSecretType in SECRET_CATALOG.get_all():
+	for room_type: RoomSecretType in catalog.get_all():
 		if room_type == null:
 			continue
 		var reference: Image = _get_reference_image(room_type)

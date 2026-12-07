@@ -4,9 +4,6 @@ extends RefCounted
 
 # The common secret-room artwork provides a geometric mask, not a color palette.
 # The outer area belongs to its background; the inner disk belongs to its icon.
-const SHAPE_REFERENCE: Texture2D = preload(
-	"res://assets/icons/secrets/static/DungeonSolvers-Secrets-Common-Full.png"
-)
 const REFERENCE_SIZE: int = 15
 const MIN_CELL_SPAN_PX: float = 15.0
 const ALIGNMENT_OFFSETS = [-0.025, 0.0, 0.025]
@@ -90,9 +87,23 @@ static func _unavailable_result(state: String, reason: String) -> Dictionary:
 ## Builds inner and outer sample masks from a static reference's pixel regions.
 ## Only pixels surrounded by the same region are sampled to reduce edge bleeding.
 static func _get_shape_masks() -> Dictionary:
+	# Return previously extracted geometry for subsequent room comparisons.
 	if not _shape_masks.is_empty():
 		return _shape_masks
-	var reference: Image = SHAPE_REFERENCE.get_image()
+	
+	# Select a known compatible shape rather than depending on catalog entry order.
+	var catalog: RoomSecretCatalog = GameData.room_secret_types
+	if catalog == null:
+		return {}
+	var common_room: RoomSecretType = catalog.get_type(RoomSecretType.Kind.COMMON_ROOM)
+	if common_room == null:
+		return {}
+	var texture: Texture2D = common_room.get_static_texture()
+	if texture == null:
+		return {}
+
+	# Reject incompatible geometry instead of constructing misleading sample masks.
+	var reference: Image = texture.get_image()
 	if reference == null or reference.is_empty() \
 			or reference.get_size() != Vector2i(REFERENCE_SIZE, REFERENCE_SIZE):
 		return {}

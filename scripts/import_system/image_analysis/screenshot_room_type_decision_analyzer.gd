@@ -9,6 +9,26 @@ const SECRET_MIN_MARGIN: float = 0.035
 const SPECIAL_MIN_SCORE: float = 0.78
 const SPECIAL_MIN_MARGIN: float = 0.07
 
+# Distinctive Devil coloring can resolve a narrowly separated Devil/Red ranking.
+const DEVIL_RED_MIN_ACCENT_DELTA: float = 0.07
+const DEVIL_RED_MIN_OVERALL_MARGIN: float = 0.01
+
+# Strong reference luminance can support a slightly weaker overall special score.
+const SPECIAL_PATTERN_MIN_SCORE: float = 0.74
+const SPECIAL_PATTERN_MIN_MARGIN: float = 0.09
+const SPECIAL_PATTERN_MIN_LUMINANCE: float = 0.90
+
+# A high-quality icon silhouette can justify a small overall runner-up gap.
+const SPECIAL_STRONG_MIN_SCORE: float = 0.90
+const SPECIAL_STRONG_MIN_MARGIN: float = 0.06
+const SPECIAL_STRONG_MIN_SILHOUETTE: float = 0.90
+
+# Barricaded Entrance images require multiple strong independent icon measurements.
+const ENTRANCE_BARRICADE_MIN_SCORE: float = 0.86
+const ENTRANCE_BARRICADE_MIN_MARGIN: float = 0.20
+const ENTRANCE_BARRICADE_MIN_SILHOUETTE: float = 0.84
+const ENTRANCE_BARRICADE_MIN_LUMINANCE: float = 0.92
+
 # Permit strong special-icon evidence when secret-glyph evidence is only ambiguous.
 const SPECIAL_GLYPH_OVERRIDE_MIN_SCORE: float = 0.85
 const SPECIAL_GLYPH_OVERRIDE_MIN_MARGIN: float = 0.25
@@ -56,14 +76,38 @@ static func classify_cell(
 		var secret_score: float = float(secret_best.get("score", 0.0))
 		var secret_margin: float = float(evidence.get("secret_candidate_margin", 0.0))
 		var secret_kind: int = int(secret_best.get("kind", -1))
-		if secret_score >= SECRET_MIN_SCORE and secret_margin >= SECRET_MIN_MARGIN \
+		
+		# Compare distinct foreground accents only for the two static red-toned types.
+		var devil_accent_supported: bool = false
+		if secret_kind == RoomSecretType.Kind.DEVIL_ROOM \
+				and secret_candidates.size() >= 2 \
+				and str(secret_best.get("comparison_mode", "")) == "STATIC":
+			var secret_second: Dictionary = secret_candidates[1]
+			if int(secret_second.get("kind", -1)) == RoomSecretType.Kind.RED_ROOM \
+					and str(secret_second.get("comparison_mode", "")) == "STATIC":
+				var devil_accent: float = float(secret_best.get("accent_score", -1.0))
+				var red_accent: float = float(secret_second.get("accent_score", -1.0))
+				devil_accent_supported = devil_accent >= 0.0 and red_accent >= 0.0 \
+						and devil_accent - red_accent >= DEVIL_RED_MIN_ACCENT_DELTA \
+						and secret_margin >= DEVIL_RED_MIN_OVERALL_MARGIN
+		
+		# Require the ordinary ranking margin or corroborating type-specific accents.
+		if secret_score >= SECRET_MIN_SCORE \
+				and (secret_margin >= SECRET_MIN_MARGIN or devil_accent_supported) \
 				and RoomSecretType.Kind.values().has(secret_kind) \
 				and secret_kind != RoomSecretType.Kind.NONE:
+			# Distinguish accent-supported decisions from normal static matching.
+			var secret_reason: String = "A shared secret glyph and layered artwork support a distinct static type."
+			var secret_rule: String = "STATIC_SECRET_MATCH"
+			if devil_accent_supported and secret_margin < SECRET_MIN_MARGIN:
+				secret_reason = "The Devil icon's foreground accents distinguish it from the Red reference."
+				secret_rule = "DEVIL_RED_ACCENT_MATCH"
+			
+			# Store the accepted secret type without modifying structural observations.
 			return _decision(
 				ScreenshotRoomTypeResult.State.SECRET,
 				RoomSpecialType.Kind.NONE, secret_kind, secret_score,
-				"A shared secret glyph and layered artwork support a distinct static type.",
-				"STATIC_SECRET_MATCH"
+				secret_reason, secret_rule
 			)
 		return _uncertain("Secret candidates do not separate sufficiently to identify a type.", "SECRET_CANDIDATES_AMBIGUOUS")
 	
@@ -102,13 +146,38 @@ static func classify_cell(
 	var special_score: float = float(special_best.get("score", 0.0))
 	var special_margin: float = float(evidence.get("special_candidate_margin", 0.0))
 	var special_kind: int = int(special_best.get("kind", -1))
-	if special_score >= SPECIAL_MIN_SCORE and special_margin >= SPECIAL_MIN_MARGIN \
+	var special_luminance: float = float(special_best.get("luminance_pattern_score", -1.0))
+	var special_silhouette: float = float(special_best.get("silhouette_score", -1.0))
+	
+	# The standard acceptance route preserves the existing generic thresholds.
+	var standard_special_match: bool = special_score >= SPECIAL_MIN_SCORE \
+			and special_margin >= SPECIAL_MIN_MARGIN
+	
+	# Distinct reference brightness can compensate for some floor/barricade interference.
+	var luminance_supported_special: bool = special_kind != RoomSpecialType.Kind.ENTRANCE \
+			and special_score >= SPECIAL_PATTERN_MIN_SCORE \
+			and special_margin >= SPECIAL_PATTERN_MIN_MARGIN \
+			and special_luminance >= SPECIAL_PATTERN_MIN_LUMINANCE
+	
+	# A strong silhouette can distinguish a very close special-room runner-up.
+	var strong_silhouette_special: bool = special_kind != RoomSpecialType.Kind.ENTRANCE \
+			and special_score >= SPECIAL_STRONG_MIN_SCORE \
+			and special_margin >= SPECIAL_STRONG_MIN_MARGIN \
+			and special_silhouette >= SPECIAL_STRONG_MIN_SILHOUETTE
+	
+	# A candidate must satisfy a visual route and identify a valid special catalog kind.
+	if (standard_special_match or luminance_supported_special or strong_silhouette_special) \
 			and RoomSpecialType.Kind.values().has(special_kind) \
 			and special_kind != RoomSpecialType.Kind.NONE:
-		# High-scoring Entrance-like patterns can also be caused by barricaded floor art.
-		# Preserve these as uncertain until stronger entrance-specific evidence is available.
+		# Require an independently strong icon shape and luminance pattern before
+		# accepting an Entrance inside a barricaded room.
 		var has_barricade: bool = (restriction & ScreenshotRoomTypeGrid.SecretRestriction.BARRICADE) != 0
-		if special_kind == RoomSpecialType.Kind.ENTRANCE and has_barricade:
+		var supported_barricaded_entrance: bool = special_score >= ENTRANCE_BARRICADE_MIN_SCORE \
+				and special_margin >= ENTRANCE_BARRICADE_MIN_MARGIN \
+				and special_silhouette >= ENTRANCE_BARRICADE_MIN_SILHOUETTE \
+				and special_luminance >= ENTRANCE_BARRICADE_MIN_LUMINANCE
+		if special_kind == RoomSpecialType.Kind.ENTRANCE and has_barricade \
+				and not supported_barricaded_entrance:
 			return _uncertain("A barricaded cell can imitate the Entrance icon pattern.", "BARRICADED_ENTRANCE_AMBIGUITY")
 		
 		# Explain when the icon match resolves an ambiguous shared-glyph observation.
@@ -117,6 +186,15 @@ static func classify_cell(
 		if allow_ambiguous_glyph_special:
 			special_reason = "A clear special icon outweighs an ambiguous glyph without a secret background."
 			special_rule = "STRONG_SPECIAL_AMBIGUOUS_GLYPH"
+		elif special_kind == RoomSpecialType.Kind.ENTRANCE and has_barricade:
+			special_reason = "The Entrance reference has a clear silhouette and luminance pattern despite barricades."
+			special_rule = "BARRICADED_ENTRANCE_STRONG_ICON"
+		elif not standard_special_match and luminance_supported_special:
+			special_reason = "A distinct icon luminance pattern supports the special-room identity."
+			special_rule = "LUMINANCE_SUPPORTED_SPECIAL"
+		elif not standard_special_match and strong_silhouette_special:
+			special_reason = "Strong icon shape and overall similarity resolve a small candidate margin."
+			special_rule = "STRONG_SILHOUETTE_SPECIAL"
 		
 		# Store the accepted catalog kind with its diagnostic decision rule.
 		return _decision(

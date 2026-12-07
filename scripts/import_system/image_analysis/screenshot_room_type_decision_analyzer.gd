@@ -5,9 +5,15 @@ extends RefCounted
 # Heuristic acceptance limits are deliberately more restrictive than candidate ranking.
 # Scores are similarities, not calibrated probabilities of correct classification.
 const SECRET_MIN_SCORE: float = 0.78
-const SECRET_MIN_MARGIN: float = 0.05
+const SECRET_MIN_MARGIN: float = 0.035
 const SPECIAL_MIN_SCORE: float = 0.78
 const SPECIAL_MIN_MARGIN: float = 0.07
+
+# Permit strong special-icon evidence when secret-glyph evidence is only ambiguous.
+const SPECIAL_GLYPH_OVERRIDE_MIN_SCORE: float = 0.85
+const SPECIAL_GLYPH_OVERRIDE_MIN_MARGIN: float = 0.25
+
+# Ordinary-room classification requires independent negative visual evidence.
 const ORDINARY_MAX_SPECIAL_SCORE: float = 0.60
 const ORDINARY_MAX_SPECIAL_MARGIN: float = 0.12
 
@@ -61,9 +67,27 @@ static func classify_cell(
 			)
 		return _uncertain("Secret candidates do not separate sufficiently to identify a type.", "SECRET_CANDIDATES_AMBIGUOUS")
 	
-	# Do not choose an ordinary or special room when secret evidence is unresolved.
+	# A distinct special icon can outweigh ambiguous glyph evidence only when the
+	# characteristic layered secret-room background is not observed.
+	var allow_ambiguous_glyph_special: bool = false
 	if restriction == ScreenshotRoomTypeGrid.SecretRestriction.NONE \
-			and (glyph == "AMBIGUOUS" or pattern == "LIKELY" or pattern == "AMBIGUOUS"):
+			and glyph == "AMBIGUOUS" and pattern == "NOT_OBSERVED" \
+			and str(evidence.get("special_candidate_state", "")) == "RANKED":
+		var override_candidates: Array = evidence.get("special_candidate_all", [])
+		if not override_candidates.is_empty():
+			var override_best: Dictionary = override_candidates[0]
+			var override_kind: int = int(override_best.get("kind", -1))
+			var override_score: float = float(override_best.get("score", 0.0))
+			var override_margin: float = float(evidence.get("special_candidate_margin", 0.0))
+			allow_ambiguous_glyph_special = override_score >= SPECIAL_GLYPH_OVERRIDE_MIN_SCORE \
+					and override_margin >= SPECIAL_GLYPH_OVERRIDE_MIN_MARGIN \
+					and RoomSpecialType.Kind.values().has(override_kind) \
+					and override_kind != RoomSpecialType.Kind.NONE
+	
+	# Preserve uncertainty when secret evidence remains unresolved or special art is weak.
+	if restriction == ScreenshotRoomTypeGrid.SecretRestriction.NONE \
+			and (glyph == "AMBIGUOUS" or pattern == "LIKELY" or pattern == "AMBIGUOUS") \
+			and not allow_ambiguous_glyph_special:
 		return _uncertain("Possible secret artwork is not resolved to a specific type.", "POSSIBLE_SECRET")
 	if glyph == "UNAVAILABLE" or pattern == "UNAVAILABLE":
 		return _uncertain("Visual observations are incomplete.", "VISUAL_EVIDENCE_UNAVAILABLE")
@@ -86,11 +110,19 @@ static func classify_cell(
 		var has_barricade: bool = (restriction & ScreenshotRoomTypeGrid.SecretRestriction.BARRICADE) != 0
 		if special_kind == RoomSpecialType.Kind.ENTRANCE and has_barricade:
 			return _uncertain("A barricaded cell can imitate the Entrance icon pattern.", "BARRICADED_ENTRANCE_AMBIGUITY")
+		
+		# Explain when the icon match resolves an ambiguous shared-glyph observation.
+		var special_reason: String = "One special-room icon is supported by a distinct static reference match."
+		var special_rule: String = "STATIC_SPECIAL_MATCH"
+		if allow_ambiguous_glyph_special:
+			special_reason = "A clear special icon outweighs an ambiguous glyph without a secret background."
+			special_rule = "STRONG_SPECIAL_AMBIGUOUS_GLYPH"
+		
+		# Store the accepted catalog kind with its diagnostic decision rule.
 		return _decision(
 			ScreenshotRoomTypeResult.State.SPECIAL,
 			special_kind, RoomSecretType.Kind.NONE, special_score,
-			"One special-room icon is supported by a distinct static reference match.",
-			"STATIC_SPECIAL_MATCH"
+			special_reason, special_rule
 		)
 	
 	# Ordinary means the room exists AND several independent type checks are negative.

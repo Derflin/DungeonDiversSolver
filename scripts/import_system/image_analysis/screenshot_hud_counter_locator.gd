@@ -21,7 +21,8 @@ static func get_search_region(image: Image) -> Rect2i:
 	# Black letterboxing must not shift the target region out of the picture.
 	var right_edge: int = _find_content_right_edge(image)
 	var width: int = mini(right_edge, maxi(360, roundi(float(image.get_width()) * 0.27)))
-	var height: int = mini(image.get_height(), maxi(1, roundi(float(image.get_height()) * 0.80)))
+	# The solver's secret-parameter panel can extend almost to the bottom edge.
+	var height: int = image.get_height()
 	return Rect2i(right_edge - width, 0, width, height)
 
 

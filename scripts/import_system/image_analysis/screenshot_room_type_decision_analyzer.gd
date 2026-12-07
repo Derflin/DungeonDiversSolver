@@ -37,6 +37,13 @@ const SPECIAL_GLYPH_OVERRIDE_MIN_MARGIN: float = 0.25
 const ORDINARY_MAX_SPECIAL_SCORE: float = 0.60
 const ORDINARY_MAX_SPECIAL_MARGIN: float = 0.12
 
+# Error Room requires its distinctive background plus independent foreground evidence.
+const ERROR_MIN_BACKGROUND_COVERAGE: float = 0.65
+const ERROR_MIN_FRAGMENT_COVERAGE: float = 0.25
+const ERROR_MIN_FRAGMENT_FRAME_SCORE: float = 0.80
+const ERROR_MIN_ICON_SCORE: float = 0.80
+const ERROR_MIN_BACKGROUND_FRAME_SCORE: float = 0.75
+
 
 #region Classification
 
@@ -64,6 +71,14 @@ static func classify_cell(
 	var pattern: String = str(evidence.get("secret_signature_state", "UNAVAILABLE"))
 	var glyph: String = str(evidence.get("secret_glyph_state", "UNAVAILABLE"))
 	var secret_state: String = str(evidence.get("secret_candidate_state", "UNAVAILABLE"))
+	
+	# Inspect Error-specific animation evidence before the static secret fallback.
+	var error_decision: Dictionary = _classify_error_candidate(
+		restriction, pattern, glyph, evidence
+	)
+	if not error_decision.is_empty():
+		return error_decision
+	
 	if restriction == ScreenshotRoomTypeGrid.SecretRestriction.NONE and glyph == "LIKELY":
 		if secret_state != "RANKED":
 			return _uncertain("A secret glyph is visible, but its individual type is unresolved.", "SECRET_GLYPH_UNRESOLVED")
@@ -217,6 +232,57 @@ static func classify_cell(
 			"SUPPORTED_ORDINARY_ROOM"
 		)
 	return _uncertain("No individual type is sufficiently supported; ordinary status is not proven.", "TYPE_EVIDENCE_INCONCLUSIVE")
+
+## Accepts an Error Room only when independent background and icon observations agree.
+## [param restriction] contains confirmed structural exclusions for secret rooms.
+## [param pattern] is the normal static secret background-pattern state.
+## [param glyph] is the independent shared question-mark glyph state.
+## [param evidence] contains background and animated foreground observations.
+## Returns an accepted decision or an empty dictionary when evidence is insufficient.
+static func _classify_error_candidate(
+	restriction: int, pattern: String, glyph: String, evidence: Dictionary
+) -> Dictionary:
+	# Never override structural exclusions or convincingly matched static artwork.
+	if restriction != ScreenshotRoomTypeGrid.SecretRestriction.NONE or pattern != "NOT_OBSERVED":
+		return {}
+	var background_state: String = str(evidence.get("error_background_state", ""))
+	var background_coverage: float = float(evidence.get("error_background_color_coverage", 0.0))
+	var background_frame_score: float = float(evidence.get("error_background_template_score", 0.0))
+	var strong_palette: bool = background_state == "LIKELY_COLOR" \
+			and background_coverage >= ERROR_MIN_BACKGROUND_COVERAGE
+	var supported_fragment: bool = (background_state == "LIKELY_COLOR" or background_state == "POSSIBLE_COLOR") \
+			and background_coverage >= ERROR_MIN_FRAGMENT_COVERAGE \
+			and background_frame_score >= ERROR_MIN_FRAGMENT_FRAME_SCORE
+	if not strong_palette and not supported_fragment:
+		return {}
+	
+	# A missing or unexecuted animated-icon analyzer must not silently pass the test.
+	var icon_state: String = str(evidence.get("error_icon_state", "UNAVAILABLE"))
+	if icon_state == "UNAVAILABLE" or icon_state == "NOT_EVALUATED" or icon_state == "EXCLUDED":
+		return {}
+	var icon_score: float = float(evidence.get("error_icon_score", 0.0))
+	var animated_icon_supported: bool = icon_state == "LIKELY" and icon_score >= ERROR_MIN_ICON_SCORE
+	
+	# Unknown icon frames can use the established glyph plus known-background shape.
+	var shared_glyph_supported: bool = glyph == "LIKELY" \
+			and float(evidence.get("secret_glyph_score", 0.0)) >= 0.70 \
+			and background_frame_score >= ERROR_MIN_BACKGROUND_FRAME_SCORE
+	if not animated_icon_supported and not shared_glyph_supported:
+		return {}
+	
+	# Distinguish the acceptance path in diagnostics without asserting a frame identity.
+	var score: float = minf(background_coverage, icon_score)
+	var reason: String = "The Error background palette and an independently matching animated icon support Error Room."
+	var rule: String = "ANIMATED_ERROR_ICON_MATCH"
+	if not animated_icon_supported:
+		score = minf(background_coverage, background_frame_score)
+		reason = "The Error background palette, known-frame shape and shared secret glyph support Error Room."
+		rule = "ERROR_BACKGROUND_GLYPH_MATCH"
+	return _decision(
+		ScreenshotRoomTypeResult.State.SECRET,
+		RoomSpecialType.Kind.NONE, RoomSecretType.Kind.ERROR_ROOM, score,
+		reason, rule
+	)
 
 #endregion
 

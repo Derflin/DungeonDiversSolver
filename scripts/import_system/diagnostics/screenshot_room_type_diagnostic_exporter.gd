@@ -88,7 +88,8 @@ static func export_reports(
 	
 	# Save a compact provenance summary without mixing in user-supplied ground truth.
 	var summary: Dictionary = {
-		"format_version": 6,
+		"format_version": 7,
+		"error_icon_matcher": "Independent animated Error icon D4 foreground comparison, reconciled with background evidence",
 		"error_background_matcher": "Catalog-derived Error palette and optional D4-transformed animated background shapes; diagnostic only",
 		"screenshot": screenshot_name,
 		"session_id": types.session_id,
@@ -149,6 +150,9 @@ static func _write_cells_header(file: FileAccess) -> void:
 		"error_background_color_hits", "error_background_template_score",
 		"error_background_template_frame", "error_background_template_orientation",
 		"error_background_template_shift_x", "error_background_template_shift_y",
+		"error_icon_state", "error_icon_score", "error_icon_white_score",
+		"error_icon_dark_score", "error_icon_frame", "error_icon_orientation",
+		"error_icon_shift_x", "error_icon_shift_y", "error_icon_reason",
 	]))
 
 
@@ -224,6 +228,15 @@ static func _write_cell_row(
 		str(evidence.get("error_background_template_orientation", "")),
 		_number_or_empty(evidence, "error_background_template_shift_x"),
 		_number_or_empty(evidence, "error_background_template_shift_y"),
+		str(evidence.get("error_icon_state", "")),
+		_number_or_empty(evidence, "error_icon_score"),
+		_number_or_empty(evidence, "error_icon_white_score"),
+		_number_or_empty(evidence, "error_icon_dark_score"),
+		_number_or_empty(evidence, "error_icon_frame"),
+		str(evidence.get("error_icon_orientation", "")),
+		_number_or_empty(evidence, "error_icon_shift_x"),
+		_number_or_empty(evidence, "error_icon_shift_y"),
+		str(evidence.get("error_icon_reason", "")),
 	]))
 
 

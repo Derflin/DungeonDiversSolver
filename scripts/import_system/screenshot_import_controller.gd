@@ -919,6 +919,12 @@ func _analyze_room_type_visual_evidence(
 		)
 		evidence.merge(error_background_evidence, true)
 		
+		# Compare animated Error icon frames independently of the background frame selection.
+		var error_icon_evidence: Dictionary = ScreenshotErrorIconAnalyzer.analyze_cell(
+			active_session.source_image, cell, restriction, evidence
+		)
+		evidence.merge(error_icon_evidence, true)
+		
 		# Accept only type identities supported by independent completed observations.
 		var decision: Dictionary = ScreenshotRoomTypeDecisionAnalyzer.classify_cell(
 			cell, types, evidence

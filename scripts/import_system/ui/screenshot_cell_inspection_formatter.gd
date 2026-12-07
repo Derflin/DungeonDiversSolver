@@ -158,6 +158,23 @@ static func _append_room_type_report(
 				float(result.evidence.get("error_background_template_shift_y", 0.0))
 			])
 	
+	# Show Error animated foreground evidence separately from its background evidence.
+	if result.evidence.has("error_icon_state"):
+		lines.append("Error icon: %s" % str(result.evidence["error_icon_state"]))
+		lines.append("Error icon reason: %s" % str(result.evidence.get("error_icon_reason", "not recorded")))
+		if result.evidence.has("error_icon_score"):
+			lines.append("Error icon match: %.3f (white %.3f; dark %.3f; heuristic only)" % [
+				float(result.evidence["error_icon_score"]),
+				float(result.evidence.get("error_icon_white_score", 0.0)),
+				float(result.evidence.get("error_icon_dark_score", 0.0))
+			])
+			lines.append("Best known Error icon: frame %d, %s, shift (%.3f, %.3f) cells" % [
+				int(result.evidence.get("error_icon_frame", -1)),
+				str(result.evidence.get("error_icon_orientation", "NONE")),
+				float(result.evidence.get("error_icon_shift_x", 0.0)),
+				float(result.evidence.get("error_icon_shift_y", 0.0))
+			])
+	
 	# Ranked artwork comparisons are diagnostic, not accepted room-type identities.
 	if not result.evidence.has("secret_candidate_state"):
 		return

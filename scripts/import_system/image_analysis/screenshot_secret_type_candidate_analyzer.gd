@@ -7,7 +7,7 @@ const REFERENCE_SPAN: int = 15
 const TOP_CANDIDATES: int = 3
 const ALIGNMENT_OFFSETS = [-0.025, 0.0, 0.025]
 const COMPARISON_SCALE: float = 0.30
-const RED_ACCENT_WEIGHT: float = 0.30
+const RED_ACCENT_WEIGHT: float = 0.50
 
 # Reference images are reused across rooms within the same import attempt.
 static var _reference_images: Dictionary = {}

@@ -26,6 +26,9 @@ const EXPORT_ROOM_TYPE_CANDIDATE_DIAGNOSTICS: bool = false
 # Write image and JSON location proposals only when manually requested.
 const EXPORT_HUD_LOCATION_DIAGNOSTICS: bool = false
 
+# Supplement a confirmed HUD column only when partial original slash pixels remain.
+const RECOVER_PARTIAL_HUD_SLASH_LOCATIONS: bool = false
+
 #endregion
 
 
@@ -1084,9 +1087,24 @@ func _locate_hud_counter_candidates(
 		screenshot_import_dialog.show_hud_locations_cancelled()
 		_set_input_active(true)
 		return
+	# In the already-validated attempt, supplement rows whose slash was partly overlaid.
+	# This bounded, source-pixel-only pass does not yield or decode counter values.
+	if RECOVER_PARTIAL_HUD_SLASH_LOCATIONS:
+		var recovered: Array[ScreenshotHudCounterLocation] = \
+			ScreenshotHudPartialSlashRecovery.find_partial_rows(
+				image, counters.get_locations(), search
+			)
+		for tentative_location in recovered:
+			if not counters.add_location(tentative_location):
+				_hud_location_running = false
+				active_session.fail("An inferred HUD location could not be retained.")
+				screenshot_import_dialog.show_error("An inferred HUD location could not be retained.")
+				_set_input_active(true)
+				return
 	_hud_location_running = false
 	if not counters.finish_location_pass(search) \
 			or not active_session.finish_hud_counter_location_analysis():
+		
 		active_session.fail("HUD location observations could not be finalized.")
 		screenshot_import_dialog.show_error("HUD location observations could not be finalized.")
 		_set_input_active(true)

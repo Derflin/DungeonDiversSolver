@@ -41,8 +41,16 @@ static func export_report(
 	for location in counters.get_locations():
 		var slash: Rect2i = location.slash_rect
 		var counter: Rect2i = location.counter_rect
-		_draw_frame(cropped, Rect2i(counter.position - search.position, counter.size), Color.YELLOW)
-		_draw_frame(cropped, Rect2i(slash.position - search.position, slash.size), Color.MAGENTA)
+		# Distinguish partially inferred rows from directly measured slash components.
+		var inferred: bool = location.evidence.get("geometry_rule", "") == "PARTIAL_SLASH_ROW_ALIGNMENT"
+		_draw_frame(
+			cropped, Rect2i(counter.position - search.position, counter.size),
+			Color.ORANGE if inferred else Color.YELLOW
+		)
+		_draw_frame(
+			cropped, Rect2i(slash.position - search.position, slash.size),
+			Color.CYAN if inferred else Color.MAGENTA
+		)
 		rows.append({
 			"slash_rect": _rect_values(slash),
 			"counter_rect": _rect_values(counter),

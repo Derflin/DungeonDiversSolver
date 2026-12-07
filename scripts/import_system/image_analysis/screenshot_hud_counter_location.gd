@@ -21,8 +21,8 @@ var evidence: Dictionary = {}
 ## [param text] estimates the text span without interpreting either number.
 ## [param icon] estimates the neighboring secret icon's source bounds.
 ## [param counter] encloses the entire suspected HUD counter row.
-## [param left_found] means a glyph-like component appeared left of the slash.
-## [param right_found] means a glyph-like component appeared right of the slash.
+## [param left_found] means the current-count side has direct glyph or supporting text-ink evidence.
+## [param right_found] means the maximum-count side has direct glyph or supporting text-ink evidence.
 ## [param score] is geometric evidence strength, not a probability.
 ## [param details] contains optional detached geometry diagnostics.
 static func create(

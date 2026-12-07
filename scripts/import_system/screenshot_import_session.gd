@@ -31,6 +31,7 @@ enum Stage {
 	ROOM_TYPE_SIGNATURES_READY,
 	ANALYZING_HUD_COUNTERS,
 	HUD_COUNTERS_READY,
+	HUD_COUNTER_LOCATIONS_READY,
 }
 
 
@@ -216,7 +217,8 @@ func get_effective_bounds() -> ScreenshotEffectiveBounds:
 			and stage != Stage.ANALYZING_ROOM_TYPES \
 			and stage != Stage.ROOM_TYPE_SIGNATURES_READY \
 			and stage != Stage.ANALYZING_HUD_COUNTERS \
-			and stage != Stage.HUD_COUNTERS_READY) \
+			and stage != Stage.HUD_COUNTERS_READY \
+			and stage != Stage.HUD_COUNTER_LOCATIONS_READY) \
 			or grid_result == null:
 		return null
 	
@@ -495,6 +497,17 @@ func begin_hud_counter_analysis() -> bool:
 			or _hud_counters.is_complete():
 		return false
 	_set_stage(Stage.ANALYZING_HUD_COUNTERS)
+	return true
+
+
+## Completes a measured location scan while keeping Y recognition pending.
+func finish_hud_counter_location_analysis() -> bool:
+	if stage != Stage.ANALYZING_HUD_COUNTERS or _hud_counters == null \
+			or not _hud_counters.matches_attempt(session_id, attempt_id, source_image) \
+			or not _hud_counters.is_location_pass_complete() \
+			or _hud_counters.is_complete():
+		return false
+	_set_stage(Stage.HUD_COUNTER_LOCATIONS_READY)
 	return true
 
 

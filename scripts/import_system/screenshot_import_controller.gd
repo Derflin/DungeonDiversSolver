@@ -23,6 +23,9 @@ const EXPORT_BARRICADE_DIAGNOSTICS: bool = false
 # Write read-only visual candidate reports after a completed room-type evidence pass.
 const EXPORT_ROOM_TYPE_CANDIDATE_DIAGNOSTICS: bool = false
 
+# Write image and JSON location proposals only when manually requested.
+const EXPORT_HUD_LOCATION_DIAGNOSTICS: bool = false
+
 #endregion
 
 
@@ -51,6 +54,10 @@ var _final_reveal_cancel_requested: bool = false
 # The room-type visual pass yields between rooms and checks attempt ownership.
 var _room_type_visual_running: bool = false
 var _room_type_visual_cancel_requested: bool = false
+
+# HUD location extraction yields between source-pixel image bands.
+var _hud_location_running: bool = false
+var _hud_location_cancel_requested: bool = false
 
 
 # Collaborators: platform input, import worker, main dialog and review modal.
@@ -164,7 +171,9 @@ func _set_input_active(active: bool) -> void:
 ## Routes cancellation to the currently running operation, if any.
 func _on_cancel_requested() -> void:
 	# Stop the current frame-yielding operation without modifying map data.
-	if _room_type_visual_running:
+	if _hud_location_running:
+		_hud_location_cancel_requested = true
+	elif _room_type_visual_running:
 		_room_type_visual_cancel_requested = true
 	elif _final_reveal_running:
 		_final_reveal_cancel_requested = true
@@ -190,8 +199,9 @@ func _on_cancel_requested() -> void:
 
 ## Disables screenshot input and releases session-specific bounds when the dialog closes.
 func _on_dialog_closed() -> void:
-	# Invalidate the room-pattern loop before closing its active session.
+	# Invalidate all frame-yielding recognizers before closing their session.
 	_room_type_visual_cancel_requested = true
+	_hud_location_cancel_requested = true
 	
 	# Guard against an asynchronous analyzer publishing into a closed session.
 	if _shared_edge_analyzer != null and _shared_edge_analyzer.is_analyzing():
@@ -986,8 +996,9 @@ func _analyze_room_type_visual_evidence(
 		_set_input_active(true)
 		return
 	
-	# Present unchanged room-type evidence; HUD recognition remains pending.
+	# Preserve room-type results while locating HUD pixels in a separate pass.
 	screenshot_import_dialog.show_secret_signature_complete(types)
+	await _locate_hud_counter_candidates(active_session, attempt_id)
 
 
 ## Rejects room-type evidence after cancellation, closure or attempt changes.
@@ -999,6 +1010,107 @@ func _is_room_type_visual_task_valid(
 	return _room_type_visual_running and _session == active_session \
 		and active_session.attempt_id == attempt_id \
 		and active_session.stage == ScreenshotImportSession.Stage.ANALYZING_ROOM_TYPES \
+		and screenshot_import_dialog.visible
+
+#endregion
+
+
+#region HUD Counter Location
+
+## Finds slash-delimited HUD geometry without interpreting either count or room kind.
+## [param active_session] owns the retained original screenshot and HUD result set.
+## [param attempt_id] is the attempt captured before any yielding begins.
+func _locate_hud_counter_candidates(
+	active_session: ScreenshotImportSession, attempt_id: int
+) -> void:
+	if _session != active_session or active_session.attempt_id != attempt_id \
+			or not screenshot_import_dialog.visible:
+		return
+	var counters: ScreenshotHudCounterSet = active_session.get_hud_counter_set()
+	var image: Image = active_session.source_image
+	if counters == null or image == null or image.is_empty() \
+			or not counters.matches_attempt(active_session.session_id, attempt_id, image) \
+			or not active_session.begin_hud_counter_analysis():
+		active_session.fail("HUD location analysis could not be initialized.")
+		screenshot_import_dialog.show_error("HUD location analysis could not be initialized.")
+		_set_input_active(true)
+		return
+	
+	# Only the original screenshot is searched; map cell art is never consulted.
+	var search: Rect2i = ScreenshotHudCounterLocator.get_search_region(image)
+	var bands: Array[Rect2i] = ScreenshotHudCounterLocator.get_search_bands(search)
+	if bands.is_empty():
+		active_session.fail("No screenshot region could be inspected for HUD counters.")
+		screenshot_import_dialog.show_error("No screenshot region could be inspected for HUD counters.")
+		_set_input_active(true)
+		return
+	
+	_hud_location_running = true
+	_hud_location_cancel_requested = false
+	screenshot_import_dialog.show_hud_locations_processing(counters)
+	active_session.report_operation("Locating HUD counter glyphs", 0, bands.size(), false)
+	for index in range(bands.size()):
+		# Every yield can be followed by cancellation, closure, or a new attempt.
+		if not _is_hud_location_task_valid(active_session, attempt_id):
+			_hud_location_running = false
+			return
+		if _hud_location_cancel_requested:
+			_hud_location_running = false
+			active_session.cancel()
+			screenshot_import_dialog.show_hud_locations_cancelled()
+			_set_input_active(true)
+			return
+		
+		# Keep geometric locations separate from the decoded X/Y result model.
+		var located: Array[ScreenshotHudCounterLocation] = \
+			ScreenshotHudCounterLocator.locate_in_band(image, bands[index])
+		for location in located:
+			if not counters.add_location(location):
+				_hud_location_running = false
+				active_session.fail("A HUD location candidate could not be retained.")
+				screenshot_import_dialog.show_error("A HUD location candidate could not be retained.")
+				_set_input_active(true)
+				return
+		active_session.report_operation("Locating HUD counter glyphs", index + 1, bands.size(), false)
+		await get_tree().process_frame
+	
+	# A completed location search does not mean either X or Y has been decoded.
+	if not _is_hud_location_task_valid(active_session, attempt_id):
+		_hud_location_running = false
+		return
+	if _hud_location_cancel_requested:
+		_hud_location_running = false
+		active_session.cancel()
+		screenshot_import_dialog.show_hud_locations_cancelled()
+		_set_input_active(true)
+		return
+	_hud_location_running = false
+	if not counters.finish_location_pass(search) \
+			or not active_session.finish_hud_counter_location_analysis():
+		active_session.fail("HUD location observations could not be finalized.")
+		screenshot_import_dialog.show_error("HUD location observations could not be finalized.")
+		_set_input_active(true)
+		return
+	
+	# Only an explicitly enabled exporter writes screenshot-based visual evidence.
+	if EXPORT_HUD_LOCATION_DIAGNOSTICS:
+		var exported: Dictionary = ScreenshotHudLocationDiagnosticExporter.export_report(
+			counters, image, active_session.file_name
+		)
+		if exported.is_empty():
+			push_warning("HUD location diagnostics could not be exported.")
+	screenshot_import_dialog.show_hud_locations_complete(counters)
+
+
+## Refuses to publish stale source pixels after a cancel, close, or new attempt.
+## [param active_session] is the original owner of the source image.
+## [param attempt_id] is the captured attempt identity.
+func _is_hud_location_task_valid(
+	active_session: ScreenshotImportSession, attempt_id: int
+) -> bool:
+	return _hud_location_running and _session == active_session \
+		and active_session.attempt_id == attempt_id \
+		and active_session.stage == ScreenshotImportSession.Stage.ANALYZING_HUD_COUNTERS \
 		and screenshot_import_dialog.visible
 
 #endregion

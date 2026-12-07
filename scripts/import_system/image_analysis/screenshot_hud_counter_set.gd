@@ -8,6 +8,10 @@ var session_id: int = -1
 var attempt_id: int = -1
 var source_image_size: Vector2i = Vector2i.ZERO
 var _results: Array[ScreenshotHudCounterResult] = []
+# Localized slash/icon regions are hypotheses, not decoded counter readings.
+var _locations: Array[ScreenshotHudCounterLocation] = []
+var _location_search_region: Rect2i = Rect2i()
+var _location_pass_complete: bool = false
 var _analysis_complete: bool = false
 
 
@@ -41,6 +45,60 @@ func matches_attempt(id: int, attempt: int, image: Image) -> bool:
 #endregion
 
 
+#region Location Storage
+
+## Adds one original-image location candidate, merging band-overlap duplicates.
+## [param location] is geometry only; no digits or room type have been read.
+func add_location(location: ScreenshotHudCounterLocation) -> bool:
+	if _location_pass_complete or _analysis_complete or location == null:
+		return false
+	var image_rect: Rect2i = Rect2i(Vector2i.ZERO, source_image_size)
+	for rect in location.get_source_rectangles().values():
+		if not image_rect.encloses(rect):
+			return false
+	
+	# Overlapping extraction bands may find the same slash twice.
+	for previous in _locations:
+		if previous.slash_rect.position.distance_to(location.slash_rect.position) <= 8.0:
+			return true
+	_locations.append(location)
+	return true
+
+
+## Completes geometry extraction without completing HUD numeric recognition.
+## [param searched] is the actual original-image search rectangle.
+func finish_location_pass(searched: Rect2i) -> bool:
+	if _location_pass_complete or _analysis_complete or not searched.has_area() 			or not Rect2i(Vector2i.ZERO, source_image_size).encloses(searched):
+		return false
+	_location_search_region = searched
+	_location_pass_complete = true
+	return true
+
+
+## Returns whether the locator genuinely scanned the selected HUD region.
+func is_location_pass_complete() -> bool:
+	return _location_pass_complete
+
+
+## Returns the location-only hypotheses in scan order, without the backing array.
+func get_locations() -> Array[ScreenshotHudCounterLocation]:
+	return _locations.duplicate()
+
+
+## Returns the scan rectangle in original screenshot pixels.
+func get_location_search_region() -> Rect2i:
+	return _location_search_region
+
+
+## Reports the localization status without asserting HUD visibility or OCR success.
+func get_location_status() -> String:
+	if not _location_pass_complete:
+		return "NOT_ANALYZED"
+	return "CANDIDATES_FOUND" if not _locations.is_empty() else "NO_CANDIDATES_FOUND"
+
+#endregion
+
+
 #region Observation Storage
 
 ## Stores one validated observation; never assigns a GameSettings maximum.
@@ -68,7 +126,7 @@ func add_result(result: ScreenshotHudCounterResult) -> bool:
 
 ## Marks a genuinely executed HUD analysis as complete, even if some values are unknown.
 func finish_analysis() -> bool:
-	if _analysis_complete:
+	if _analysis_complete or not _location_pass_complete:
 		return false
 	_analysis_complete = true
 	return true

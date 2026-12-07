@@ -136,6 +136,8 @@ func set_workflow_stage(stage: int) -> void:
 			_set_completed_stages(5)
 		ScreenshotImportSession.Stage.ANALYZING_HUD_COUNTERS:
 			_set_completed_stages(5)
+		ScreenshotImportSession.Stage.HUD_COUNTER_LOCATIONS_READY:
+			_set_completed_stages(5)
 		ScreenshotImportSession.Stage.HUD_COUNTERS_READY:
 			_set_completed_stages(6)
 		ScreenshotImportSession.Stage.AWAITING_BOUNDS:
@@ -621,6 +623,73 @@ func show_secret_signature_complete(types: ScreenshotRoomTypeGrid) -> void:
 	close_button.text = "Close"
 	close_button.disabled = false
 	_queue_scroll_area_update()
+
+#endregion
+
+
+#region HUD Location Presentation
+
+## Shows measured HUD-location progress without claiming that Y was recognized.
+## [param counters] must be the current attempt's prepared HUD result set.
+func show_hud_locations_processing(counters: ScreenshotHudCounterSet) -> void:
+	if counters == null or counters != _hud_counter_set:
+		return
+	_processing = true
+	_set_progress_view_active(true)
+	_set_completed_stages(5)
+	
+	# Leave the completed map reconstruction intact throughout the HUD scan.
+	stage_label.text = "Locating secret HUD counters"
+	message_label.text = "Looking for slash-delimited counter positions in the source screenshot. Digits and secret kinds are not interpreted yet."
+	cell_progress_label.visible = true
+	cell_progress_label.text = "Scanning the upper-right game HUD..."
+	current_progress_detail_label.text = "Preparing HUD location scan"
+	current_progress_bar.indeterminate = true
+	diagnostics_toggle.disabled = true
+	continue_button.disabled = true
+	review_bounds_button.disabled = true
+	close_button.text = "Cancel"
+	close_button.disabled = false
+	_queue_scroll_area_update()
+
+
+## Presents the measured locations while keeping all maximum counts unknown.
+## [param counters] must be the session's completed location-only result set.
+func show_hud_locations_complete(counters: ScreenshotHudCounterSet) -> void:
+	if counters == null or counters != _hud_counter_set \
+			or not counters.is_location_pass_complete():
+		return
+	_processing = false
+	_set_completed_stages(5)
+	var locations: Array[ScreenshotHudCounterLocation] = counters.get_locations()
+	var incomplete: int = 0
+	for location in locations:
+		if not location.has_both_text_sides():
+			incomplete += 1
+	
+	# Even fully visible X/Y text remains unparsed until a later checkpoint.
+	stage_label.text = "HUD counter locations found"
+	message_label.text = (
+		"Located %d possible HUD counters (%d with a missing adjacent text glyph). "
+		+ "No digits or secret types have been decoded; all Y maxima remain unknown. "
+		+ "No map or settings changes were made."
+	) % [locations.size(), incomplete]
+	cell_progress_label.visible = true
+	cell_progress_label.text = "%d candidate regions inspected" % locations.size()
+	current_progress_detail_label.text = "HUD location scan complete; number recognition pending"
+	current_progress_bar.indeterminate = false
+	current_progress_bar.min_value = 0.0
+	current_progress_bar.max_value = 1.0
+	current_progress_bar.value = 1.0
+	diagnostics_toggle.disabled = false
+	close_button.text = "Close"
+	close_button.disabled = false
+	_queue_scroll_area_update()
+
+
+## Abandons HUD geometry work without reusing partially collected candidates.
+func show_hud_locations_cancelled() -> void:
+	_show_selection_message("HUD counter location cancelled", "No map or settings changes were made.")
 
 #endregion
 

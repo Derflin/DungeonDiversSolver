@@ -84,7 +84,7 @@ static func export_reports(
 	
 	# Save a compact provenance summary without mixing in user-supplied ground truth.
 	var summary: Dictionary = {
-		"format_version": 2,
+		"format_version": 3,
 		"screenshot": screenshot_name,
 		"session_id": types.session_id,
 		"attempt_id": types.attempt_id,
@@ -98,7 +98,8 @@ static func export_reports(
 		"secret_signature_counts": signature_counts,
 		"candidate_scores_comparable_across_families": false,
 		"special_matcher": "Silhouette plus exposure-adjusted icon luminance pattern, diagnostic only",
-		"secret_matcher": "Static relative-color artwork comparison, diagnostic only",
+		"secret_matcher": "Static relative-color ranking with targeted Devil/Red accent comparison; diagnostic only",
+		"secret_glyph_matcher": "Common/Error shared question-mark geometry including raised-icon alignment; diagnostic only",
 	}
 	var summary_file: FileAccess = FileAccess.open(summary_path, FileAccess.WRITE)
 	if summary_file == null:
@@ -135,6 +136,8 @@ static func _write_cells_header(file: FileAccess) -> void:
 		"secret_candidates_state", "secret_best_type", "secret_best_score", "secret_margin",
 		"special_candidates_state", "special_best_type", "special_best_score", "special_margin",
 		"source_x", "source_y", "source_width", "source_height",
+		"secret_glyph_state", "secret_glyph_score", "secret_glyph_shift_x",
+		"secret_glyph_shift_y", "secret_glyph_reference",
 	]))
 
 
@@ -145,6 +148,7 @@ static func _write_candidates_header(file: FileAccess) -> void:
 		"screenshot", "map_row", "map_column", "family", "rank",
 		"kind", "type_name", "score", "gap_from_best",
 		"silhouette_score", "luminance_pattern_score",
+		"legacy_score", "accent_score",
 	]))
 
 
@@ -183,6 +187,11 @@ static func _write_cell_row(
 		_best_name(special_candidates), _number_or_empty(evidence, "special_candidate_score"),
 		_number_or_empty(evidence, "special_candidate_margin"),
 		str(rect.position.x), str(rect.position.y), str(rect.size.x), str(rect.size.y),
+		str(evidence.get("secret_glyph_state", "")),
+		_number_or_empty(evidence, "secret_glyph_score"),
+		_number_or_empty(evidence, "secret_glyph_shift_x"),
+		_number_or_empty(evidence, "secret_glyph_shift_y"),
+		str(evidence.get("secret_glyph_reference", "")),
 	]))
 
 
@@ -212,6 +221,8 @@ static func _write_candidate_rows(
 			str(candidate.get("name", "")), str(score), str(best - score),
 			str(candidate.get("silhouette_score", "")) if family == "SPECIAL" else "",
 			str(candidate.get("luminance_pattern_score", "")) if family == "SPECIAL" else "",
+			str(candidate.get("legacy_score", "")) if family == "SECRET" else "",
+			str(candidate.get("accent_score", "")) if family == "SECRET" else "",
 		]))
 	return candidates.size()
 

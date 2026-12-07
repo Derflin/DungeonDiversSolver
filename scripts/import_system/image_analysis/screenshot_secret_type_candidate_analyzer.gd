@@ -7,6 +7,7 @@ const REFERENCE_SPAN: int = 15
 const TOP_CANDIDATES: int = 3
 const ALIGNMENT_OFFSETS = [-0.025, 0.0, 0.025]
 const COMPARISON_SCALE: float = 0.30
+const RED_ACCENT_WEIGHT: float = 0.30
 
 # Reference images are reused across rooms within the same import attempt.
 static var _reference_images: Dictionary = {}
@@ -51,17 +52,45 @@ static func rank_cell(
 		var reference: Image = _get_reference_image(room_type)
 		if reference == null:
 			continue
+		
+		# Compare bright accent details only for the two similarly colored red secret types.
+		var accent_points: Array[Vector2i] = []
+		if room_type.kind == RoomSecretType.Kind.DEVIL_ROOM \
+				or room_type.kind == RoomSecretType.Kind.RED_ROOM:
+			accent_points = ScreenshotSecretAccentAnalyzer.get_accent_points(room_type)
+		
+		# Select the best common alignment for the original and additional measurements.
 		var best_score: float = 0.0
+		var best_base_score: float = 0.0
+		var best_accent_score: float = 0.0
 		for offset_y in ALIGNMENT_OFFSETS:
 			for offset_x in ALIGNMENT_OFFSETS:
-				best_score = maxf(best_score, _score_alignment(
+				var base_score: float = _score_alignment(
 					source, cell.source_rect_px, reference, float(offset_x), float(offset_y)
-				))
-		candidates.append({
+				)
+				var accent_score: float = base_score
+				var combined_score: float = base_score
+				if not accent_points.is_empty():
+					accent_score = ScreenshotSecretAccentAnalyzer.score_alignment(
+						source, cell.source_rect_px, reference, accent_points,
+						float(offset_x), float(offset_y)
+					)
+					combined_score = lerpf(base_score, accent_score, RED_ACCENT_WEIGHT)
+				if combined_score > best_score:
+					best_score = combined_score
+					best_base_score = base_score
+					best_accent_score = accent_score
+		
+		# Preserve independent score components for read-only inspection and export.
+		var candidate: Dictionary = {
 			"kind": int(room_type.kind),
 			"name": room_type.get_display_name(),
 			"score": best_score,
-		})
+			"legacy_score": best_base_score,
+		}
+		if not accent_points.is_empty():
+			candidate["accent_score"] = best_accent_score
+		candidates.append(candidate)
 	
 	# Preserve the best alternatives and score margin for manual calibration.
 	if candidates.is_empty():
@@ -75,7 +104,7 @@ static func rank_cell(
 		"secret_candidate_margin": best - runner_up,
 		"secret_candidate_top": candidates.slice(0, mini(TOP_CANDIDATES, candidates.size())),
 		"secret_candidate_all": candidates.duplicate(true),
-		"secret_candidate_reason": "Static reference ranking only; no room identity assigned.",
+		"secret_candidate_reason": "Static reference ranking with targeted red-icon accent evidence; no room identity assigned.",
 	}
 
 

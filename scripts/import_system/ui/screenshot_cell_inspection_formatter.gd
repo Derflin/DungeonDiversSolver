@@ -110,6 +110,18 @@ static func _append_room_type_report(
 			float(result.evidence.get("secret_signature_shift_y", 0.0))
 		])
 	
+	# Report shape evidence independently of the shared two-tone background signature.
+	if result.evidence.has("secret_glyph_state"):
+		lines.append("Secret glyph: %s" % str(result.evidence["secret_glyph_state"]))
+		lines.append("Glyph reason: %s" % str(result.evidence.get("secret_glyph_reason", "not recorded")))
+		if result.evidence.has("secret_glyph_score"):
+			lines.append("Glyph score: %.3f (heuristic; not a probability)" % float(result.evidence["secret_glyph_score"]))
+			lines.append("Glyph alignment (cell units): (%.3f, %.3f)" % [
+				float(result.evidence.get("secret_glyph_shift_x", 0.0)),
+				float(result.evidence.get("secret_glyph_shift_y", 0.0))
+			])
+			lines.append("Glyph geometry reference: %s (not a type identity)" % str(result.evidence.get("secret_glyph_reference", "unknown")))
+	
 	# Ranked artwork comparisons are diagnostic, not accepted room-type identities.
 	if not result.evidence.has("secret_candidate_state"):
 		return
@@ -119,11 +131,17 @@ static func _append_room_type_report(
 		lines.append("Best score: %.3f (heuristic; not a probability)" % float(result.evidence.get("secret_candidate_score", 0.0)))
 		lines.append("Best-versus-second score gap: %.3f" % float(result.evidence.get("secret_candidate_margin", 0.0)))
 		
-		# Show a short sorted list to make visual comparison possible during inspection.
+		# Display the leading static candidates and the optional accent measurement.
 		for candidate in result.evidence.get("secret_candidate_top", []):
-			lines.append("  %s [kind %d]: %.3f" % [
+			var details: String = ""
+			if candidate.has("accent_score"):
+				details = " (base %.3f; accent %.3f)" % [
+					float(candidate.get("legacy_score", 0.0)),
+					float(candidate.get("accent_score", 0.0))
+				]
+			lines.append("  %s [kind %d]: %.3f%s" % [
 				str(candidate.get("name", "Unknown")), int(candidate.get("kind", -1)),
-				float(candidate.get("score", 0.0))
+				float(candidate.get("score", 0.0)), details
 			])
 	
 	# Report special icon silhouettes independently of secret-room eligibility.

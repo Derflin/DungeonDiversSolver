@@ -895,6 +895,12 @@ func _analyze_room_type_visual_evidence(
 			active_session.source_image, cell, restriction
 		)
 		
+		# Measure the common question-mark glyph independently of the layered background.
+		var glyph_evidence: Dictionary = ScreenshotSecretGlyphAnalyzer.analyze_cell(
+			active_session.source_image, cell, restriction
+		)
+		evidence.merge(glyph_evidence, true)
+		
 		# Store ranked secret candidates as evidence without assigning a room type.
 		var candidate_evidence: Dictionary = ScreenshotSecretTypeCandidateAnalyzer.rank_cell(
 			active_session.source_image, cell, evidence, restriction

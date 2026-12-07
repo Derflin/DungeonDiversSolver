@@ -8,6 +8,9 @@ const TOP_CANDIDATES: int = 3
 const ALIGNMENT_OFFSETS = [-0.025, 0.0, 0.025]
 const COMPARISON_SCALE: float = 0.30
 const RED_ACCENT_WEIGHT: float = 0.50
+const SHIFTED_ICON_BLEND: float = 0.80
+const SHIFTED_GLYPH_THRESHOLD: float = 0.075
+
 
 # Reference images are reused across rooms within the same import attempt.
 static var _reference_images: Dictionary = {}
@@ -18,7 +21,7 @@ static var _reference_images: Dictionary = {}
 ## Ranks static secret-room resources relative to the photographed room image.
 ## [param source] is the original-resolution screenshot.
 ## [param cell] is a fully visible, confirmed occupied cell.
-## [param signature] is the previously computed shared-pattern observation.
+## [param signature] contains the shared-pattern and independently measured glyph observations.
 ## [param restriction] contains confirmed structural restrictions from the type grid.
 ## Returns diagnostic evidence only, without selecting a final secret kind.
 static func rank_cell(
@@ -34,9 +37,22 @@ static func rank_cell(
 		return _skipped("UNAVAILABLE", "The source room is missing or partly cropped.")
 	if minf(cell.source_rect_px.size.x, cell.source_rect_px.size.y) < float(REFERENCE_SPAN):
 		return _skipped("UNAVAILABLE", "The source room is too small for static artwork ranking.")
+	
+	# Use the layered pattern when available, or retain glyph-only evidence when it is absent.
 	var signature_state: String = str(signature.get("secret_signature_state", "UNAVAILABLE"))
-	if signature_state != "LIKELY" and signature_state != "AMBIGUOUS":
-		return _skipped("NOT_EVALUATED", "The shared secret pattern did not provide candidate evidence.")
+	var pattern_supported: bool = signature_state == "LIKELY" or signature_state == "AMBIGUOUS"
+	var glyph_supported: bool = str(signature.get("secret_glyph_state", "")) == "LIKELY"
+	if not pattern_supported and not glyph_supported:
+		return _skipped("NOT_EVALUATED", "Neither the layered pattern nor the shared glyph was observed.")
+	
+	# A displaced glyph can be sampled independently without shifting the tile background.
+	var glyph_shift_x: float = float(signature.get("secret_glyph_shift_x", 0.0))
+	var glyph_shift_y: float = float(signature.get("secret_glyph_shift_y", 0.0))
+	var glyph_only: bool = not pattern_supported and glyph_supported
+	var glyph_displaced: bool = pattern_supported and glyph_supported and (
+		absf(glyph_shift_x) >= SHIFTED_GLYPH_THRESHOLD
+		or absf(glyph_shift_y) >= SHIFTED_GLYPH_THRESHOLD
+	)
 	
 	# Use the shared secret-room catalog assigned to the GameData autoload.
 	var catalog: RoomSecretCatalog = GameData.room_secret_types
@@ -51,6 +67,24 @@ static func rank_cell(
 			continue
 		var reference: Image = _get_reference_image(room_type)
 		if reference == null:
+			continue
+		
+		# Compare the uncomposited icon at the independent glyph alignment when needed.
+		var icon_score: float = -1.0
+		if glyph_only or glyph_displaced:
+			icon_score = ScreenshotSecretIconCandidateAnalyzer.score_at_alignment(
+				source, cell.source_rect_px, room_type, glyph_shift_x, glyph_shift_y
+			)
+		if glyph_only:
+			if icon_score < 0.0:
+				continue
+			candidates.append({
+				"kind": int(room_type.kind),
+				"name": room_type.get_display_name(),
+				"score": icon_score,
+				"icon_score": icon_score,
+				"comparison_mode": "GLYPH_ONLY",
+			})
 			continue
 		
 		# Compare bright accent details only for the two similarly colored red secret types.
@@ -81,15 +115,21 @@ static func rank_cell(
 					best_base_score = base_score
 					best_accent_score = accent_score
 		
-		# Preserve independent score components for read-only inspection and export.
+		# Preserve the original comparison when blending a successfully aligned icon score.
 		var candidate: Dictionary = {
 			"kind": int(room_type.kind),
 			"name": room_type.get_display_name(),
 			"score": best_score,
 			"legacy_score": best_base_score,
+			"comparison_mode": "STATIC",
 		}
 		if not accent_points.is_empty():
 			candidate["accent_score"] = best_accent_score
+		if glyph_displaced and icon_score >= 0.0:
+			candidate["unshifted_score"] = best_score
+			candidate["icon_score"] = icon_score
+			candidate["score"] = lerpf(best_score, icon_score, SHIFTED_ICON_BLEND)
+			candidate["comparison_mode"] = "ICON_ALIGNED"
 		candidates.append(candidate)
 	
 	# Preserve the best alternatives and score margin for manual calibration.
@@ -98,13 +138,21 @@ static func rank_cell(
 	candidates.sort_custom(_higher_score_first)
 	var best: float = float(candidates[0]["score"])
 	var runner_up: float = float(candidates[1]["score"]) if candidates.size() > 1 else 0.0
+	
+	# Distinguish reliable layered-artwork ranking from a glyph-only fallback.
+	var state: String = "GLYPH_ONLY" if glyph_only else "RANKED"
+	var reason: String = "Static reference ranking with targeted red-icon accent evidence; no room identity assigned."
+	if glyph_only:
+		reason = "Shared glyph only; static icon colors do not reliably identify a room type without layered-background evidence."
+	elif glyph_displaced:
+		reason = "Static artwork and independently aligned icon evidence; no room identity assigned."
 	return {
-		"secret_candidate_state": "RANKED",
+		"secret_candidate_state": state,
 		"secret_candidate_score": best,
 		"secret_candidate_margin": best - runner_up,
 		"secret_candidate_top": candidates.slice(0, mini(TOP_CANDIDATES, candidates.size())),
 		"secret_candidate_all": candidates.duplicate(true),
-		"secret_candidate_reason": "Static reference ranking with targeted red-icon accent evidence; no room identity assigned.",
+		"secret_candidate_reason": reason,
 	}
 
 

@@ -84,7 +84,7 @@ static func export_reports(
 	
 	# Save a compact provenance summary without mixing in user-supplied ground truth.
 	var summary: Dictionary = {
-		"format_version": 3,
+		"format_version": 4,
 		"screenshot": screenshot_name,
 		"session_id": types.session_id,
 		"attempt_id": types.attempt_id,
@@ -98,7 +98,7 @@ static func export_reports(
 		"secret_signature_counts": signature_counts,
 		"candidate_scores_comparable_across_families": false,
 		"special_matcher": "Silhouette plus exposure-adjusted icon luminance pattern, diagnostic only",
-		"secret_matcher": "Static relative-color ranking with targeted Devil/Red accent comparison; diagnostic only",
+		"secret_matcher": "Static reference ranking with targeted red accents and glyph-aligned or glyph-only icon evidence; diagnostic only",
 		"secret_glyph_matcher": "Common/Error shared question-mark geometry including raised-icon alignment; diagnostic only",
 	}
 	var summary_file: FileAccess = FileAccess.open(summary_path, FileAccess.WRITE)
@@ -149,6 +149,7 @@ static func _write_candidates_header(file: FileAccess) -> void:
 		"kind", "type_name", "score", "gap_from_best",
 		"silhouette_score", "luminance_pattern_score",
 		"legacy_score", "accent_score",
+		"comparison_mode", "icon_score", "unshifted_score",
 	]))
 
 
@@ -223,6 +224,9 @@ static func _write_candidate_rows(
 			str(candidate.get("luminance_pattern_score", "")) if family == "SPECIAL" else "",
 			str(candidate.get("legacy_score", "")) if family == "SECRET" else "",
 			str(candidate.get("accent_score", "")) if family == "SECRET" else "",
+			str(candidate.get("comparison_mode", "")) if family == "SECRET" else "",
+			str(candidate.get("icon_score", "")) if family == "SECRET" else "",
+			str(candidate.get("unshifted_score", "")) if family == "SECRET" else "",
 		]))
 	return candidates.size()
 

@@ -913,6 +913,12 @@ func _analyze_room_type_visual_evidence(
 		)
 		evidence.merge(special_evidence, true)
 		
+		# Observe Error-specific background colors and known frame shapes without assigning a type.
+		var error_background_evidence: Dictionary = ScreenshotErrorBackgroundAnalyzer.analyze_cell(
+			active_session.source_image, cell, restriction
+		)
+		evidence.merge(error_background_evidence, true)
+		
 		# Accept only type identities supported by independent completed observations.
 		var decision: Dictionary = ScreenshotRoomTypeDecisionAnalyzer.classify_cell(
 			cell, types, evidence

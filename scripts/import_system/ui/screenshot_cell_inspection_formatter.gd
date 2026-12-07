@@ -140,6 +140,24 @@ static func _append_room_type_report(
 			])
 			lines.append("Glyph geometry reference: %s (not a type identity)" % str(result.evidence.get("secret_glyph_reference", "unknown")))
 	
+	# Keep independent Error-background evidence visible even when static type matching fails.
+	if result.evidence.has("error_background_state"):
+		lines.append("Error background: %s" % str(result.evidence["error_background_state"]))
+		lines.append("Error background reason: %s" % str(result.evidence.get("error_background_reason", "not recorded")))
+		if result.evidence.has("error_background_color_coverage"):
+			lines.append("Error palette coverage: %.1f%% (%d / 81 samples)" % [
+				float(result.evidence["error_background_color_coverage"]) * 100.0,
+				int(result.evidence.get("error_background_color_hits", 0))
+			])
+		if result.evidence.has("error_background_template_score"):
+			lines.append("Error background-frame match: %.3f (supporting evidence only)" % float(result.evidence["error_background_template_score"]))
+			lines.append("Best known background: frame %d, %s, shift (%.3f, %.3f) cells" % [
+				int(result.evidence.get("error_background_template_frame", -1)),
+				str(result.evidence.get("error_background_template_orientation", "NONE")),
+				float(result.evidence.get("error_background_template_shift_x", 0.0)),
+				float(result.evidence.get("error_background_template_shift_y", 0.0))
+			])
+	
 	# Ranked artwork comparisons are diagnostic, not accepted room-type identities.
 	if not result.evidence.has("secret_candidate_state"):
 		return

@@ -88,7 +88,8 @@ static func export_reports(
 	
 	# Save a compact provenance summary without mixing in user-supplied ground truth.
 	var summary: Dictionary = {
-		"format_version": 5,
+		"format_version": 6,
+		"error_background_matcher": "Catalog-derived Error palette and optional D4-transformed animated background shapes; diagnostic only",
 		"screenshot": screenshot_name,
 		"session_id": types.session_id,
 		"attempt_id": types.attempt_id,
@@ -144,6 +145,10 @@ static func _write_cells_header(file: FileAccess) -> void:
 		"source_x", "source_y", "source_width", "source_height",
 		"secret_glyph_state", "secret_glyph_score", "secret_glyph_shift_x",
 		"secret_glyph_shift_y", "secret_glyph_reference",
+		"error_background_state", "error_background_color_coverage",
+		"error_background_color_hits", "error_background_template_score",
+		"error_background_template_frame", "error_background_template_orientation",
+		"error_background_template_shift_x", "error_background_template_shift_y",
 	]))
 
 
@@ -211,6 +216,14 @@ static func _write_cell_row(
 		_number_or_empty(evidence, "secret_glyph_shift_x"),
 		_number_or_empty(evidence, "secret_glyph_shift_y"),
 		str(evidence.get("secret_glyph_reference", "")),
+		str(evidence.get("error_background_state", "")),
+		_number_or_empty(evidence, "error_background_color_coverage"),
+		_number_or_empty(evidence, "error_background_color_hits"),
+		_number_or_empty(evidence, "error_background_template_score"),
+		_number_or_empty(evidence, "error_background_template_frame"),
+		str(evidence.get("error_background_template_orientation", "")),
+		_number_or_empty(evidence, "error_background_template_shift_x"),
+		_number_or_empty(evidence, "error_background_template_shift_y"),
 	]))
 
 

@@ -691,6 +691,75 @@ func show_hud_locations_complete(counters: ScreenshotHudCounterSet) -> void:
 func show_hud_locations_cancelled() -> void:
 	_show_selection_message("HUD counter location cancelled", "No map or settings changes were made.")
 
+
+## Shows responsive numeric matching while keeping all room-type identity unknown.
+## [param counters] must be the current session's location-complete HUD set.
+func show_hud_numbers_processing(counters: ScreenshotHudCounterSet) -> void:
+	if counters == null or counters != _hud_counter_set:
+		return
+	_processing = true
+	_set_progress_view_active(true)
+	_set_completed_stages(5)
+	
+	# Readable glyphs are still observations, not recognized secret-type settings.
+	stage_label.text = "Reading secret HUD numbers"
+	message_label.text = "Reading X and Y independently from original screenshot pixels. Missing Y values remain unknown; room-type icons are not analyzed yet."
+	cell_progress_label.visible = true
+	cell_progress_label.text = "Matching source-pixel digit shapes..."
+	current_progress_detail_label.text = "Reading located X/Y rows"
+	current_progress_bar.indeterminate = true
+	diagnostics_toggle.disabled = true
+	continue_button.disabled = true
+	review_bounds_button.disabled = true
+	close_button.text = "Cancel"
+	close_button.disabled = false
+	_queue_scroll_area_update()
+
+
+## Displays ordinal X/Y observations without assigning a secret kind or applying Y.
+## [param counters] must own the complete numeric-only pass for this dialog.
+func show_hud_numbers_complete(counters: ScreenshotHudCounterSet) -> void:
+	if counters == null or counters != _hud_counter_set \
+			or not counters.is_numeric_pass_complete():
+		return
+	_processing = false
+	_set_completed_stages(5)
+	var readings: Array[ScreenshotHudNumericReading] = counters.get_numeric_readings()
+	var recognized: int = 0
+	var displayed: PackedStringArray = PackedStringArray()
+	for index in range(readings.size()):
+		var reading: ScreenshotHudNumericReading = readings[index]
+		if reading.has_readable_maximum():
+			recognized += 1
+		var current_text: String = str(reading.current_count) if reading.current_count >= 0 else "?"
+		var maximum_text: String = str(reading.maximum_count) if reading.has_readable_maximum() else "?"
+		displayed.append("%d: %s/%s" % [index + 1, current_text, maximum_text])
+	
+	# Location order is for diagnostic review only, not a catalog/type order.
+	stage_label.text = "HUD numbers inspected"
+	message_label.text = (
+		"Read Y in %d of %d located HUD rows; %d remain unknown. "
+		+ "Values by location index (not room type): %s. "
+		+ "No type assignments, proposed settings, or map changes were made."
+	) % [recognized, readings.size(), readings.size() - recognized,
+		", ".join(displayed) if not displayed.is_empty() else "none"]
+	cell_progress_label.visible = true
+	cell_progress_label.text = "%d Y values readable; room kinds not yet identified" % recognized
+	current_progress_detail_label.text = "Numeric inspection complete; icon/type matching pending"
+	current_progress_bar.indeterminate = false
+	current_progress_bar.min_value = 0.0
+	current_progress_bar.max_value = 1.0
+	current_progress_bar.value = 1.0
+	diagnostics_toggle.disabled = false
+	close_button.text = "Close"
+	close_button.disabled = false
+	_queue_scroll_area_update()
+
+
+## Abandons a cancelled numeric pass with no live map or settings changes.
+func show_hud_numbers_cancelled() -> void:
+	_show_selection_message("HUD number recognition cancelled", "No map or settings changes were made.")
+
 #endregion
 
 

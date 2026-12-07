@@ -9,6 +9,14 @@ signal cell_visibility_ready(grid: ScreenshotCellGrid, session_id: int, attempt_
 signal cell_occupancy_ready(grid: ScreenshotCellGrid, session_id: int, attempt_id: int)
 
 
+#region HUD Recognition Configuration
+
+# Supplement a confirmed HUD column only when partial original slash pixels remain.
+const RECOVER_PARTIAL_HUD_SLASH_LOCATIONS: bool = true
+
+#endregion
+
+
 #region Diagnostic Configuration
 
 # Write read-only occupancy and shared-edge reports after successful analysis.
@@ -26,8 +34,8 @@ const EXPORT_ROOM_TYPE_CANDIDATE_DIAGNOSTICS: bool = false
 # Write image and JSON location proposals only when manually requested.
 const EXPORT_HUD_LOCATION_DIAGNOSTICS: bool = false
 
-# Supplement a confirmed HUD column only when partial original slash pixels remain.
-const RECOVER_PARTIAL_HUD_SLASH_LOCATIONS: bool = false
+# Write source-pixel X/Y recognition evidence only when manually requested.
+const EXPORT_HUD_NUMBER_DIAGNOSTICS: bool = false
 
 #endregion
 
@@ -61,6 +69,10 @@ var _room_type_visual_cancel_requested: bool = false
 # HUD location extraction yields between source-pixel image bands.
 var _hud_location_running: bool = false
 var _hud_location_cancel_requested: bool = false
+
+# Numeric matching yields once per candidate and keeps the same attempt owner.
+var _hud_numeric_running: bool = false
+var _hud_numeric_cancel_requested: bool = false
 
 
 # Collaborators: platform input, import worker, main dialog and review modal.
@@ -174,7 +186,9 @@ func _set_input_active(active: bool) -> void:
 ## Routes cancellation to the currently running operation, if any.
 func _on_cancel_requested() -> void:
 	# Stop the current frame-yielding operation without modifying map data.
-	if _hud_location_running:
+	if _hud_numeric_running:
+		_hud_numeric_cancel_requested = true
+	elif _hud_location_running:
 		_hud_location_cancel_requested = true
 	elif _room_type_visual_running:
 		_room_type_visual_cancel_requested = true
@@ -205,6 +219,7 @@ func _on_dialog_closed() -> void:
 	# Invalidate all frame-yielding recognizers before closing their session.
 	_room_type_visual_cancel_requested = true
 	_hud_location_cancel_requested = true
+	_hud_numeric_cancel_requested = true
 	
 	# Guard against an asynchronous analyzer publishing into a closed session.
 	if _shared_edge_analyzer != null and _shared_edge_analyzer.is_analyzing():
@@ -1118,6 +1133,7 @@ func _locate_hud_counter_candidates(
 		if exported.is_empty():
 			push_warning("HUD location diagnostics could not be exported.")
 	screenshot_import_dialog.show_hud_locations_complete(counters)
+	await _read_hud_counter_numbers(active_session, attempt_id)
 
 
 ## Refuses to publish stale source pixels after a cancel, close, or new attempt.
@@ -1129,6 +1145,98 @@ func _is_hud_location_task_valid(
 	return _hud_location_running and _session == active_session \
 		and active_session.attempt_id == attempt_id \
 		and active_session.stage == ScreenshotImportSession.Stage.ANALYZING_HUD_COUNTERS \
+		and screenshot_import_dialog.visible
+
+#endregion
+
+
+#region HUD Counter Numbers
+
+## Reads the proposed X/Y pixels for every retained location without assigning a type.
+## [param active_session] owns the retained source image and counter observations.
+## [param attempt_id] is captured before any frame yields in this pass.
+func _read_hud_counter_numbers(
+	active_session: ScreenshotImportSession, attempt_id: int
+) -> void:
+	if _session != active_session or active_session.attempt_id != attempt_id \
+			or not screenshot_import_dialog.visible:
+		return
+	var counters: ScreenshotHudCounterSet = active_session.get_hud_counter_set()
+	var image: Image = active_session.source_image
+	if counters == null or image == null or image.is_empty() \
+			or not counters.matches_attempt(active_session.session_id, attempt_id, image) \
+			or not active_session.begin_hud_numeric_analysis():
+		active_session.fail("HUD numeric recognition could not be initialized.")
+		screenshot_import_dialog.show_error("HUD numeric recognition could not be initialized.")
+		_set_input_active(true)
+		return
+	
+	# Retain partial/ambiguous readings rather than converting missing maxima to zero.
+	_hud_numeric_running = true
+	_hud_numeric_cancel_requested = false
+	screenshot_import_dialog.show_hud_numbers_processing(counters)
+	var locations: Array[ScreenshotHudCounterLocation] = counters.get_locations()
+	active_session.report_operation("Reading secret HUD numbers", 0, locations.size(), locations.is_empty())
+	for index in range(locations.size()):
+		if not _is_hud_numeric_task_valid(active_session, attempt_id):
+			_hud_numeric_running = false
+			return
+		if _hud_numeric_cancel_requested:
+			_hud_numeric_running = false
+			active_session.cancel()
+			screenshot_import_dialog.show_hud_numbers_cancelled()
+			_set_input_active(true)
+			return
+		
+		# Every reading uses the same original-image slash, never the preview image.
+		var reading: ScreenshotHudNumericReading = ScreenshotHudNumberReader.read(
+			image, locations[index]
+		)
+		if reading == null or not counters.add_numeric_reading(reading):
+			_hud_numeric_running = false
+			active_session.fail("A HUD number observation could not be retained.")
+			screenshot_import_dialog.show_error("A HUD number observation could not be retained.")
+			_set_input_active(true)
+			return
+		active_session.report_operation("Reading secret HUD numbers", index + 1, locations.size(), false)
+		await get_tree().process_frame
+	
+	# Publication is guarded after the final yield, just like earlier image passes.
+	if not _is_hud_numeric_task_valid(active_session, attempt_id):
+		_hud_numeric_running = false
+		return
+	if _hud_numeric_cancel_requested:
+		_hud_numeric_running = false
+		active_session.cancel()
+		screenshot_import_dialog.show_hud_numbers_cancelled()
+		_set_input_active(true)
+		return
+	_hud_numeric_running = false
+	if not counters.finish_numeric_pass() or not active_session.finish_hud_numeric_analysis():
+		active_session.fail("HUD numeric observations could not be finalized.")
+		screenshot_import_dialog.show_error("HUD numeric observations could not be finalized.")
+		_set_input_active(true)
+		return
+	
+	# Optional export uses detached image/JSON only; no settings or map writes.
+	if EXPORT_HUD_NUMBER_DIAGNOSTICS:
+		var exported: Dictionary = ScreenshotHudNumericDiagnosticExporter.export_report(
+			counters, image, active_session.file_name
+		)
+		if exported.is_empty():
+			push_warning("HUD number diagnostics could not be exported.")
+	screenshot_import_dialog.show_hud_numbers_complete(counters)
+
+
+## Rejects a stale numeric callback after cancellation, close, or another screenshot.
+## [param active_session] is the original session owner.
+## [param attempt_id] identifies its captured source-image attempt.
+func _is_hud_numeric_task_valid(
+	active_session: ScreenshotImportSession, attempt_id: int
+) -> bool:
+	return _hud_numeric_running and _session == active_session \
+		and active_session.attempt_id == attempt_id \
+		and active_session.stage == ScreenshotImportSession.Stage.ANALYZING_HUD_NUMBERS \
 		and screenshot_import_dialog.visible
 
 #endregion

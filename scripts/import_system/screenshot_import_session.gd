@@ -32,6 +32,8 @@ enum Stage {
 	ANALYZING_HUD_COUNTERS,
 	HUD_COUNTERS_READY,
 	HUD_COUNTER_LOCATIONS_READY,
+	ANALYZING_HUD_NUMBERS,
+	HUD_COUNTER_NUMBERS_READY,
 }
 
 
@@ -144,7 +146,8 @@ func report_operation(label: String, completed: int, total: int, indeterminate: 
 	# Analysis passes report measured progress without estimating elapsed time.
 	if stage != Stage.PREPARING_IMAGE and stage != Stage.ANALYZING_GRID \
 			and stage != Stage.ANALYZING_OCCUPANCY and stage != Stage.ANALYZING_ROOM_PROPERTIES \
-			and stage != Stage.ANALYZING_ROOM_TYPES and stage != Stage.ANALYZING_HUD_COUNTERS:
+			and stage != Stage.ANALYZING_ROOM_TYPES and stage != Stage.ANALYZING_HUD_COUNTERS \
+			and stage != Stage.ANALYZING_HUD_NUMBERS:
 		return
 	operation_label = label
 	operation_total = maxi(0, total)
@@ -218,7 +221,9 @@ func get_effective_bounds() -> ScreenshotEffectiveBounds:
 			and stage != Stage.ROOM_TYPE_SIGNATURES_READY \
 			and stage != Stage.ANALYZING_HUD_COUNTERS \
 			and stage != Stage.HUD_COUNTERS_READY \
-			and stage != Stage.HUD_COUNTER_LOCATIONS_READY) \
+			and stage != Stage.HUD_COUNTER_LOCATIONS_READY \
+			and stage != Stage.ANALYZING_HUD_NUMBERS \
+			and stage != Stage.HUD_COUNTER_NUMBERS_READY) \
 			or grid_result == null:
 		return null
 	
@@ -508,6 +513,27 @@ func finish_hud_counter_location_analysis() -> bool:
 			or _hud_counters.is_complete():
 		return false
 	_set_stage(Stage.HUD_COUNTER_LOCATIONS_READY)
+	return true
+
+
+## Starts numeric recognition only after all counter locations were retained.
+func begin_hud_numeric_analysis() -> bool:
+	if stage != Stage.HUD_COUNTER_LOCATIONS_READY or _hud_counters == null \
+			or not _hud_counters.matches_attempt(session_id, attempt_id, source_image) \
+			or not _hud_counters.is_location_pass_complete() \
+			or _hud_counters.is_numeric_pass_complete():
+		return false
+	_set_stage(Stage.ANALYZING_HUD_NUMBERS)
+	return true
+
+
+## Completes numeric inspection without claiming icon/kind identification is ready.
+func finish_hud_numeric_analysis() -> bool:
+	if stage != Stage.ANALYZING_HUD_NUMBERS or _hud_counters == null \
+			or not _hud_counters.matches_attempt(session_id, attempt_id, source_image) \
+			or not _hud_counters.is_numeric_pass_complete() or _hud_counters.is_complete():
+		return false
+	_set_stage(Stage.HUD_COUNTER_NUMBERS_READY)
 	return true
 
 

@@ -12,6 +12,9 @@ var _results: Array[ScreenshotHudCounterResult] = []
 var _locations: Array[ScreenshotHudCounterLocation] = []
 var _location_search_region: Rect2i = Rect2i()
 var _location_pass_complete: bool = false
+# A numeric-only pass never produces a secret-room kind or settings proposal.
+var _numeric_readings: Array[ScreenshotHudNumericReading] = []
+var _numeric_pass_complete: bool = false
 var _analysis_complete: bool = false
 
 
@@ -99,12 +102,49 @@ func get_location_status() -> String:
 #endregion
 
 
+#region Numeric Storage
+
+## Stores one decoded X/Y observation for the matching located counter, in scan order.
+## [param reading] contains source-pixel evidence only; the secret kind stays unknown.
+func add_numeric_reading(reading: ScreenshotHudNumericReading) -> bool:
+	if not _location_pass_complete or _numeric_pass_complete or _analysis_complete \
+			or reading == null or _numeric_readings.size() >= _locations.size():
+		return false
+	
+	# Require the reading to refer to the exact source location at this ordinal.
+	if reading.location != _locations[_numeric_readings.size()]:
+		return false
+	_numeric_readings.append(reading)
+	return true
+
+
+## Ends a genuinely completed numeric pass without asserting room-type identity.
+func finish_numeric_pass() -> bool:
+	if not _location_pass_complete or _numeric_pass_complete or _analysis_complete \
+			or _numeric_readings.size() != _locations.size():
+		return false
+	_numeric_pass_complete = true
+	return true
+
+
+## Reports whether Y recognition has visited every retained counter location.
+func is_numeric_pass_complete() -> bool:
+	return _numeric_pass_complete
+
+
+## Returns the detached list of numeric-only readings in location scan order.
+func get_numeric_readings() -> Array[ScreenshotHudNumericReading]:
+	return _numeric_readings.duplicate()
+
+#endregion
+
+
 #region Observation Storage
 
 ## Stores one validated observation; never assigns a GameSettings maximum.
 ## [param result] is one fully classified candidate, including uncertain candidates.
 func add_result(result: ScreenshotHudCounterResult) -> bool:
-	if _analysis_complete or result == null \
+	if not _numeric_pass_complete or _analysis_complete or result == null \
 			or result.state == ScreenshotHudCounterResult.State.NOT_ANALYZED:
 		return false
 	if _results.has(result):
@@ -126,7 +166,7 @@ func add_result(result: ScreenshotHudCounterResult) -> bool:
 
 ## Marks a genuinely executed HUD analysis as complete, even if some values are unknown.
 func finish_analysis() -> bool:
-	if _analysis_complete or not _location_pass_complete:
+	if _analysis_complete or not _location_pass_complete or not _numeric_pass_complete:
 		return false
 	_analysis_complete = true
 	return true

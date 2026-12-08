@@ -24,6 +24,8 @@ var _scroll_area_update_queued: bool = false
 # Cached results for presentation only; never used to modify game state.
 var _analysis_result: ScreenshotGridResult = null
 var _effective_bounds: ScreenshotEffectiveBounds = null
+# Display-only leading proposal; it is never accepted by the dialog itself.
+var _bounds_proposal: Dictionary = {}
 var _ready_for_recognition: bool = false
 
 # Presentation-only reference; the session remains the source of truth.
@@ -162,7 +164,16 @@ func set_workflow_stage(stage: int) -> void:
 func set_effective_bounds(bounds: ScreenshotEffectiveBounds) -> void:
 	_effective_bounds = bounds
 	_ready_for_recognition = false
+	if bounds != null:
+		_bounds_proposal.clear()
 	user_preview_overlay.set_effective_bounds(bounds)
+	_refresh_checkpoint()
+
+
+## Displays an attempt-local proposal without accepting the candidate as map bounds.
+## [param proposal] is the current leading square returned by the session.
+func set_bounds_proposal(proposal: Dictionary) -> void:
+	_bounds_proposal = proposal.duplicate(true)
 	_refresh_checkpoint()
 
 
@@ -920,21 +931,45 @@ func _set_completed_stages(count: int) -> void:
 	]
 
 
-## Refreshes controls and restrained status from the current effective bounds.
+## Refreshes the bounds checkpoint without confusing a proposal with accepted bounds.
 func _refresh_checkpoint() -> void:
 	if _analysis_result == null:
 		return
 	var has_bounds: bool = _effective_bounds != null
+	var can_accept_proposal: bool = bool(_bounds_proposal.get("direct_acceptable", false))
 	_set_completed_stages(2 if has_bounds else 1)
 	continue_button.visible = true
-	continue_button.disabled = not has_bounds or _processing or _ready_for_recognition
+	continue_button.disabled = _processing or _ready_for_recognition \
+			or (not has_bounds and not can_accept_proposal)
 	if not has_bounds:
 		if not _analysis_result.has_grid_geometry:
 			preview_status_label.text = "Grid geometry unavailable; boundary confirmation is not possible."
 			message_label.text = "No usable grid geometry was detected. The current map is unchanged."
+			return
+		if _bounds_proposal.is_empty():
+			preview_status_label.text = "No valid playable square was proposed."
+			message_label.text = "Use Review Bounds if grid-aligned manual calibration is possible."
+			return
+		
+		# Describe exactly which yellow dashed square Continue would accept.
+		var left: int = int(_bounds_proposal["left"])
+		var top: int = int(_bounds_proposal["top"])
+		var count: int = int(_bounds_proposal["cell_count"])
+		preview_status_label.text = "Proposed (not yet accepted): %dx%d at (%d,%d)" % [
+			count, count, left, top
+		]
+		if can_accept_proposal:
+			message_label.text = (
+				"Continue explicitly accepts the displayed yellow square and starts room recognition. "
+				+ "Review Bounds to inspect or change it. "
+				+ _analysis_result.square_fit_review_reason
+			)
 		else:
-			preview_status_label.text = "Yellow dashed: unconfirmed proposal. Review Bounds to continue."
-			message_label.text = "Playable bounds require review. The current map is unchanged."
+			message_label.text = (
+				"This candidate is inferred, provisional, or needs alignment verification. "
+				+ "Use Review Bounds before continuing. "
+				+ _analysis_result.square_fit_review_reason
+			)
 		return
 	
 	var origin: Vector2i = _effective_bounds.grid_origin
@@ -1108,6 +1143,7 @@ func _clear_import_presentation() -> void:
 	# Release any old analysis geometry before changing preview visibility.
 	_analysis_result = null
 	_effective_bounds = null
+	_bounds_proposal.clear()
 	_ready_for_recognition = false
 	_occupancy_grid = null
 	_room_properties = null
@@ -1420,9 +1456,10 @@ func open_import_summary(
 
 
 ## Requests either bounds recognition or the validated final import summary.
-## The completed HUD stage must not be blocked by the earlier recognition guard.
+## The controller, not the dialog, accepts a current proposed square on Continue.
 func _on_continue_pressed() -> void:
-	if _processing or _effective_bounds == null:
+	if _processing or (_effective_bounds == null \
+			and not bool(_bounds_proposal.get("direct_acceptable", false))):
 		return
 	
 	# Final summary is a separate checkpoint from initial bounds recognition.

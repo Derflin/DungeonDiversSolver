@@ -112,6 +112,89 @@ var square_fit_review_reason: String = ""
 var warnings: PackedStringArray = PackedStringArray()
 
 
+#region Preferred Review Proposal
+
+## Returns the best visually presented bounds draft without accepting it.
+## Complete inferred squares take precedence, as in the existing bounds-review UI.
+## The returned dictionary is detached metadata; it never changes detector evidence.
+func get_preferred_bounds_proposal() -> Dictionary:
+	if not has_valid_source() or not has_grid_geometry or has_playable_bounds:
+		return {}
+	
+	# The review modal and normal preview already prefer these incomplete-edge
+	# reconstructions when a fully confirmed playable square is unavailable.
+	var three_edge: Dictionary = three_edge_inference
+	if bool(three_edge.get("available", false)) and not bool(three_edge.get("fully_measured", true)):
+		var inferred_three: Dictionary = _make_bounds_review_proposal(
+			three_edge, "three_edge_inference", true
+		)
+		if not inferred_three.is_empty():
+			return inferred_three
+	var two_edge: Dictionary = two_edge_inference
+	if bool(two_edge.get("available", false)):
+		var inferred_two: Dictionary = _make_bounds_review_proposal(
+			two_edge, "two_edge_inference", true
+		)
+		if not inferred_two.is_empty():
+			return inferred_two
+	
+	# Only the detector-selected exhaustive square may be accepted directly.
+	# A transition-selected square requires the existing manual review even if
+	# its visible rectangle is otherwise geometrically valid.
+	for candidate in square_fit_review_candidates:
+		if not bool(candidate.get("selected", false)):
+			continue
+		var selected: Dictionary = _make_bounds_review_proposal(
+			candidate, "selected_candidate", square_fit_boundary_selected
+		)
+		if not selected.is_empty():
+			return selected
+	
+	# A fallback is useful for displaying the leading alternative, but without
+	# an actual selected candidate it must never enable one-click acceptance.
+	for candidate in square_fit_review_candidates:
+		var fallback: Dictionary = _make_bounds_review_proposal(
+			candidate, "unselected_alternative", true
+		)
+		if not fallback.is_empty():
+			return fallback
+	return {}
+
+
+## Validates one review candidate and labels whether it is safe for direct acceptance.
+## [param candidate] is a grid-indexed detector or inferred-square dictionary.
+## [param source] identifies how the proposal was chosen, not an accepted source.
+## [param force_review] prevents Continue from accepting inferred or unselected data.
+## Returns an empty dictionary when the geometry is not valid.
+func _make_bounds_review_proposal(
+	candidate: Dictionary, source: String, force_review: bool
+) -> Dictionary:
+	if not candidate.has("left") or not candidate.has("top") or not candidate.has("cell_count"):
+		return {}
+	var left: int = int(candidate["left"])
+	var top: int = int(candidate["top"])
+	var count: int = int(candidate["cell_count"])
+	var geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(self, left, top, count)
+	if not bool(geometry.get("valid", false)):
+		return {}
+	
+	var provisional: bool = bool(candidate.get("provisional", false)) \
+			or bool(geometry.get("provisional", false))
+	var needs_alignment: bool = bool(candidate.get("requires_manual_alignment", false))
+	return {
+		"left": left,
+		"top": top,
+		"cell_count": count,
+		"bounds": geometry["bounds"],
+		"source": source,
+		"provisional": provisional,
+		"requires_manual_alignment": needs_alignment,
+		"direct_acceptable": not force_review and not provisional and not needs_alignment,
+	}
+
+#endregion
+
+
 #region Validation
 
 ## Returns whether the result describes a nonempty source image.

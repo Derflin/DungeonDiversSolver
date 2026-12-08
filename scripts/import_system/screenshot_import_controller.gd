@@ -367,6 +367,11 @@ func _on_grid_diagnostics_ready(result: ScreenshotGridResult) -> void:
 	
 	if screenshot_import_dialog.visible:
 		screenshot_import_dialog.show_grid_diagnostics(result)
+		# Show the same candidate used by the yellow overlay and bounds review.
+		var proposal: Dictionary = (
+			_session.get_preferred_bounds_proposal() if _session != null else {}
+		)
+		screenshot_import_dialog.set_bounds_proposal(proposal)
 	
 	# Enable manual calibration when the screenshot has sufficient grid geometry.
 	var can_review: bool = (
@@ -541,7 +546,13 @@ func _on_continue_requested() -> void:
 		return
 	if _session.stage != ScreenshotImportSession.Stage.AWAITING_BOUNDS:
 		return
+	# Only a real Continue action may accept a previously unconfirmed proposal.
+	# Rebuild and revalidate the candidate from this exact session/attempt.
 	var bounds: ScreenshotEffectiveBounds = _session.get_effective_bounds()
+	if bounds == null:
+		if not _session.accept_preferred_bounds_proposal():
+			return
+		bounds = _session.get_effective_bounds()
 	if bounds == null or _occupancy_detector == null or _occupancy_detector.is_analyzing() \
 			or _shared_edge_analyzer == null or _shared_edge_analyzer.is_analyzing():
 		return

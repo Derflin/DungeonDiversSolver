@@ -197,43 +197,17 @@ func notify_room_type_result(result: ScreenshotRoomTypeResult) -> void:
 
 #region Presentation Candidates
 
-## Mirrors the review dialog's preference for inferred offscreen candidates.
-## This only chooses a display suggestion; it cannot confirm detector evidence.
+## Uses the same preferred, nonauthoritative square as the main import checkpoint.
+## [param result] contains the source attempt's completed grid evidence.
 static func _select_presentation_proposal(result: ScreenshotGridResult) -> Dictionary:
 	if result == null or not result.has_grid_geometry:
 		return {}
-	
-	if not result.has_playable_bounds:
-		var three_edge: Dictionary = result.three_edge_inference
-		if bool(three_edge.get("available", false)) and not bool(three_edge.get("fully_measured", true)):
-			var three_proposal: Dictionary = _validate_inference(result, three_edge)
-			if bool(three_proposal.get("valid", false)):
-				return three_proposal
-		var two_edge: Dictionary = result.two_edge_inference
-		if bool(two_edge.get("available", false)):
-			var two_proposal: Dictionary = _validate_inference(result, two_edge)
-			if bool(two_proposal.get("valid", false)):
-				return two_proposal
-	
-	# The current selected square remains visible if no stronger inferred review
-	# default exists; it is not silently promoted to automatically confirmed.
-	for candidate in result.square_fit_review_candidates:
-		if bool(candidate.get("selected", false)):
-			return ScreenshotGridBoundsGeometry.validate(
-				result, int(candidate.get("left", 0)), int(candidate.get("top", 0)),
-				int(candidate.get("cell_count", 0))
-			)
+	var proposal: Dictionary = result.get_preferred_bounds_proposal()
+	if not proposal.is_empty():
+		return {"valid": true, "bounds": proposal["bounds"]}
 	if result.has_playable_candidate:
 		return {"valid": true, "bounds": result.candidate_playable_bounds_px}
 	return {}
-
-
-## Validates a stored inference before allowing it to appear as a proposal.
-static func _validate_inference(result: ScreenshotGridResult, inference: Dictionary) -> Dictionary:
-	return ScreenshotGridBoundsGeometry.validate(
-		result, int(inference.get("left", 0)), int(inference.get("top", 0)),
-		int(inference.get("cell_count", 0))
-	)
 
 #endregion
 

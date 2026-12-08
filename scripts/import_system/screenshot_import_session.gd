@@ -218,6 +218,52 @@ func get_accepted_bounds_selection() -> ScreenshotBoundsSelection:
 	return _copy_selection(_accepted_selection)
 
 
+## Returns a read-only leading proposal only while this attempt awaits bounds.
+## A proposal has no authority until a user action accepts it.
+func get_preferred_bounds_proposal() -> Dictionary:
+	if stage != Stage.AWAITING_BOUNDS or grid_result == null or _accepted_selection != null:
+		return {}
+	return grid_result.get_preferred_bounds_proposal()
+
+
+## Explicitly accepts the displayed, current-attempt proposal after Continue is pressed.
+## Only nonprovisional, detector-selected geometry may use this shortcut;
+## inferred or ambiguous geometry must use the existing Review Bounds dialog.
+## Returns false without changing acceptance when the candidate is not eligible.
+func accept_preferred_bounds_proposal() -> bool:
+	if stage != Stage.AWAITING_BOUNDS or grid_result == null or _accepted_selection != null:
+		return false
+	var proposal: Dictionary = get_preferred_bounds_proposal()
+	if not bool(proposal.get("direct_acceptable", false)):
+		return false
+	
+	# Revalidate source geometry immediately before recording user acceptance.
+	var left: int = int(proposal["left"])
+	var top: int = int(proposal["top"])
+	var count: int = int(proposal["cell_count"])
+	var geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(grid_result, left, top, count)
+	if not bool(geometry.get("valid", false)) or bool(geometry.get("provisional", false)):
+		return false
+	
+	var selection := ScreenshotBoundsSelection.new()
+	selection.session_id = session_id
+	selection.attempt_id = attempt_id
+	selection.source_image_size = grid_result.source_size
+	selection.grid_origin = Vector2i(left, top)
+	selection.grid_size = Vector2i(count, count)
+	selection.source_bounds_px = geometry["bounds"]
+	selection.visible_bounds_px = geometry["visible_bounds_px"]
+	selection.visible_grid_cells = geometry["visible_grid_cells"]
+	selection.visible_cell_count = int(geometry["visible_cell_count"])
+	selection.extends_beyond_image = bool(geometry["extends_beyond_image"])
+	selection.extends_beyond_measured_grid = bool(geometry["extends_beyond_measured_grid"])
+	selection.selection_source = str(proposal["source"])
+	# The automatic checks did not confirm the candidate; the user did.
+	selection.was_provisional = grid_result.square_fit_review_required
+	selection.confirmed_by_user = true
+	return accept_bounds(selection)
+
+
 ## Resolves the only square that downstream recognition is permitted to use.
 ## Two/three-edge proposals remain suggestions until the user accepts them.
 func get_effective_bounds() -> ScreenshotEffectiveBounds:

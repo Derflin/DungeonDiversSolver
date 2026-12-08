@@ -50,6 +50,10 @@ const LOG_IMPORT_STATE_PROPOSAL: bool = false
 # Session and attempt identities prevent stale calibration data from being reused.
 var _session: ScreenshotImportSession = null
 var _next_session_id: int = 0
+
+# A single restorer guards one-time application of each completed screenshot attempt.
+var _state_restorer := ScreenshotImportStateRestorer.new()
+
 var _occupancy_detector: ScreenshotCellOccupancyDetector = null
 var _shared_edge_analyzer: ScreenshotCellSharedEdgeAnalyzer = null
 var _cardinal_connection_detector: ScreenshotCardinalConnectionDetector = null
@@ -88,6 +92,7 @@ var _hud_kind_cancel_requested: bool = false
 # Collaborators: platform input, import worker, main dialog and review modal.
 @onready var screenshot_image_input: ScreenshotImageInput = $"../ScreenshotImageInput"
 @onready var screenshot_importer: ScreenshotImporter = $"../ScreenshotImporter"
+@onready var game_save_adapter: GameSaveAdapter = $"../GameSaveAdapter"
 @onready var screenshot_import_dialog: ScreenshotImportDialog = $"../../HudLayer/HudRoot/ScreenshotImportDialog"
 @onready var bounds_review_dialog: ScreenshotBoundsReviewDialog = screenshot_import_dialog.get_node("ScreenshotBoundsReviewDialog") as ScreenshotBoundsReviewDialog
 
@@ -486,6 +491,12 @@ func _on_continue_requested() -> void:
 			screenshot_import_dialog.set_import_summary_available(
 				false, "The validated proposal is missing or belongs to another attempt."
 			)
+			return
+		# Recheck the live adapter and every proposal source before displaying Apply eligibility.
+		# This preflight is read-only; the Import Map button stays disabled in 6C.2.
+		if not _state_restorer.preflight(_session, game_save_adapter):
+			screenshot_import_dialog.set_import_summary_available(false, _state_restorer.last_error)
+			push_warning("Screenshot replacement preflight failed: %s" % _state_restorer.last_error)
 			return
 		if not screenshot_import_dialog.open_import_summary(proposal, review):
 			push_warning("The current screenshot replacement summary could not be displayed.")

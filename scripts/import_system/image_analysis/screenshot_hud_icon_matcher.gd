@@ -77,9 +77,11 @@ static func prepare_catalog() -> Dictionary:
 ## [param image] is the original screenshot, never a scaled preview.
 ## [param location] supplies a retained slash position, not a trusted icon box.
 ## [param catalog] is the detached catalog prepared once per recognition attempt.
+## [param nominal_slash_height] is an optional consensus height for a damaged slash.
 ## Returns the accepted kind or NONE and the independently located icon bounds.
 static func recognize(
-	image: Image, location: ScreenshotHudCounterLocation, catalog: Dictionary
+	image: Image, location: ScreenshotHudCounterLocation, catalog: Dictionary,
+	nominal_slash_height: int = 0
 ) -> Dictionary:
 	if image == null or image.is_empty() or location == null \
 			or not location.slash_rect.has_area() or catalog.is_empty():
@@ -165,7 +167,9 @@ static func recognize(
 	var margin: float = float(second["mean_error"]) - best_error
 	var accepted: bool = best_error <= MAX_MEAN_CHANNEL_ERROR \
 			and margin >= MIN_NEXT_KIND_ERROR_MARGIN
-	return {
+	
+	# Retain the proven first-pass decision before testing any narrower evidence.
+	var base_result: Dictionary = {
 		"accepted": accepted,
 		"kind": first["kind"] if accepted else RoomSecretType.Kind.NONE,
 		"icon_rect": first["icon_rect"],
@@ -177,6 +181,15 @@ static func recognize(
 		"positions_examined": measured_positions,
 		"ranked_candidates": ranked,
 	}
+	if accepted:
+		return base_result
+	
+	# Ignore an unrelated runner-up position only if the winning icon is
+	# strongly unique among all catalog kinds at that exact source location.
+	return ScreenshotHudIconMatchRefiner.refine(
+		image, location, catalog, base_result, nominal_slash_height,
+		MAX_MEAN_CHANNEL_ERROR, MIN_NEXT_KIND_ERROR_MARGIN, REFERENCE_ERROR_NORMALIZER
+	)
 
 
 ## Provides a safe result when reference pixels or source geometry are unavailable.

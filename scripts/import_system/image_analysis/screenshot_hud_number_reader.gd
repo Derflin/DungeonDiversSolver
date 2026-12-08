@@ -116,6 +116,7 @@ static func _read_side(image: Image, slash: Rect2i, left_side: bool) -> Dictiona
 	var last_error: int = 35
 	var samples: Array[Dictionary] = []
 	var union_rect: Rect2i = Rect2i()
+	var recovered_lower_rows: bool = false
 	for index in range(MAX_DIGITS_PER_SIDE + 1):
 		var slot_x: int = slash.position.x + advance * (index + 1) if not left_side \
 			else slash.position.x - advance * (index + 1)
@@ -130,7 +131,15 @@ static func _read_side(image: Image, slash: Rect2i, left_side: bool) -> Dictiona
 			if digits.is_empty():
 				return _side_output("UNREADABLE", -1, 0.0, slot, samples)
 			# The blank terminator proves the count ended, but is not part of its border.
-			return _side_output("READABLE", digits.to_int(), 1.0 - float(last_error) / 35.0, union_rect, samples)
+			var agreement: float = 1.0 - float(last_error) / 35.0
+			if recovered_lower_rows:
+				agreement = minf(agreement, 0.65)
+			var completed: Dictionary = _side_output(
+				"READABLE", digits.to_int(), agreement, union_rect, samples
+			)
+			if recovered_lower_rows:
+				completed["match_basis"] = "BLUE_OVERLAY_LOWER_ROWS"
+			return completed
 		if union_rect.has_area():
 			union_rect = union_rect.merge(slot)
 		else:
@@ -140,6 +149,17 @@ static func _read_side(image: Image, slash: Rect2i, left_side: bool) -> Dictiona
 		if index == MAX_DIGITS_PER_SIDE:
 			return _side_output("AMBIGUOUS", -1, 0.0, union_rect, samples)
 		var matched: Dictionary = _match_tile(sampled)
+		
+		# A blue foreground graphic may hide the upper rows of an otherwise
+		# distinctive Y glyph; never use this fallback for X or later digit slots.
+		if not bool(matched.get("accepted", false)) and not left_side and index == 0:
+			var partial: Dictionary = _match_blue_overlay_lower_rows(image, slot, sampled)
+			if bool(partial.get("accepted", false)):
+				matched = partial
+				recovered_lower_rows = true
+				sampled["matching_basis"] = "BLUE_OVERLAY_LOWER_ROWS"
+				sampled["visible_rows"] = [3, 4, 5, 6]
+				sampled["upper_blue_coverage"] = partial.get("upper_blue_coverage", 0.0)
 		sampled["best_digit"] = matched.get("digit", -1)
 		sampled["best_errors"] = matched.get("errors", 35)
 		sampled["runner_up_margin"] = matched.get("margin", 0)
@@ -184,6 +204,70 @@ static func _sample_tile(image: Image, rect: Rect2i) -> Dictionary:
 				ink_cells += 1
 		lines.append(line)
 	return {"patterns": lines, "ink_cells": ink_cells}
+
+
+## Recovers one Y digit only when blue artwork masks the complete top three rows.
+## [param image] supplies original source pixels, including the foreground obstruction.
+## [param slot] fixes one complete digit cell beside its detected slash.
+## [param sampled] contains the existing seven-by-five text-ink sampling result.
+## Returns a uniquely supported partial match or an empty dictionary.
+static func _match_blue_overlay_lower_rows(
+	image: Image, slot: Rect2i, sampled: Dictionary
+) -> Dictionary:
+	var observed: Array = sampled.get("patterns", [])
+	if observed.size() != 7 or slot.size.y < 25:
+		return {}
+	
+	# Three fully dark rows above four surviving ink rows indicate an occlusion,
+	# not a complete glyph. The source must also visibly contain blue artwork.
+	for row in range(3):
+		if str(observed[row]).contains("#"):
+			return {}
+	for row in range(3, 7):
+		if not str(observed[row]).contains("#"):
+			return {}
+	var upper_limit: int = slot.position.y + maxi(1, floori(float(slot.size.y) * 3.0 / 7.0))
+	var blue_pixels: int = 0
+	var examined_pixels: int = 0
+	for y in range(slot.position.y, upper_limit):
+		for x in range(slot.position.x, slot.end.x):
+			var pixel: Color = image.get_pixel(x, y)
+			examined_pixels += 1
+			if pixel.b > 0.23 and pixel.b > pixel.r * 1.35 \
+					and pixel.b > pixel.g * 1.10:
+				blue_pixels += 1
+	var blue_coverage: float = float(blue_pixels) / float(maxi(1, examined_pixels))
+	if blue_coverage < 0.65:
+		return {}
+	
+	# Compare only the four observed rows to every supported digit; neither
+	# hidden rows nor the left-hand X value may supply a missing stroke.
+	var best_digit: int = -1
+	var best_errors: int = 36
+	var next_errors: int = 36
+	for digit in DIGIT_PATTERNS:
+		var reference: Array = DIGIT_PATTERNS[digit]
+		var errors: int = 0
+		for y in range(3, 7):
+			for x in range(5):
+				if str(observed[y])[x] != str(reference[y])[x]:
+					errors += 1
+		if errors < best_errors:
+			next_errors = best_errors
+			best_errors = errors
+			best_digit = int(digit)
+		elif errors < next_errors:
+			next_errors = errors
+	var margin: int = next_errors - best_errors
+	if best_errors > 1 or margin < 4:
+		return {}
+	return {
+		"accepted": true,
+		"digit": best_digit,
+		"errors": best_errors,
+		"margin": margin,
+		"upper_blue_coverage": blue_coverage,
+	}
 
 
 ## Compares a glyph against verified 5x7 pixel shapes and checks second-best margin.

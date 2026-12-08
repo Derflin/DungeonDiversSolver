@@ -73,6 +73,12 @@ static func export_report(
 			"layout": result.evidence.get("layout", ""),
 			"best_error": result.evidence.get("best_error", -1.0),
 			"next_kind_margin": result.evidence.get("next_kind_margin", 0.0),
+			"match_basis": result.evidence.get("match_basis", "FULL_CIRCULAR_ICON"),
+			"same_region_margin": result.evidence.get("same_region_margin", -1.0),
+			"upper_region_error": result.evidence.get("upper_region_error", -1.0),
+			"upper_region_next_kind_margin": result.evidence.get("upper_region_next_kind_margin", -1.0),
+			"nominal_slash_height": result.evidence.get("nominal_slash_height", 0),
+			"ranked_error_basis": "UPPER_10_CIRCULAR_ROWS" if result.evidence.get("match_basis", "") == "UPPER_CIRCULAR_ICON_PARTIAL" else "FULL_CIRCULAR_ICON",
 			"ranked_candidates": ranks,
 		})
 	

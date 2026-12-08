@@ -1279,6 +1279,18 @@ func _recognize_hud_counter_kinds(
 	_hud_kind_cancel_requested = false
 	var catalog: Dictionary = ScreenshotHudIconMatcher.prepare_catalog()
 	var readings: Array[ScreenshotHudNumericReading] = counters.get_numeric_readings()
+	
+	# Other counters from this same screenshot establish the normal font size
+	# when a slash is partly hidden by foreground artwork.
+	var slash_heights: Array[int] = []
+	for reading in readings:
+		if reading.location != null and reading.location.slash_rect.size.y > 0:
+			slash_heights.append(reading.location.slash_rect.size.y)
+	slash_heights.sort()
+	var nominal_slash_height: int = 0
+	if not slash_heights.is_empty():
+		nominal_slash_height = slash_heights[floori(float(slash_heights.size()) * 0.5)]
+	
 	screenshot_import_dialog.show_hud_kinds_processing(counters)
 	active_session.report_operation("Matching secret HUD icons", 0, readings.size(), readings.is_empty())
 	for index in range(readings.size()):
@@ -1295,7 +1307,7 @@ func _recognize_hud_counter_kinds(
 		# X/Y and source positions remain identical to their 5C numeric observations.
 		var reading: ScreenshotHudNumericReading = readings[index]
 		var match_result: Dictionary = ScreenshotHudIconMatcher.recognize(
-			source, reading.location, catalog
+			source, reading.location, catalog, nominal_slash_height
 		)
 		var matched_kind: RoomSecretType.Kind = match_result.get("kind", RoomSecretType.Kind.NONE)
 		var y_maximum: int = reading.maximum_count
@@ -1322,6 +1334,11 @@ func _recognize_hud_counter_kinds(
 			"layout": match_result.get("layout", ""),
 			"best_error": match_result.get("best_error", -1.0),
 			"next_kind_margin": match_result.get("next_kind_margin", 0.0),
+			"match_basis": match_result.get("match_basis", "FULL_CIRCULAR_ICON"),
+			"same_region_margin": match_result.get("same_region_margin", -1.0),
+			"upper_region_error": match_result.get("upper_region_error", -1.0),
+			"upper_region_next_kind_margin": match_result.get("upper_region_next_kind_margin", -1.0),
+			"nominal_slash_height": match_result.get("nominal_slash_height", 0),
 			"positions_examined": match_result.get("positions_examined", 0),
 			"ranked_candidates": match_result.get("ranked_candidates", []).duplicate(true),
 			"numeric_state": reading.get_state_label(),

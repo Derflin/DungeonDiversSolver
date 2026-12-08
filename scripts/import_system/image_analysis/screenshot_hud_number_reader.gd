@@ -26,13 +26,37 @@ const MAX_DIGITS_PER_SIDE: int = 3
 ## Inspects independent X and Y pixel regions anchored at one previously located slash.
 ## [param image] is the original, unscaled screenshot.
 ## [param location] supplies source-pixel slash geometry and visible-side evidence.
+## [param nominal_slash_height] is the attempt-local font height, or zero when unavailable.
 ## This never reads GameSettings or assigns RoomSecretType.Kind.
-static func read(image: Image, location: ScreenshotHudCounterLocation) -> ScreenshotHudNumericReading:
+static func read(
+	image: Image, location: ScreenshotHudCounterLocation, nominal_slash_height: int = 0
+) -> ScreenshotHudNumericReading:
 	if image == null or image.is_empty() or location == null:
 		return null
 	
 	# Decode Y independently before considering X or an unrecognized room-type icon.
 	var maximum: Dictionary = _read_side(image, location.slash_rect, false)
+	
+	# Recheck only an unresolved maximum beside an unusually truncated slash.
+	# Requiring an exact, uniquely ranked single glyph prevents scale guesses.
+	if str(maximum.get("status", "")) != "READABLE" and location.has_right_glyph \
+			and nominal_slash_height >= location.slash_rect.size.y + 4 \
+			and nominal_slash_height <= roundi(float(location.slash_rect.size.y) * 1.5) \
+			and location.slash_rect.position.y + nominal_slash_height <= image.get_height():
+		var adjusted_slash: Rect2i = Rect2i(
+			location.slash_rect.position,
+			Vector2i(location.slash_rect.size.x, nominal_slash_height)
+		)
+		var candidate: Dictionary = _read_side(image, adjusted_slash, false)
+		var tiles: Array = candidate.get("tiles", [])
+		if str(candidate.get("status", "")) == "READABLE" and tiles.size() == 1 \
+				and int(tiles[0].get("best_errors", 35)) <= 1 \
+				and int(tiles[0].get("runner_up_margin", 0)) >= 5:
+			candidate["match_basis"] = "PEER_SLASH_HEIGHT_RESCUE"
+			candidate["measured_slash_height"] = location.slash_rect.size.y
+			candidate["nominal_slash_height"] = nominal_slash_height
+			maximum = candidate
+	
 	var current: Dictionary = _read_side(image, location.slash_rect, true)
 	var maximum_status: String = str(maximum.get("status", "UNREADABLE"))
 	var current_status: String = str(current.get("status", "UNREADABLE"))

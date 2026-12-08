@@ -1186,6 +1186,18 @@ func _read_hud_counter_numbers(
 	_hud_numeric_cancel_requested = false
 	screenshot_import_dialog.show_hud_numbers_processing(counters)
 	var locations: Array[ScreenshotHudCounterLocation] = counters.get_locations()
+	
+	# Establish a source-image font height using this attempt's located slashes.
+	# A single damaged slash may be shorter than its intact neighbors.
+	var slash_heights: Array[int] = []
+	for location in locations:
+		if location != null and location.slash_rect.size.y > 0:
+			slash_heights.append(location.slash_rect.size.y)
+	slash_heights.sort()
+	var nominal_slash_height: int = 0
+	if slash_heights.size() >= 3:
+		nominal_slash_height = slash_heights[floori(float(slash_heights.size()) * 0.5)]
+	
 	active_session.report_operation("Reading secret HUD numbers", 0, locations.size(), locations.is_empty())
 	for index in range(locations.size()):
 		if not _is_hud_numeric_task_valid(active_session, attempt_id):
@@ -1200,7 +1212,7 @@ func _read_hud_counter_numbers(
 		
 		# Every reading uses the same original-image slash, never the preview image.
 		var reading: ScreenshotHudNumericReading = ScreenshotHudNumberReader.read(
-			image, locations[index]
+			image, locations[index], nominal_slash_height
 		)
 		if reading == null or not counters.add_numeric_reading(reading):
 			_hud_numeric_running = false

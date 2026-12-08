@@ -92,13 +92,22 @@ static func export_report(
 ## Serializes one side's slot evidence without stringifying Godot rectangle objects.
 ## [param side] is the numeric reader's current or maximum evidence dictionary.
 static func _side_evidence(side: Dictionary) -> Dictionary:
-	return {
+	var evidence: Dictionary = {
 		"status": side.get("status", "UNKNOWN"),
 		"value": side.get("value", -1),
 		"score": side.get("score", 0.0),
 		"sample_rect": _rect_values(side.get("sample_rect", Rect2i())),
 		"tiles": side.get("tiles", []).duplicate(true),
 	}
+	
+	# Optional recovery metadata distinguishes changed sampling from normal glyph reads.
+	if side.has("match_basis"):
+		evidence["match_basis"] = side["match_basis"]
+	if side.has("measured_slash_height"):
+		evidence["measured_slash_height"] = side["measured_slash_height"]
+	if side.has("nominal_slash_height"):
+		evidence["nominal_slash_height"] = side["nominal_slash_height"]
+	return evidence
 
 
 ## Converts one original-image rectangle to JSON-safe coordinates.

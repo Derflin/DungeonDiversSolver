@@ -74,6 +74,9 @@ var _room_types: ScreenshotRoomTypeGrid = null
 var _hud_counters: ScreenshotHudCounterSet = null
 # Review corrections are a separate attempt-owned overlay, not rewritten detector data.
 var _hud_count_review: ScreenshotHudCountReview = null
+# A prepared replacement belongs to this attempt and is invalidated by review changes.
+var _state_proposal: ScreenshotImportStateProposal = null
+var _state_proposal_error: String = ""
 
 
 #region Lifecycle
@@ -584,9 +587,60 @@ func save_hud_count_review(rows: Array[Dictionary]) -> bool:
 	if not _hud_count_review.replace_rows(rows):
 		return false
 	
+	# A successful review save changes the effective maxima, so rebuild the candidate.
+	_state_proposal = null
+	_state_proposal_error = ""
+	
 	# Notify only presentation consumers; do not write GameSettings or MapState.
 	hud_count_review_changed.emit(_hud_count_review)
 	return true
+
+#endregion
+
+
+#region Import State Proposal
+
+## Materializes a replacement candidate for this completed screenshot attempt.
+## Returns false with a readable error if the source became stale or inconsistent.
+func prepare_state_proposal() -> bool:
+	if stage != Stage.HUD_COUNTERS_READY:
+		_state_proposal = null
+		_state_proposal_error = "Screenshot analysis is not complete."
+		return false
+	var bounds: ScreenshotEffectiveBounds = get_effective_bounds()
+	if bounds == null:
+		_state_proposal = null
+		_state_proposal_error = "Accepted screenshot bounds are unavailable."
+		return false
+	if _state_proposal != null and _state_proposal.matches_attempt(
+		session_id, attempt_id, _hud_count_review, bounds.grid_size
+	):
+		return true
+	
+	# Rebuild from the effective reviewed maxima, never from raw HUD observations.
+	_state_proposal = null
+	var builder := ScreenshotImportStateBuilder.new()
+	_state_proposal = builder.build(
+		session_id, attempt_id, bounds, _cell_grid, _room_properties,
+		_room_types, _hud_counters, _hud_count_review, source_image
+	)
+	_state_proposal_error = builder.last_error
+	return _state_proposal != null
+
+
+## Returns the current detached replacement proposal, or null if it is no longer valid.
+func get_state_proposal() -> ScreenshotImportStateProposal:
+	var bounds: ScreenshotEffectiveBounds = get_effective_bounds()
+	if bounds != null and _state_proposal != null and _state_proposal.matches_attempt(
+		session_id, attempt_id, _hud_count_review, bounds.grid_size
+	):
+		return _state_proposal
+	return null
+
+
+## Returns the reason the last proposal construction failed, if any.
+func get_state_proposal_error() -> String:
+	return _state_proposal_error
 
 #endregion
 
@@ -595,6 +649,10 @@ func save_hud_count_review(rows: Array[Dictionary]) -> bool:
 
 ## Discards HUD, type, directional and occupancy observations in dependency order.
 func _clear_cell_grid() -> void:
+	# Discard every candidate when a screenshot starts, fails, cancels or closes.
+	_state_proposal = null
+	_state_proposal_error = ""
+	
 	# Revoke the review before invalidating its recognized source observations.
 	if _hud_count_review != null:
 		_hud_count_review = null

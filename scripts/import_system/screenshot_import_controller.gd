@@ -40,6 +40,9 @@ const EXPORT_HUD_NUMBER_DIAGNOSTICS: bool = false
 # Write final HUD icon/type recognition evidence only when manually requested.
 const EXPORT_HUD_KIND_DIAGNOSTICS: bool = false
 
+# Print detached candidate statistics after HUD completion or saved review.
+const LOG_IMPORT_STATE_PROPOSAL: bool = false
+
 #endregion
 
 
@@ -448,6 +451,15 @@ func _on_secret_counts_review_submitted(
 			"Could not save this review. Check for duplicate room types or invalid maxima."
 		)
 		return
+	
+	# A saved review invalidates the previously prepared maxima and candidate snapshot.
+	if not _session.prepare_state_proposal():
+		push_warning(
+			"Reviewed screenshot proposal was not prepared: %s" % _session.get_state_proposal_error()
+		)
+	elif LOG_IMPORT_STATE_PROPOSAL:
+		var proposal: ScreenshotImportStateProposal = _session.get_state_proposal()
+		print("Reviewed screenshot import proposal: ", proposal.get_summary())
 	
 	# Session emission refreshes the preview; acknowledgement closes the local draft.
 	screenshot_import_dialog.acknowledge_secret_count_review_saved()
@@ -1424,6 +1436,15 @@ func _recognize_hud_counter_kinds(
 		screenshot_import_dialog.show_error("HUD icon observations could not be finalized.")
 		_set_input_active(true)
 		return
+	
+	# Prepare the detached replacement without changing authoritative map/settings.
+	if not active_session.prepare_state_proposal():
+		push_warning(
+			"Screenshot replacement proposal was not prepared: %s" % active_session.get_state_proposal_error()
+		)
+	elif LOG_IMPORT_STATE_PROPOSAL:
+		var proposal: ScreenshotImportStateProposal = active_session.get_state_proposal()
+		print("Screenshot import proposal: ", proposal.get_summary())
 	
 	# The optional export reads from the finalized session; nothing is applied.
 	if EXPORT_HUD_KIND_DIAGNOSTICS:

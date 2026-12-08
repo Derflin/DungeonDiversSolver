@@ -11,6 +11,7 @@ signal room_properties_changed(properties: ScreenshotRoomPropertyGrid)
 signal room_property_result_changed(result: ScreenshotRoomPropertyResult)
 signal room_types_changed(types: ScreenshotRoomTypeGrid)
 signal hud_counters_changed(counters: ScreenshotHudCounterSet)
+signal hud_count_review_changed(review: ScreenshotHudCountReview)
 
 
 enum Stage {
@@ -71,6 +72,8 @@ var _room_properties: ScreenshotRoomPropertyGrid = null
 var _room_types: ScreenshotRoomTypeGrid = null
 # Original-image HUD readings are independent attempt-scoped observations.
 var _hud_counters: ScreenshotHudCounterSet = null
+# Review corrections are a separate attempt-owned overlay, not rewritten detector data.
+var _hud_count_review: ScreenshotHudCountReview = null
 
 
 #region Lifecycle
@@ -550,13 +553,39 @@ func begin_hud_kind_analysis() -> bool:
 	return true
 
 
-## Completes the HUD stage only after an analyzer explicitly finishes the result set.
+## Completes recognition and allocates an isolated review overlay for this attempt.
 func finish_hud_counter_analysis() -> bool:
 	if stage != Stage.ANALYZING_HUD_KINDS or _hud_counters == null \
 			or not _hud_counters.matches_attempt(session_id, attempt_id, source_image) \
-			or not _hud_counters.is_complete():
+			or not _hud_counters.is_complete() or _hud_count_review != null:
 		return false
+	
+	# Create the editable layer only after all source evidence has been sealed.
+	var review: ScreenshotHudCountReview = ScreenshotHudCountReview.create_for_source(_hud_counters)
+	if review == null:
+		return false
+	_hud_count_review = review
+	hud_count_review_changed.emit(_hud_count_review)
 	_set_stage(Stage.HUD_COUNTERS_READY)
+	return true
+
+## Returns the current attempt's editable HUD review overlay without applying it.
+func get_hud_count_review() -> ScreenshotHudCountReview:
+	return _hud_count_review
+
+
+## Saves a reviewed draft only for this completed screenshot attempt.
+## [param rows] is the complete, ordered user-edited counter draft.
+func save_hud_count_review(rows: Array[Dictionary]) -> bool:
+	if stage != Stage.HUD_COUNTERS_READY or _hud_count_review == null or _hud_counters == null \
+			or not _hud_counters.matches_attempt(session_id, attempt_id, source_image) \
+			or not _hud_count_review.matches_attempt(session_id, attempt_id, _hud_counters):
+		return false
+	if not _hud_count_review.replace_rows(rows):
+		return false
+	
+	# Notify only presentation consumers; do not write GameSettings or MapState.
+	hud_count_review_changed.emit(_hud_count_review)
 	return true
 
 #endregion
@@ -566,6 +595,11 @@ func finish_hud_counter_analysis() -> bool:
 
 ## Discards HUD, type, directional and occupancy observations in dependency order.
 func _clear_cell_grid() -> void:
+	# Revoke the review before invalidating its recognized source observations.
+	if _hud_count_review != null:
+		_hud_count_review = null
+		hud_count_review_changed.emit(null)
+	
 	# Release HUD readings before the room-type checkpoint that created them.
 	if _hud_counters != null:
 		_hud_counters = null

@@ -6,6 +6,7 @@
 [ext_resource type="Script" uid="uid://8ptruxv0li" path="res://scripts/import_system/ui/screenshot_import_preview_overlay.gd" id="3_e0l12"]
 [ext_resource type="PackedScene" uid="uid://bjdxb27pyaqgh" path="res://scenes/import_system/screenshot_bounds_review_dialog.tscn" id="4_n3tcn"]
 [ext_resource type="Script" uid="uid://cjc5rct2xindx" path="res://scripts/import_system/ui/screenshot_import_reconstructed_preview.gd" id="5_0fuul"]
+[ext_resource type="PackedScene" path="res://scenes/import_system/screenshot_secret_counts_review_dialog.tscn" id="7_j67jb"]
 
 [node name="ScreenshotImportDialog" type="Control" unique_id=29875892 groups=["blocks_map_result_tooltips"]]
 visible = false
@@ -190,6 +191,12 @@ layout_mode = 2
 vertical_alignment = 1
 autowrap_mode = 3
 
+[node name="SecretCountsSummaryLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=1707115906]
+visible = false
+layout_mode = 2
+vertical_alignment = 1
+autowrap_mode = 3
+
 [node name="PreviewModeSelector" type="OptionButton" parent="CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer" unique_id=843239024]
 layout_mode = 2
 
@@ -289,7 +296,14 @@ theme_override_constants/separation = 8
 [node name="ReviewBoundsButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=1918981450]
 visible = false
 layout_mode = 2
+disabled = true
 text = "Review Bounds"
+
+[node name="ReviewSecretCountsButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=740297777]
+visible = false
+layout_mode = 2
+disabled = true
+text = "Review Secret Counts"
 
 [node name="ContinueButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=922160898]
 visible = false
@@ -303,3 +317,5 @@ text = "Cancel"
 
 [node name="ScreenshotBoundsReviewDialog" parent="." unique_id=1236955981 instance=ExtResource("4_n3tcn")]
 layout_mode = 1
+
+[node name="ScreenshotSecretCountsReviewDialog" parent="." unique_id=818212671 instance=ExtResource("7_j67jb")]

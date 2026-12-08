@@ -7,6 +7,8 @@ signal close_requested()
 signal select_screenshot_requested()
 signal paste_screenshot_requested()
 signal review_bounds_requested()
+signal review_secret_counts_requested()
+signal secret_counts_review_submitted(rows: Array[Dictionary], session_id: int, attempt_id: int)
 signal continue_requested()
 
 
@@ -34,6 +36,8 @@ var _room_properties_processing: bool = false
 var _room_types: ScreenshotRoomTypeGrid = null
 # Proposed HUD observations remain owned by the import session, never the UI.
 var _hud_counter_set: ScreenshotHudCounterSet = null
+# Editable corrections are separate from immutable recognition evidence.
+var _hud_count_review: ScreenshotHudCountReview = null
 
 # Enables both preview modes during the presentation-only final result reveal.
 var _final_reveal_active: bool = false
@@ -61,6 +65,7 @@ var _inspected_cell: ScreenshotCellObservation = null
 @onready var preview_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer
 @onready var preview_texture: TextureRect = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture
 @onready var preview_status_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewStatusLabel
+@onready var secret_counts_summary_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/SecretCountsSummaryLabel
 @onready var preview_mode_selector: OptionButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewModeSelector
 @onready var preview_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewLabel
 @onready var reconstructed_preview: ScreenshotImportReconstructedPreview = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/ReconstructedPreview
@@ -75,8 +80,10 @@ var _inspected_cell: ScreenshotCellObservation = null
 @onready var close_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/CloseButton
 @onready var continue_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/ContinueButton
 @onready var review_bounds_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/ReviewBoundsButton
-# Independent calibration modal; confirmation is handled by the controller.
+@onready var review_secret_counts_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/ReviewSecretCountsButton
+# Independent review modals commit only through guarded controller signals.
 @onready var bounds_review_dialog: ScreenshotBoundsReviewDialog = $ScreenshotBoundsReviewDialog
+@onready var secret_counts_review_dialog: ScreenshotSecretCountsReviewDialog = $ScreenshotSecretCountsReviewDialog
 
 
 #region Initialization
@@ -89,6 +96,8 @@ func _ready() -> void:
 	select_screenshot_button.pressed.connect(_on_select_screenshot_button_pressed)
 	close_button.pressed.connect(_on_close_button_pressed)
 	review_bounds_button.pressed.connect(_on_review_bounds_pressed)
+	review_secret_counts_button.pressed.connect(_on_review_secret_counts_pressed)
+	secret_counts_review_dialog.review_submitted.connect(_on_secret_counts_review_submitted)
 	
 	continue_button.pressed.connect(_on_continue_pressed)
 	diagnostics_toggle.toggled.connect(_on_diagnostics_toggled)
@@ -337,6 +346,17 @@ func set_hud_counter_set(counters: ScreenshotHudCounterSet) -> void:
 			or counters.attempt_id != _room_types.attempt_id):
 		return
 	_hud_counter_set = counters
+
+
+## Refreshes only the proposal preview after an attempt-owned review is saved or invalidated.
+## [param review] is the active session's review or null during cleanup.
+func set_hud_count_review(review: ScreenshotHudCountReview) -> void:
+	if review != null and (_hud_counter_set == null or not review.matches_attempt(
+			_hud_counter_set.session_id, _hud_counter_set.attempt_id, _hud_counter_set
+	)):
+		return
+	_hud_count_review = review
+	_refresh_secret_count_preview()
 
 
 ## Refreshes both previews after one classification result changes.
@@ -783,39 +803,25 @@ func show_hud_kinds_processing(counters: ScreenshotHudCounterSet) -> void:
 	_queue_scroll_area_update()
 
 
-## Presents the identified kinds and safe Y proposals for eventual reviewed application.
+## Presents compact HUD proposals and highlights entries requiring manual review.
 ## [param counters] is the finalized HUD set owned by the active session.
 func show_hud_kinds_complete(counters: ScreenshotHudCounterSet) -> void:
 	if counters == null or counters != _hud_counter_set or not counters.is_complete():
 		return
 	_processing = false
 	_set_completed_stages(6)
-	var proposed: Dictionary = counters.get_proposed_maxima()
-	var rows: PackedStringArray = PackedStringArray()
-	var identified: int = 0
-	for index in range(counters.get_results().size()):
-		var result: ScreenshotHudCounterResult = counters.get_results()[index]
-		var kind_name: String = "Unknown icon"
-		if result.secret_kind != RoomSecretType.Kind.NONE:
-			identified += 1
-			var room_type: RoomSecretType = GameData.room_secret_types.get_type(result.secret_kind)
-			if room_type != null:
-				kind_name = room_type.get_display_name()
-		var maximum_label: String = str(result.maximum_count) if result.maximum_count >= 0 else "?"
-		var proposal_label: String = "proposed" if proposed.has(result.secret_kind) else "review"
-		rows.append("%d %s: Y=%s (%s)" % [index + 1, kind_name, maximum_label, proposal_label])
-	
-	# An incomplete or conflicting kind is never silently written as zero.
-	stage_label.text = "Secret HUD types inspected"
+	stage_label.text = "Secret HUD recognition complete"
 	message_label.text = (
-		"Identified %d of %d counter icons; %d unique readable maxima proposed for review. "
-		+ "Unidentified or unreadable values remain unknown. No map/settings changes. "
-		+ "Counters by original-image location: %s"
-	) % [identified, counters.get_results().size(), proposed.size(),
-		"; ".join(rows) if not rows.is_empty() else "none"]
+		"Secret-room maxima are provisional screenshot readings. "
+		+ "Inspect them below, or use Review Secret Counts to correct any entry. "
+		+ "No map or settings changes have been applied."
+	)
+	
+	# Show distinct unknown values and editable proposals without hiding the map previews.
+	_refresh_secret_count_preview()
 	cell_progress_label.visible = true
-	cell_progress_label.text = "%d identified kinds; %d proposed Y maxima" % [identified, proposed.size()]
-	current_progress_detail_label.text = "Type association complete; explicit import review pending"
+	cell_progress_label.text = "Secret counter inspection complete; explicit import application is not implemented yet"
+	current_progress_detail_label.text = "HUD readings ready for optional review"
 	current_progress_bar.indeterminate = false
 	current_progress_bar.min_value = 0.0
 	current_progress_bar.max_value = 1.0
@@ -825,6 +831,47 @@ func show_hud_kinds_complete(counters: ScreenshotHudCounterSet) -> void:
 	review_bounds_button.disabled = true
 	close_button.text = "Close"
 	close_button.disabled = false
+	_queue_scroll_area_update()
+
+
+## Renders current session proposals and retained unknowns without restarting detection.
+func _refresh_secret_count_preview() -> void:
+	if _hud_count_review == null or _hud_counter_set == null or not _hud_counter_set.is_complete():
+		secret_counts_summary_label.visible = false
+		review_secret_counts_button.visible = false
+		return
+	
+	var rows: Array[Dictionary] = _hud_count_review.get_rows()
+	var proposals: Dictionary = _hud_count_review.get_proposed_maxima()
+	var unresolved: int = _hud_count_review.get_unresolved_count()
+	var lines: PackedStringArray = PackedStringArray()
+	lines.append("Secret counts: %d proposed maxima; %d incomplete counter(s)." % [
+		proposals.size(), unresolved
+	])
+	for row in rows:
+		var kind: int = int(row["kind"])
+		var kind_name: String = "Unknown type"
+		if kind != RoomSecretType.Kind.NONE:
+			for catalog_type: RoomSecretType in GameData.room_secret_types.get_all():
+				if catalog_type != null and int(catalog_type.kind) == kind:
+					kind_name = catalog_type.get_display_name()
+					break
+		var maximum: int = int(row["maximum"])
+		var maximum_name: String = str(maximum) if maximum >= 0 else "?"
+		var warning: String = " [needs review]" if kind == RoomSecretType.Kind.NONE or maximum < 0 else ""
+		var edited: String = " [edited]" if bool(row["edited"]) else ""
+		lines.append("#%d  %s: Y=%s%s%s" % [
+			int(row["index"]) + 1, kind_name, maximum_name, warning, edited
+		])
+	lines.append("Types not shown in the HUD are unknown, not automatically zero.")
+	secret_counts_summary_label.text = "\n".join(lines)
+	secret_counts_summary_label.visible = true
+	review_secret_counts_button.visible = not _processing
+	review_secret_counts_button.disabled = _processing
+	review_secret_counts_button.text = (
+		"Review Secret Counts (%d incomplete)" % unresolved
+		if unresolved > 0 else "Review Secret Counts"
+	)
 	_queue_scroll_area_update()
 
 
@@ -1042,6 +1089,10 @@ func _clear_import_presentation() -> void:
 	_room_properties = null
 	_room_types = null
 	_hud_counter_set = null
+	_hud_count_review = null
+	secret_counts_review_dialog.cancel_review()
+	secret_counts_summary_label.visible = false
+	review_secret_counts_button.visible = false
 	_room_properties_processing = false
 	_final_reveal_active = false
 	_clear_cell_inspection()
@@ -1211,7 +1262,7 @@ func set_bounds_review_available(available: bool) -> void:
 
 ## Handles the cancel shortcut while the progress dialog is visible.
 func _unhandled_key_input(event: InputEvent) -> void:
-	if bounds_review_dialog.is_review_open():
+	if bounds_review_dialog.is_review_open() or secret_counts_review_dialog.is_review_open():
 		return
 	
 	if not is_visible_in_tree() or event.is_echo() or not event.is_action_pressed("ui_cancel"):
@@ -1248,7 +1299,7 @@ func _input(event: InputEvent) -> void:
 
 ## Cancels active processing or dismisses the dialog from any non-review view.
 func _on_close_button_pressed() -> void:
-	if bounds_review_dialog.is_review_open():
+	if bounds_review_dialog.is_review_open() or secret_counts_review_dialog.is_review_open():
 		return
 	
 	if close_button.disabled:
@@ -1278,6 +1329,52 @@ func _on_review_bounds_pressed() -> void:
 	if _processing or not review_bounds_button.visible or bounds_review_dialog.is_review_open():
 		return
 	review_bounds_requested.emit()
+
+
+## Requests a review without modifying any stored screenshot result.
+func _on_review_secret_counts_pressed() -> void:
+	if _processing or _hud_count_review == null or not review_secret_counts_button.visible \
+			or secret_counts_review_dialog.is_review_open():
+		return
+	review_secret_counts_requested.emit()
+
+
+## Opens a detached draft using the full-resolution image retained by the session.
+## [param review] is the current attempt's result overlay.
+## [param source_image] contains the original HUD pixels for magnified inspection.
+func open_secret_counts_review(review: ScreenshotHudCountReview, source_image: Image) -> void:
+	if _processing or _hud_counter_set == null or review == null \
+			or not review.matches_attempt(_hud_counter_set.session_id, _hud_counter_set.attempt_id, _hud_counter_set):
+		return
+	secret_counts_review_dialog.open_review(review, source_image)
+
+
+## Reports whether the correction dialog is open for the current attempt.
+func is_secret_count_review_open() -> bool:
+	return secret_counts_review_dialog.is_review_open()
+
+
+## Proxies an uncommitted draft to the controller, which validates its attempt identity.
+## [param rows] is the proposed complete list of editable counter rows.
+## [param session_id] identifies the screenshot session that opened the review.
+## [param attempt_id] identifies the attempt that supplied the source image.
+func _on_secret_counts_review_submitted(
+	rows: Array[Dictionary], session_id: int, attempt_id: int
+) -> void:
+	secret_counts_review_submitted.emit(rows, session_id, attempt_id)
+
+
+## Closes the editor only after the session confirms the corrections were stored.
+func acknowledge_secret_count_review_saved() -> void:
+	secret_counts_review_dialog.acknowledge_saved()
+	message_label.text = "Secret counts saved in this import session. No map or settings changes were applied."
+	_refresh_secret_count_preview()
+
+
+## Displays rejected draft errors without discarding user edits.
+## [param message] is a validation failure message from the active controller.
+func report_secret_count_review_error(message: String) -> void:
+	secret_counts_review_dialog.show_save_error(message)
 
 
 ## Requests progression only after the session has valid effective bounds.

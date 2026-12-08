@@ -114,6 +114,8 @@ func _ready() -> void:
 	screenshot_import_dialog.cancel_requested.connect(_on_cancel_requested)
 	screenshot_import_dialog.close_requested.connect(_on_dialog_closed)
 	screenshot_import_dialog.review_bounds_requested.connect(_on_review_bounds_requested)
+	screenshot_import_dialog.review_secret_counts_requested.connect(_on_review_secret_counts_requested)
+	screenshot_import_dialog.secret_counts_review_submitted.connect(_on_secret_counts_review_submitted)
 	screenshot_import_dialog.continue_requested.connect(_on_continue_requested)
 	bounds_review_dialog.selection_accepted.connect(_on_bounds_selection_accepted)
 	
@@ -174,6 +176,7 @@ func open_dialog() -> void:
 	_session.room_types_changed.connect(screenshot_import_dialog.set_room_type_grid)
 	# Forward uncommitted HUD observations for later read-only review.
 	_session.hud_counters_changed.connect(screenshot_import_dialog.set_hud_counter_set)
+	_session.hud_count_review_changed.connect(screenshot_import_dialog.set_hud_count_review)
 	session_started.emit(_session)
 	screenshot_import_dialog.show_input()
 	_set_input_active(true)
@@ -413,6 +416,41 @@ func _on_bounds_selection_accepted(selection: ScreenshotBoundsSelection) -> void
 	
 	# accept_bounds() emits effective_bounds_changed and updates the dialog
 	# through its signal connection, so no additional UI refresh is needed.
+
+
+## Opens secret-count correction only for this session's completed HUD results.
+func _on_review_secret_counts_requested() -> void:
+	if _session == null or _session.stage != ScreenshotImportSession.Stage.HUD_COUNTERS_READY \
+			or not screenshot_import_dialog.visible or screenshot_import_dialog.is_secret_count_review_open():
+		return
+	var review: ScreenshotHudCountReview = _session.get_hud_count_review()
+	if review == null or not review.matches_attempt(
+			_session.session_id, _session.attempt_id, _session.get_hud_counter_set()
+	):
+		return
+	screenshot_import_dialog.open_secret_counts_review(review, _session.source_image)
+
+
+## Saves a complete local draft only when its originating screenshot attempt is still active.
+## [param rows] is the detached set of user-entered counter types and Y maxima.
+## [param session_id] is the session that originally opened the review dialog.
+## [param attempt_id] is the screenshot attempt that owns the observations.
+func _on_secret_counts_review_submitted(
+	rows: Array[Dictionary], session_id: int, attempt_id: int
+) -> void:
+	if _session == null or _session.session_id != session_id \
+			or _session.attempt_id != attempt_id \
+			or _session.stage != ScreenshotImportSession.Stage.HUD_COUNTERS_READY \
+			or not screenshot_import_dialog.is_secret_count_review_open():
+		return
+	if not _session.save_hud_count_review(rows):
+		screenshot_import_dialog.report_secret_count_review_error(
+			"Could not save this review. Check for duplicate room types or invalid maxima."
+		)
+		return
+	
+	# Session emission refreshes the preview; acknowledgement closes the local draft.
+	screenshot_import_dialog.acknowledge_secret_count_review_saved()
 
 
 ## Builds visibility records, then classifies usable cells without modifying the map.

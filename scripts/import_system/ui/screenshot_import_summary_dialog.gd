@@ -3,6 +3,7 @@ extends Control
 
 
 signal dismissed()
+signal import_requested(session_id: int, attempt_id: int)
 
 
 # The modal retains only the detached proposal and its screenshot-attempt identity.
@@ -10,6 +11,8 @@ signal dismissed()
 var _proposal: ScreenshotImportStateProposal = null
 var _session_id: int = -1
 var _attempt_id: int = -1
+# Prevent repeated clicks while the controller handles the synchronous restore request.
+var _apply_request_pending: bool = false
 
 
 @onready var map_preview: ScreenshotImportMapPreview = $CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent/MapPreview
@@ -21,13 +24,14 @@ var _attempt_id: int = -1
 
 #region Initialization
 
-## Initializes a read-only modal. The apply action remains unavailable in 6C.1.
+## Initializes the validated replacement summary and its explicit confirmation action.
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	visible = false
 	back_button.pressed.connect(close_summary)
+	import_button.pressed.connect(_on_import_pressed)
 	import_button.disabled = true
-	import_button.tooltip_text = "Import application will be enabled in a later implementation stage."
+	import_button.tooltip_text = "Replace the current map and secret-room maximum settings."
 
 #endregion
 
@@ -77,8 +81,12 @@ func open_summary(proposal: ScreenshotImportStateProposal, review: ScreenshotHud
 	_session_id = proposal.session_id
 	_attempt_id = proposal.attempt_id
 	_refresh_summary_text(summary, maxima, accepted)
+	_apply_request_pending = false
+	back_button.disabled = false
 	visible = true
-	import_button.disabled = true
+	# The controller ran read-only preflight before presenting this validated summary.
+	# perform_restore() will repeat every authority check at the moment of mutation.
+	import_button.disabled = false
 	back_button.grab_focus()
 	return true
 
@@ -87,12 +95,41 @@ func open_summary(proposal: ScreenshotImportStateProposal, review: ScreenshotHud
 func close_summary() -> void:
 	var was_open: bool = visible
 	visible = false
+	_apply_request_pending = false
+	import_button.disabled = true
+	back_button.disabled = false
 	map_preview.clear_preview()
 	_proposal = null
 	_session_id = -1
 	_attempt_id = -1
 	if was_open:
 		dismissed.emit()
+
+
+## Requests a single explicit replacement for this displayed screenshot attempt.
+## No live state is modified here; the controller owns the guarded restoration.
+func _on_import_pressed() -> void:
+	if not visible or _proposal == null or _apply_request_pending or import_button.disabled:
+		return
+	
+	# Synchronous signal delivery prevents a second request from being queued.
+	_apply_request_pending = true
+	import_button.disabled = true
+	back_button.disabled = true
+	import_requested.emit(_session_id, _attempt_id)
+
+
+## Displays an unsuccessful import while keeping Back available for review.
+## [param message] is a preflight or post-restore error from the controller/restorer.
+func show_import_error(message: String) -> void:
+	if not visible:
+		return
+	_apply_request_pending = false
+	back_button.disabled = false
+	# Do not retry from the same screen. Back and Continue re-run preflight.
+	import_button.disabled = true
+	warning_label.text += "\n\nImport not completed: %s\nUse Back to review the screenshot and reopen this summary before retrying." % message
+	back_button.grab_focus()
 
 
 ## Reports whether the summary currently covers the screenshot import dialog.

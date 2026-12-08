@@ -9,6 +9,8 @@ var last_error: String = ""
 var last_report: Dictionary = {}
 
 var _restoring: bool = false
+# A failed rollback is not safe to retry during the current application run.
+var _recovery_failed: bool = false
 var _completed_session_id: int = -1
 var _completed_attempt_id: int = -1
 
@@ -22,6 +24,8 @@ var _completed_attempt_id: int = -1
 func preflight(session: ScreenshotImportSession, adapter: GameSaveAdapter) -> bool:
 	last_error = ""
 	last_report = {}
+	if _recovery_failed:
+		return _fail("A previous screenshot import could not restore the original state. Inspect the map before importing again.")
 	if _restoring:
 		return _fail("A screenshot replacement is already in progress.")
 	if session == null or adapter == null or not is_instance_valid(adapter) \
@@ -111,6 +115,7 @@ func perform_restore(session: ScreenshotImportSession, adapter: GameSaveAdapter)
 		var rolled_back: bool = _providers_equal(previous, adapter.capture_game_state())
 		_restoring = false
 		if not rolled_back:
+			_recovery_failed = true
 			push_error("Screenshot import restoration failed and the previous game state could not be verified after rollback.")
 			return _fail("Import failed and rollback could not be verified. Do not continue editing until state is inspected.")
 		return _fail("Import did not reproduce the validated map/settings; the previous game state was restored.")

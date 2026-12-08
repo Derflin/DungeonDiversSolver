@@ -907,14 +907,15 @@ func show_hud_kinds_cancelled() -> void:
 
 #region Progress and Checkpoints
 
-## Shows how many of the seven planned workflow stages have actually completed.
+## Shows how many of the six screenshot analysis stages have completed.
+## Final user confirmation and application are separate from analysis progress.
 func _set_completed_stages(count: int) -> void:
-	const PLANNED_STAGES: int = 7
+	const PLANNED_STAGES: int = 6
 	var done: int = clampi(count, 0, PLANNED_STAGES)
 	overall_progress_bar.min_value = 0.0
 	overall_progress_bar.max_value = float(PLANNED_STAGES)
 	overall_progress_bar.value = float(done)
-	overall_progress_label.text = "Overall: %d of %d planned stages completed (%d%% of stages)" % [
+	overall_progress_label.text = "Overall: %d of %d analysis stages completed (%d%%)" % [
 		done, PLANNED_STAGES, roundi(float(done) / float(PLANNED_STAGES) * 100.0)
 	]
 

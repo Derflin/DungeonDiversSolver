@@ -93,8 +93,10 @@ var _hud_kind_cancel_requested: bool = false
 @onready var screenshot_image_input: ScreenshotImageInput = $"../ScreenshotImageInput"
 @onready var screenshot_importer: ScreenshotImporter = $"../ScreenshotImporter"
 @onready var game_save_adapter: GameSaveAdapter = $"../GameSaveAdapter"
+@onready var map_display: MapDisplay = $"../../World/MapRoot/MapDisplay"
 @onready var screenshot_import_dialog: ScreenshotImportDialog = $"../../HudLayer/HudRoot/ScreenshotImportDialog"
 @onready var bounds_review_dialog: ScreenshotBoundsReviewDialog = screenshot_import_dialog.get_node("ScreenshotBoundsReviewDialog") as ScreenshotBoundsReviewDialog
+@onready var import_summary_dialog: ScreenshotImportSummaryDialog = screenshot_import_dialog.get_node("ScreenshotImportSummaryDialog") as ScreenshotImportSummaryDialog
 
 
 #region Initialization
@@ -125,6 +127,8 @@ func _ready() -> void:
 	screenshot_import_dialog.review_secret_counts_requested.connect(_on_review_secret_counts_requested)
 	screenshot_import_dialog.secret_counts_review_submitted.connect(_on_secret_counts_review_submitted)
 	screenshot_import_dialog.continue_requested.connect(_on_continue_requested)
+	# The summary emits only attempt IDs; authoritative data stays owned by the session.
+	import_summary_dialog.import_requested.connect(_on_import_summary_requested)
 	bounds_review_dialog.selection_accepted.connect(_on_bounds_selection_accepted)
 	
 	# Measure shared room-shadow geometry before per-cell occupancy classification.
@@ -471,6 +475,40 @@ func _on_secret_counts_review_submitted(
 	screenshot_import_dialog.set_import_summary_available(
 		_session.get_state_proposal() != null, _session.get_state_proposal_error()
 	)
+
+
+## Handles the final Import Map confirmation for the currently displayed attempt.
+## [param session_id] identifies the screenshot session whose summary was confirmed.
+## [param attempt_id] identifies the specific screenshot and review data being applied.
+func _on_import_summary_requested(session_id: int, attempt_id: int) -> void:
+	var summary_dialog: ScreenshotImportSummaryDialog = import_summary_dialog
+	if _session == null or not screenshot_import_dialog.visible \
+			or _session.stage != ScreenshotImportSession.Stage.HUD_COUNTERS_READY \
+			or _session.session_id != session_id or _session.attempt_id != attempt_id \
+			or not summary_dialog.matches_attempt(session_id, attempt_id) \
+			or screenshot_import_dialog.is_secret_count_review_open():
+		summary_dialog.show_import_error("The confirmed summary no longer belongs to the active screenshot attempt.")
+		return
+	
+	# The summary itself is the explicit replacement confirmation.
+	# The service performs fresh preflight, snapshot, provider restoration and verification.
+	map_display.hide_map_room_editor_menu()
+	if not _state_restorer.perform_restore(_session, game_save_adapter):
+		var restore_error: String = _state_restorer.last_error
+		push_warning("Screenshot import was not completed: %s" % restore_error)
+		summary_dialog.show_import_error(restore_error)
+		return
+	
+	# Successful restoration has already been verified against the candidate.
+	# Clear the displayed summary before invalidating its source attempt.
+	# The confirmed replacement has succeeded; close the import workflow.
+	summary_dialog.close_summary()
+	var closed_session_id: int = _session.session_id
+	_session.close()
+	_session = null
+	session_closed.emit(closed_session_id)
+	_set_input_active(false)
+	screenshot_import_dialog.hide()
 
 
 ## Continues bounds recognition or opens a validated final replacement summary.

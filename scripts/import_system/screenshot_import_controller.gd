@@ -37,6 +37,9 @@ const EXPORT_HUD_LOCATION_DIAGNOSTICS: bool = false
 # Write source-pixel X/Y recognition evidence only when manually requested.
 const EXPORT_HUD_NUMBER_DIAGNOSTICS: bool = false
 
+# Write final HUD icon/type recognition evidence only when manually requested.
+const EXPORT_HUD_KIND_DIAGNOSTICS: bool = false
+
 #endregion
 
 
@@ -73,6 +76,10 @@ var _hud_location_cancel_requested: bool = false
 # Numeric matching yields once per candidate and keeps the same attempt owner.
 var _hud_numeric_running: bool = false
 var _hud_numeric_cancel_requested: bool = false
+
+# Icon matching yields per counter and rejects stale attempt callbacks.
+var _hud_kind_running: bool = false
+var _hud_kind_cancel_requested: bool = false
 
 
 # Collaborators: platform input, import worker, main dialog and review modal.
@@ -186,7 +193,9 @@ func _set_input_active(active: bool) -> void:
 ## Routes cancellation to the currently running operation, if any.
 func _on_cancel_requested() -> void:
 	# Stop the current frame-yielding operation without modifying map data.
-	if _hud_numeric_running:
+	if _hud_kind_running:
+		_hud_kind_cancel_requested = true
+	elif _hud_numeric_running:
 		_hud_numeric_cancel_requested = true
 	elif _hud_location_running:
 		_hud_location_cancel_requested = true
@@ -220,6 +229,7 @@ func _on_dialog_closed() -> void:
 	_room_type_visual_cancel_requested = true
 	_hud_location_cancel_requested = true
 	_hud_numeric_cancel_requested = true
+	_hud_kind_cancel_requested = true
 	
 	# Guard against an asynchronous analyzer publishing into a closed session.
 	if _shared_edge_analyzer != null and _shared_edge_analyzer.is_analyzing():
@@ -1226,6 +1236,7 @@ func _read_hud_counter_numbers(
 		if exported.is_empty():
 			push_warning("HUD number diagnostics could not be exported.")
 	screenshot_import_dialog.show_hud_numbers_complete(counters)
+	await _recognize_hud_counter_kinds(active_session, attempt_id)
 
 
 ## Rejects a stale numeric callback after cancellation, close, or another screenshot.
@@ -1237,6 +1248,135 @@ func _is_hud_numeric_task_valid(
 	return _hud_numeric_running and _session == active_session \
 		and active_session.attempt_id == attempt_id \
 		and active_session.stage == ScreenshotImportSession.Stage.ANALYZING_HUD_NUMBERS \
+		and screenshot_import_dialog.visible
+
+#endregion
+
+
+#region HUD Counter Kinds
+
+## Associates each retained numeric reading with a catalog icon or explicit unknown.
+## [param active_session] owns all original pixels and previous HUD observations.
+## [param attempt_id] is the captured owner identity before frame yields.
+func _recognize_hud_counter_kinds(
+	active_session: ScreenshotImportSession, attempt_id: int
+) -> void:
+	if _session != active_session or active_session.attempt_id != attempt_id \
+			or not screenshot_import_dialog.visible:
+		return
+	var counters: ScreenshotHudCounterSet = active_session.get_hud_counter_set()
+	var source: Image = active_session.source_image
+	if counters == null or source == null or source.is_empty() \
+			or not counters.matches_attempt(active_session.session_id, attempt_id, source) \
+			or not active_session.begin_hud_kind_analysis():
+		active_session.fail("HUD kind recognition could not be initialized.")
+		screenshot_import_dialog.show_error("HUD kind recognition could not be initialized.")
+		_set_input_active(true)
+		return
+	
+	# The catalog provides the project's existing static HUD icons, not guesses from order.
+	_hud_kind_running = true
+	_hud_kind_cancel_requested = false
+	var catalog: Dictionary = ScreenshotHudIconMatcher.prepare_catalog()
+	var readings: Array[ScreenshotHudNumericReading] = counters.get_numeric_readings()
+	screenshot_import_dialog.show_hud_kinds_processing(counters)
+	active_session.report_operation("Matching secret HUD icons", 0, readings.size(), readings.is_empty())
+	for index in range(readings.size()):
+		if not _is_hud_kind_task_valid(active_session, attempt_id):
+			_hud_kind_running = false
+			return
+		if _hud_kind_cancel_requested:
+			_hud_kind_running = false
+			active_session.cancel()
+			screenshot_import_dialog.show_hud_kinds_cancelled()
+			_set_input_active(true)
+			return
+		
+		# X/Y and source positions remain identical to their 5C numeric observations.
+		var reading: ScreenshotHudNumericReading = readings[index]
+		var match_result: Dictionary = ScreenshotHudIconMatcher.recognize(
+			source, reading.location, catalog
+		)
+		var matched_kind: RoomSecretType.Kind = match_result.get("kind", RoomSecretType.Kind.NONE)
+		var y_maximum: int = reading.maximum_count
+		var state: ScreenshotHudCounterResult.State = ScreenshotHudCounterResult.State.AMBIGUOUS
+		if reading.has_readable_maximum():
+			state = ScreenshotHudCounterResult.State.READABLE if matched_kind != RoomSecretType.Kind.NONE \
+				else ScreenshotHudCounterResult.State.UNIDENTIFIED_KIND
+		elif reading.state == ScreenshotHudNumericReading.State.CROPPED:
+			state = ScreenshotHudCounterResult.State.CROPPED
+		elif reading.state == ScreenshotHudNumericReading.State.OCCLUDED:
+			state = ScreenshotHudCounterResult.State.OCCLUDED
+		
+		# The icon frame is measured independently of the 5B estimated counter box.
+		var rectangles: Dictionary = {"separator": reading.location.slash_rect}
+		var icon: Rect2i = match_result.get("icon_rect", Rect2i())
+		if icon.has_area():
+			rectangles["icon"] = icon
+		if reading.current_rect.has_area():
+			rectangles["current"] = reading.current_rect
+		if reading.maximum_rect.has_area():
+			rectangles["maximum"] = reading.maximum_rect
+		var evidence: Dictionary = {
+			"reason": match_result.get("reason", ""),
+			"layout": match_result.get("layout", ""),
+			"best_error": match_result.get("best_error", -1.0),
+			"next_kind_margin": match_result.get("next_kind_margin", 0.0),
+			"positions_examined": match_result.get("positions_examined", 0),
+			"ranked_candidates": match_result.get("ranked_candidates", []).duplicate(true),
+			"numeric_state": reading.get_state_label(),
+			"maximum_is_right_hand_Y": true,
+			"settings_applied": false,
+		}
+		var observation := ScreenshotHudCounterResult.new()
+		if not observation.set_observation(
+			state, matched_kind, reading.current_count, y_maximum,
+			rectangles, float(match_result.get("score", 0.0)), evidence
+		) or not counters.add_result(observation):
+			_hud_kind_running = false
+			active_session.fail("A HUD icon observation could not be retained.")
+			screenshot_import_dialog.show_error("A HUD icon observation could not be retained.")
+			_set_input_active(true)
+			return
+		active_session.report_operation("Matching secret HUD icons", index + 1, readings.size(), false)
+		await get_tree().process_frame
+	
+	# Never finalize a cancelled, closed or replaced import after yielding.
+	if not _is_hud_kind_task_valid(active_session, attempt_id):
+		_hud_kind_running = false
+		return
+	if _hud_kind_cancel_requested:
+		_hud_kind_running = false
+		active_session.cancel()
+		screenshot_import_dialog.show_hud_kinds_cancelled()
+		_set_input_active(true)
+		return
+	_hud_kind_running = false
+	if not counters.finish_analysis() or not active_session.finish_hud_counter_analysis():
+		active_session.fail("HUD icon observations could not be finalized.")
+		screenshot_import_dialog.show_error("HUD icon observations could not be finalized.")
+		_set_input_active(true)
+		return
+	
+	# The optional export reads from the finalized session; nothing is applied.
+	if EXPORT_HUD_KIND_DIAGNOSTICS:
+		var exported: Dictionary = ScreenshotHudKindDiagnosticExporter.export_report(
+			counters, source, active_session.file_name
+		)
+		if exported.is_empty():
+			push_warning("HUD kind diagnostics could not be exported.")
+	screenshot_import_dialog.show_hud_kinds_complete(counters)
+
+
+## Prevents stale icon matching from publishing into another screenshot attempt.
+## [param active_session] is the original owner of the source image.
+## [param attempt_id] is the captured attempt identity.
+func _is_hud_kind_task_valid(
+	active_session: ScreenshotImportSession, attempt_id: int
+) -> bool:
+	return _hud_kind_running and _session == active_session \
+		and active_session.attempt_id == attempt_id \
+		and active_session.stage == ScreenshotImportSession.Stage.ANALYZING_HUD_KINDS \
 		and screenshot_import_dialog.visible
 
 #endregion

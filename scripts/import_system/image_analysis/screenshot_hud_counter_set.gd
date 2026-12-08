@@ -147,7 +147,15 @@ func add_result(result: ScreenshotHudCounterResult) -> bool:
 	if not _numeric_pass_complete or _analysis_complete or result == null \
 			or result.state == ScreenshotHudCounterResult.State.NOT_ANALYZED:
 		return false
-	if _results.has(result):
+	if _results.has(result) or _results.size() >= _numeric_readings.size():
+		return false
+	
+	# Preserve the ordinal's exact slash and X/Y reading across the kind pass.
+	var reading: ScreenshotHudNumericReading = _numeric_readings[_results.size()]
+	var areas: Dictionary = result.get_source_rectangles()
+	if not areas.has("separator") or areas["separator"] != reading.location.slash_rect \
+			or result.current_count != reading.current_count \
+			or result.maximum_count != reading.maximum_count:
 		return false
 	
 	# Reject pixel regions outside the screenshot rather than silently clipping them.
@@ -166,7 +174,8 @@ func add_result(result: ScreenshotHudCounterResult) -> bool:
 
 ## Marks a genuinely executed HUD analysis as complete, even if some values are unknown.
 func finish_analysis() -> bool:
-	if _analysis_complete or not _location_pass_complete or not _numeric_pass_complete:
+	if _analysis_complete or not _location_pass_complete or not _numeric_pass_complete \
+			or _results.size() != _numeric_readings.size():
 		return false
 	_analysis_complete = true
 	return true

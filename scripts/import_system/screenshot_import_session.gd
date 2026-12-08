@@ -34,6 +34,7 @@ enum Stage {
 	HUD_COUNTER_LOCATIONS_READY,
 	ANALYZING_HUD_NUMBERS,
 	HUD_COUNTER_NUMBERS_READY,
+	ANALYZING_HUD_KINDS,
 }
 
 
@@ -147,7 +148,8 @@ func report_operation(label: String, completed: int, total: int, indeterminate: 
 	if stage != Stage.PREPARING_IMAGE and stage != Stage.ANALYZING_GRID \
 			and stage != Stage.ANALYZING_OCCUPANCY and stage != Stage.ANALYZING_ROOM_PROPERTIES \
 			and stage != Stage.ANALYZING_ROOM_TYPES and stage != Stage.ANALYZING_HUD_COUNTERS \
-			and stage != Stage.ANALYZING_HUD_NUMBERS:
+			and stage != Stage.ANALYZING_HUD_NUMBERS \
+			and stage != Stage.ANALYZING_HUD_KINDS:
 		return
 	operation_label = label
 	operation_total = maxi(0, total)
@@ -223,7 +225,8 @@ func get_effective_bounds() -> ScreenshotEffectiveBounds:
 			and stage != Stage.HUD_COUNTERS_READY \
 			and stage != Stage.HUD_COUNTER_LOCATIONS_READY \
 			and stage != Stage.ANALYZING_HUD_NUMBERS \
-			and stage != Stage.HUD_COUNTER_NUMBERS_READY) \
+			and stage != Stage.HUD_COUNTER_NUMBERS_READY \
+			and stage != Stage.ANALYZING_HUD_KINDS) \
 			or grid_result == null:
 		return null
 	
@@ -537,9 +540,19 @@ func finish_hud_numeric_analysis() -> bool:
 	return true
 
 
+## Starts type identification only after all numeric observations have been retained.
+func begin_hud_kind_analysis() -> bool:
+	if stage != Stage.HUD_COUNTER_NUMBERS_READY or _hud_counters == null \
+			or not _hud_counters.matches_attempt(session_id, attempt_id, source_image) \
+			or not _hud_counters.is_numeric_pass_complete() or _hud_counters.is_complete():
+		return false
+	_set_stage(Stage.ANALYZING_HUD_KINDS)
+	return true
+
+
 ## Completes the HUD stage only after an analyzer explicitly finishes the result set.
 func finish_hud_counter_analysis() -> bool:
-	if stage != Stage.ANALYZING_HUD_COUNTERS or _hud_counters == null \
+	if stage != Stage.ANALYZING_HUD_KINDS or _hud_counters == null \
 			or not _hud_counters.matches_attempt(session_id, attempt_id, source_image) \
 			or not _hud_counters.is_complete():
 		return false

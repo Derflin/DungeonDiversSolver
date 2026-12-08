@@ -760,6 +760,78 @@ func show_hud_numbers_complete(counters: ScreenshotHudCounterSet) -> void:
 func show_hud_numbers_cancelled() -> void:
 	_show_selection_message("HUD number recognition cancelled", "No map or settings changes were made.")
 
+
+## Shows pixel-accurate icon matching without promoting current X into a maximum.
+## [param counters] must be the current numeric-complete HUD set.
+func show_hud_kinds_processing(counters: ScreenshotHudCounterSet) -> void:
+	if counters == null or counters != _hud_counter_set or not counters.is_numeric_pass_complete():
+		return
+	_processing = true
+	_set_progress_view_active(true)
+	_set_completed_stages(5)
+	stage_label.text = "Matching secret HUD icons"
+	message_label.text = "Comparing each icon with the existing secret-room catalog. Unknown and overlapping artwork will not be guessed. No settings are changed."
+	cell_progress_label.visible = true
+	cell_progress_label.text = "Identifying each counter's secret-room kind..."
+	current_progress_detail_label.text = "Comparing original-image icon pixels"
+	current_progress_bar.indeterminate = true
+	diagnostics_toggle.disabled = true
+	continue_button.disabled = true
+	review_bounds_button.disabled = true
+	close_button.text = "Cancel"
+	close_button.disabled = false
+	_queue_scroll_area_update()
+
+
+## Presents the identified kinds and safe Y proposals for eventual reviewed application.
+## [param counters] is the finalized HUD set owned by the active session.
+func show_hud_kinds_complete(counters: ScreenshotHudCounterSet) -> void:
+	if counters == null or counters != _hud_counter_set or not counters.is_complete():
+		return
+	_processing = false
+	_set_completed_stages(6)
+	var proposed: Dictionary = counters.get_proposed_maxima()
+	var rows: PackedStringArray = PackedStringArray()
+	var identified: int = 0
+	for index in range(counters.get_results().size()):
+		var result: ScreenshotHudCounterResult = counters.get_results()[index]
+		var kind_name: String = "Unknown icon"
+		if result.secret_kind != RoomSecretType.Kind.NONE:
+			identified += 1
+			var room_type: RoomSecretType = GameData.room_secret_types.get_type(result.secret_kind)
+			if room_type != null:
+				kind_name = room_type.get_display_name()
+		var maximum_label: String = str(result.maximum_count) if result.maximum_count >= 0 else "?"
+		var proposal_label: String = "proposed" if proposed.has(result.secret_kind) else "review"
+		rows.append("%d %s: Y=%s (%s)" % [index + 1, kind_name, maximum_label, proposal_label])
+	
+	# An incomplete or conflicting kind is never silently written as zero.
+	stage_label.text = "Secret HUD types inspected"
+	message_label.text = (
+		"Identified %d of %d counter icons; %d unique readable maxima proposed for review. "
+		+ "Unidentified or unreadable values remain unknown. No map/settings changes. "
+		+ "Counters by original-image location: %s"
+	) % [identified, counters.get_results().size(), proposed.size(),
+		"; ".join(rows) if not rows.is_empty() else "none"]
+	cell_progress_label.visible = true
+	cell_progress_label.text = "%d identified kinds; %d proposed Y maxima" % [identified, proposed.size()]
+	current_progress_detail_label.text = "Type association complete; explicit import review pending"
+	current_progress_bar.indeterminate = false
+	current_progress_bar.min_value = 0.0
+	current_progress_bar.max_value = 1.0
+	current_progress_bar.value = 1.0
+	diagnostics_toggle.disabled = false
+	continue_button.disabled = true
+	review_bounds_button.disabled = true
+	close_button.text = "Close"
+	close_button.disabled = false
+	_queue_scroll_area_update()
+
+
+## Cancels icon recognition without preserving incomplete settings proposals.
+func show_hud_kinds_cancelled() -> void:
+	_show_selection_message("HUD icon recognition cancelled", "No map or settings changes were made.")
+
 #endregion
 
 

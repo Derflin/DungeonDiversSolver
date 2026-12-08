@@ -12,11 +12,9 @@ var _session_id: int = -1
 var _attempt_id: int = -1
 
 
-@onready var map_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent/MapLabel
-@onready var properties_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent/PropertiesLabel
+@onready var map_preview: ScreenshotImportMapPreview = $CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent/MapPreview
 @onready var secret_maxima_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent/SecretMaximaLabel
-@onready var omissions_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent/OmissionsLabel
-@onready var warning_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent/WarningLabel
+@onready var warning_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/WarningLabel
 @onready var back_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/BackButton
 @onready var import_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/ImportButton
 
@@ -70,11 +68,15 @@ func open_summary(proposal: ScreenshotImportStateProposal, review: ScreenshotHud
 		if not maxima.has(kind) or GameData.room_secret_types.get_type(kind) == null:
 			return false
 	
+	# Preview the exact candidate rooms before displaying a replacement warning.
+	if not map_preview.show_proposal(proposal):
+		return false
+	
 	# Store identity for future guarded confirmation; this stage only presents data.
 	_proposal = proposal
 	_session_id = proposal.session_id
 	_attempt_id = proposal.attempt_id
-	_refresh_labels(summary, maxima, accepted)
+	_refresh_summary_text(summary, maxima, accepted)
 	visible = true
 	import_button.disabled = true
 	back_button.grab_focus()
@@ -85,6 +87,7 @@ func open_summary(proposal: ScreenshotImportStateProposal, review: ScreenshotHud
 func close_summary() -> void:
 	var was_open: bool = visible
 	visible = false
+	map_preview.clear_preview()
 	_proposal = null
 	_session_id = -1
 	_attempt_id = -1
@@ -117,54 +120,24 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 #region Presentation
 
-## Renders only validated candidate values, leaving all underlying data unchanged.
-## [param summary] contains the builder/validator's counts for this proposal.
-## [param maxima] holds the complete, zero-initialized replacement secret maxima.
-## [param accepted] holds reviewed HUD maxima, distinguishing known zeros from defaults.
-func _refresh_labels(summary: Dictionary, maxima: Dictionary, accepted: Dictionary) -> void:
-	var size: Vector2i = summary["map_size"]
-	map_label.text = (
-		"Map size: %d x %d\n" \
-		+ "Rooms to import: %d (special %d, secret %d, ordinary %d)"
-	) % [
-		size.x, size.y, int(summary["rooms"]), int(summary["special_rooms"]),
-		int(summary["secret_rooms"]), int(summary["ordinary_rooms"])
-	]
-	properties_label.text = (
-		"Confirmed connections: %d room pairs\n"
-		+ "Confirmed barricades: %d room sides"
-	) % [int(summary["connections"]), int(summary["barricades"])]
-	
+## Displays reviewed maxima and the concise replacement warning beside the detached map preview.
+## [param summary] contains validation and HUD source counts for this proposal.
+## [param maxima] holds all replacement maxima, including zero defaults.
+## [param accepted] identifies HUD/review values, including explicitly recognized zeros.
+func _refresh_summary_text(summary: Dictionary, maxima: Dictionary, accepted: Dictionary) -> void:
 	var maximum_lines: PackedStringArray = PackedStringArray()
-	maximum_lines.append("Secret-room maximum settings (Y):")
+	maximum_lines.append("Secret-room maximum settings:")
 	for kind in RoomSecretType.ROOM_SECRET_TYPE_CREATE_ORDER:
 		var room_type: RoomSecretType = GameData.room_secret_types.get_type(kind)
-		var source: String = "from HUD/review" if accepted.has(kind) else "default zero"
-		maximum_lines.append("%s: %d (%s)" % [
-			room_type.get_display_name(), int(maxima[kind]), source
-		])
-	maximum_lines.append("Accepted maxima: %d; known Y=0: %d; defaulted types: %d; edited rows: %d." % [
-		int(summary["hud_maxima_applied"]), int(summary["hud_known_zeros"]),
-		int(summary["secret_types_defaulted_to_zero"]), int(summary["hud_edited"])
-	])
+		#var source: String = "(from HUD/review)" if accepted.has(kind) else "(default zero)"
+		var source: String = "" if accepted.has(kind) else "(default)"
+		var parsed_kind_line: String = "   -> %s: %d %s" % [room_type.get_display_name(), int(maxima[kind]), source]
+		maximum_lines.append(parsed_kind_line.strip_edges(false, true))
 	secret_maxima_label.text = "\n".join(maximum_lines)
 	
-	omissions_label.text = (
-		"Not imported / unresolved:\n"
-		+ "- %d uncertain occupancy cells; %d unseen cells\n"
-		+ "- %d uncertain room identities (imported as ordinary rooms)\n"
-		+ "- %d uncertain connections; %d uncertain barricade sides\n"
-		+ "- %d incomplete HUD rows; %d complete HUD rows excluded"
-	) % [
-		int(summary["uncertain_cells_omitted"]), int(summary["unseen_cells_omitted"]),
-		int(summary["uncertain_room_types"]),
-		int(summary["uncertain_connections_omitted"]), int(summary["uncertain_barricades_omitted"]),
-		int(summary["hud_unresolved"]), int(summary["hud_complete_rows_excluded"])
-	]
+	# The final warning remains visible below the scrollable preview and maxima.
 	warning_label.text = (
 		"Importing this screenshot will REPLACE the current map and all secret-room maximum settings. "
-		+ "Types without an accepted HUD maximum will be set to zero. "
-		+ "Unreadable HUD observations are not automatically recognized zeros. "
 		+ "The current map has not been changed."
 	)
 

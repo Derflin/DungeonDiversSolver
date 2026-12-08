@@ -1,0 +1,25 @@
+[gd_scene format=3 uid="uid://bsnn3dr4j3f2a"]
+
+[ext_resource type="Script" uid="uid://4i43rs36k5bw" path="res://scripts/import_system/ui/screenshot_import_map_preview.gd" id="1_twxbc"]
+[ext_resource type="Script" uid="uid://cnk4s0xdrol85" path="res://scripts/map/room_static_renderer.gd" id="2_d1bt7"]
+
+[node name="ScreenshotImportMapPreview" type="Control" unique_id=1435854754]
+texture_filter = 1
+custom_minimum_size = Vector2(0, 390)
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+script = ExtResource("1_twxbc")
+
+[node name="RoomCanvas" type="Node2D" parent="." unique_id=2045225632]
+
+[node name="Rooms" type="Node2D" parent="RoomCanvas" unique_id=1767696331]
+
+[node name="RoomStaticRenderer" type="Node2D" parent="RoomCanvas" unique_id=2009666122]
+z_index = 5
+script = ExtResource("2_d1bt7")

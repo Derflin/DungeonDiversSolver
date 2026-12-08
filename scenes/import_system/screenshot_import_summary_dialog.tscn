@@ -1,6 +1,8 @@
 [gd_scene format=3 uid="uid://c0scppa2j4414"]
 
 [ext_resource type="Script" uid="uid://ypufx23po25a" path="res://scripts/import_system/ui/screenshot_import_summary_dialog.gd" id="1_dmqm5"]
+[ext_resource type="Script" uid="uid://c300hvn4msg8b" path="res://scripts/ui/components/smooth_scroll_container.gd" id="2_20tim"]
+[ext_resource type="PackedScene" uid="uid://bsnn3dr4j3f2a" path="res://scenes/import_system/screenshot_import_map_preview.tscn" id="3_sh3pe"]
 
 [node name="ScreenshotImportSummaryDialog" type="Control" unique_id=342107096]
 visible = false
@@ -31,7 +33,7 @@ grow_horizontal = 2
 grow_vertical = 2
 
 [node name="PanelContainer" type="PanelContainer" parent="CenterContainer" unique_id=2119236931]
-custom_minimum_size = Vector2(640, 0)
+custom_minimum_size = Vector2(700, 0)
 layout_mode = 2
 
 [node name="MarginContainer" type="MarginContainer" parent="CenterContainer/PanelContainer" unique_id=2025417606]
@@ -58,43 +60,28 @@ vertical_alignment = 1
 autowrap_mode = 3
 
 [node name="SummaryScroll" type="ScrollContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1222082218]
-custom_minimum_size = Vector2(0, 340)
+custom_minimum_size = Vector2(0, 350)
 layout_mode = 2
+size_flags_vertical = 3
 horizontal_scroll_mode = 0
+script = ExtResource("2_20tim")
+shift_wheel_scrolls_horizontally = false
 
 [node name="ScrollContent" type="VBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll" unique_id=1559808917]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 10
 
-[node name="MapLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent" unique_id=598933151]
+[node name="MapPreview" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent" unique_id=1435854754 instance=ExtResource("3_sh3pe")]
 layout_mode = 2
-vertical_alignment = 1
-autowrap_mode = 3
-
-[node name="PropertiesLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent" unique_id=202924371]
-layout_mode = 2
-vertical_alignment = 1
-autowrap_mode = 3
 
 [node name="SecretMaximaLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent" unique_id=1523320131]
 layout_mode = 2
 vertical_alignment = 1
 autowrap_mode = 3
 
-[node name="OmissionsLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent" unique_id=925310258]
+[node name="WarningLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=581971696]
 layout_mode = 2
-vertical_alignment = 1
-autowrap_mode = 3
-
-[node name="WarningLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent" unique_id=581971696]
-layout_mode = 2
-vertical_alignment = 1
-autowrap_mode = 3
-
-[node name="StatusLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1736732058]
-layout_mode = 2
-text = "Preview only. Applying the import is not available in this stage."
 vertical_alignment = 1
 autowrap_mode = 3
 

@@ -39,10 +39,10 @@ static func analyze_cell(
 		return _unavailable_result("UNAVAILABLE", "The room is cropped or too small for sampling.")
 	
 	# The reference catalog supplies the palette; the measured cell supplies all scores.
-	var reference: Dictionary = _get_reference_data()
-	if reference.is_empty():
+	var reference_data: Dictionary = _get_reference_data()
+	if reference_data.is_empty():
 		return _unavailable_result("UNAVAILABLE", "The Error Room background resource is unavailable.")
-	var palette: Color = reference["palette"]
+	var palette: Color = reference_data["palette"]
 	var coverage: Dictionary = _measure_color_coverage(source, cell.source_rect_px, palette)
 	var fraction: float = float(coverage["fraction"])
 	var result: Dictionary = {
@@ -58,7 +58,7 @@ static func analyze_cell(
 	result["error_background_state"] = "LIKELY_COLOR" if fraction >= STRONG_COLOR_COVERAGE else "POSSIBLE_COLOR"
 	
 	# Template evidence can corroborate an observed shape, but cannot veto an unseen frame.
-	var variants: Array = reference.get("variants", [])
+	var variants: Array = reference_data.get("variants", [])
 	if variants.is_empty():
 		result["error_background_reason"] = "Error-like color observed; animation frame references unavailable."
 		return result

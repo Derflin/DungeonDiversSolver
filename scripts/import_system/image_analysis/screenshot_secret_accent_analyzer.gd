@@ -64,23 +64,23 @@ static func _brighter_first(first: Dictionary, second: Dictionary) -> bool:
 ## Scores bright accent pixels after subtracting their respective base colors.
 ## [param source] is the full-resolution screenshot.
 ## [param bounds] is the canonical source rectangle of the cell.
-## [param reference] is the room's full static 15x15 artwork.
+## [param reference_image] is the room's full static 15x15 artwork.
 ## [param points] contains catalog-derived bright icon positions.
 ## [param shift_x] is a horizontal fraction-of-cell translation.
 ## [param shift_y] is a vertical fraction-of-cell translation.
 static func score_alignment(
-	source: Image, bounds: Rect2, reference: Image, points: Array[Vector2i],
+	source: Image, bounds: Rect2, reference_image: Image, points: Array[Vector2i],
 	shift_x: float, shift_y: float
 ) -> float:
 	# Measure accent differences relative to local and reference outer-background colors.
 	if points.is_empty():
 		return 0.0
 	var source_base: Color = _sample_source(source, bounds, 1, 1, shift_x, shift_y)
-	var reference_base: Color = reference.get_pixel(1, 1)
+	var reference_base: Color = reference_image.get_pixel(1, 1)
 	var total_error: float = 0.0
 	for point: Vector2i in points:
 		var observed: Color = _sample_source(source, bounds, point.x, point.y, shift_x, shift_y)
-		var expected: Color = reference.get_pixelv(point)
+		var expected: Color = reference_image.get_pixelv(point)
 		var red: float = (observed.r - source_base.r) - (expected.r - reference_base.r)
 		var green: float = (observed.g - source_base.g) - (expected.g - reference_base.g)
 		var blue: float = (observed.b - source_base.b) - (expected.b - reference_base.b)

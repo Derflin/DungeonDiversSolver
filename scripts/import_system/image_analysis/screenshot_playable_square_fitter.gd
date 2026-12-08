@@ -163,11 +163,11 @@ func analyze(result: ScreenshotGridResult) -> bool:
 		result.square_fit_boundary_candidate = boundary_evaluation
 		if boundary_evaluation.has("candidate"):
 			var suggested: Dictionary = boundary_evaluation["candidate"]
-			var is_same: bool = _same_square(suggested, legacy_best)
+			var same_square: bool = _same_square(suggested, legacy_best)
 			var ranking_score: float = float(boundary_evaluation["ranking_score"])
 			var legacy_score: float = float(legacy_best["score"])
 			var base_deficit: float = legacy_score - float(suggested["score"])
-			if is_same:
+			if same_square:
 				result.square_fit_selection_note = "Green boundaries agree with the legacy square."
 			elif legacy_rejection.is_empty():
 				result.square_fit_selection_note = "Kept the already confirmed legacy square."
@@ -484,13 +484,13 @@ func _evaluate_transition_square(
 			continue
 		var supported: int = int(span["supported_bands"])
 		var contradicted: int = int(span["contradicted_bands"])
-		var support_ratio: float = float(supported) / float(cell_count)
-		if support_ratio < MIN_BOUNDARY_SIDE_SUPPORT_RATIO:
+		var side_support_ratio: float = float(supported) / float(cell_count)
+		if side_support_ratio < MIN_BOUNDARY_SIDE_SUPPORT_RATIO:
 			return {"reason": "A transition-derived side lacks sufficient observed support."}
 		if float(contradicted) / float(cell_count) > MAX_BOUNDARY_CONTRADICTION_RATIO:
 			return {"reason": "A transition-derived side has coherent contradictory evidence."}
 		side_seen[side] = 1
-		minimum_side_support_ratio = minf(minimum_side_support_ratio, support_ratio)
+		minimum_side_support_ratio = minf(minimum_side_support_ratio, side_support_ratio)
 		supported_total += supported
 		contradicted_total += contradicted
 		bands_total += cell_count
@@ -809,7 +809,7 @@ func _evaluate_candidate(
 			if outside_line < 0 or outside_line >= line_count:
 				continue
 			found_exterior = true
-			var outside_warm: float = _get_coherent_side_warm_coverage(
+			var exterior_side_warm: float = _get_coherent_side_warm_coverage(
 				vertical_warm if side < 2 else horizontal_warm,
 				outside_line,
 				top if side < 2 else left,
@@ -817,7 +817,7 @@ func _evaluate_candidate(
 				column_count if side < 2 else column_count - 1,
 				side < 2
 			)
-			side_outside_warm[side] = maxf(side_outside_warm[side], outside_warm)
+			side_outside_warm[side] = maxf(side_outside_warm[side], exterior_side_warm)
 		if found_exterior:
 			sides_with_visible_exterior += 1
 	

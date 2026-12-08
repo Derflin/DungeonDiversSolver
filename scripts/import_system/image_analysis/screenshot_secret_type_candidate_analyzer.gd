@@ -65,8 +65,8 @@ static func rank_cell(
 	for room_type: RoomSecretType in catalog.get_all():
 		if room_type == null:
 			continue
-		var reference: Image = _get_reference_image(room_type)
-		if reference == null:
+		var reference_image: Image = _get_reference_image(room_type)
+		if reference_image == null:
 			continue
 		
 		# Compare the uncomposited icon at the independent glyph alignment when needed.
@@ -100,13 +100,13 @@ static func rank_cell(
 		for offset_y in ALIGNMENT_OFFSETS:
 			for offset_x in ALIGNMENT_OFFSETS:
 				var base_score: float = _score_alignment(
-					source, cell.source_rect_px, reference, float(offset_x), float(offset_y)
+					source, cell.source_rect_px, reference_image, float(offset_x), float(offset_y)
 				)
 				var accent_score: float = base_score
 				var combined_score: float = base_score
 				if not accent_points.is_empty():
 					accent_score = ScreenshotSecretAccentAnalyzer.score_alignment(
-						source, cell.source_rect_px, reference, accent_points,
+						source, cell.source_rect_px, reference_image, accent_points,
 						float(offset_x), float(offset_y)
 					)
 					combined_score = lerpf(base_score, accent_score, RED_ACCENT_WEIGHT)
@@ -199,22 +199,22 @@ static func _get_reference_image(room_type: RoomSecretType) -> Image:
 ## Measures agreement of sprite details after removing each tile's base color.
 ## [param source] is the unscaled original screenshot.
 ## [param bounds] is the source-pixel rectangle of the room.
-## [param reference] is the existing 15x15 composite static artwork.
+## [param reference_image] is the existing 15x15 composite static artwork.
 ## [param offset_x] is a small horizontal registration adjustment in cell units.
 ## [param offset_y] is a small vertical registration adjustment in cell units.
 static func _score_alignment(
-	source: Image, bounds: Rect2, reference: Image,
+	source: Image, bounds: Rect2, reference_image: Image,
 	offset_x: float, offset_y: float
 ) -> float:
 	# Use corner colors as a local anchor rather than matching absolute RGB values.
 	var source_base: Color = _sample_source(source, bounds, 1, 1, offset_x, offset_y)
-	var reference_base: Color = reference.get_pixel(1, 1)
+	var reference_base: Color = reference_image.get_pixel(1, 1)
 	var total_error: float = 0.0
 	var count: int = 0
 	for y in range(2, REFERENCE_SPAN - 2, 2):
 		for x in range(2, REFERENCE_SPAN - 2, 2):
 			var observed: Color = _sample_source(source, bounds, x, y, offset_x, offset_y)
-			var expected: Color = reference.get_pixel(x, y)
+			var expected: Color = reference_image.get_pixel(x, y)
 			total_error += _relative_color_error(observed, source_base, expected, reference_base)
 			count += 1
 	

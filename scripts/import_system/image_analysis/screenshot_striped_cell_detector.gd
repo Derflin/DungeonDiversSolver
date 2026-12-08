@@ -370,7 +370,7 @@ func _measure_diagonal_shift(first_row: PackedInt32Array, second_row: PackedInt3
 			comparable += 1
 			if first_state == second_state:
 				matching += 1
-		if comparable < (SAMPLE_COLUMNS / 2):
+		if comparable < floori(float(SAMPLE_COLUMNS) / 2.0):
 			continue
 		var similarity: float = float(matching) / float(comparable)
 		if similarity > best_similarity:

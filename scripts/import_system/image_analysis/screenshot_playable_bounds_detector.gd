@@ -407,10 +407,10 @@ func _classify_line_sample(
 		)
 		
 		# Compare the predicted line brightness against its surrounding pixels.
-		var negative_luminance: float = _luminance_at(rgba, negative_index)
-		var positive_luminance: float = _luminance_at(rgba, positive_index)
+		var ridge_negative_luminance: float = _luminance_at(rgba, negative_index)
+		var ridge_positive_luminance: float = _luminance_at(rgba, positive_index)
 		var gain: float = _luminance_at(rgba, center_index) - maxf(
-			negative_luminance, positive_luminance
+			ridge_negative_luminance, ridge_positive_luminance
 		)
 		if gain <= best_gain or float(rgba[center_index]) < MIN_LINE_RED:
 			continue

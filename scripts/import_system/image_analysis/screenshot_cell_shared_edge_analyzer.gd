@@ -134,7 +134,7 @@ func _abort(grid: ScreenshotCellGrid, cancelled: bool = true) -> bool:
 ## Records observed dark-band shape across an A/B grid line; never decides occupancy.
 static func _measure_edge(
 	source: Image, a: ScreenshotCellObservation, b: ScreenshotCellObservation,
-	orientation: int
+	orientation: ScreenshotSharedEdgeObservation.EdgeOrientation,
 ) -> ScreenshotSharedEdgeObservation:
 	var edge := ScreenshotSharedEdgeObservation.new()
 	edge.orientation = orientation

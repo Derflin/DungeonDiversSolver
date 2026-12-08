@@ -198,7 +198,7 @@ static func _score_alignment(
 	
 	# Remove a common brightness shift, then compare the internal icon pattern.
 	luminance_offsets.sort()
-	var middle: int = int(luminance_offsets.size() / 2)
+	var middle: int = floori(float(luminance_offsets.size()) / 2.0)
 	var exposure_shift: float = luminance_offsets[middle]
 	if luminance_offsets.size() % 2 == 0:
 		exposure_shift = (luminance_offsets[middle - 1] + luminance_offsets[middle]) * 0.5
@@ -255,7 +255,7 @@ static func _sample_base_color(
 	reds.sort()
 	greens.sort()
 	blues.sort()
-	var middle: int = int(reds.size() / 2)
+	var middle: int = floori(float(reds.size()) / 2.0)
 	return Color(
 		(reds[middle - 1] + reds[middle]) * 0.5,
 		(greens[middle - 1] + greens[middle]) * 0.5,

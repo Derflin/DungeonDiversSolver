@@ -80,7 +80,7 @@ func open_summary(proposal: ScreenshotImportStateProposal, review: ScreenshotHud
 	_proposal = proposal
 	_session_id = proposal.session_id
 	_attempt_id = proposal.attempt_id
-	_refresh_summary_text(summary, maxima, accepted)
+	_refresh_summary_text(maxima, accepted)
 	_apply_request_pending = false
 	back_button.disabled = false
 	visible = true
@@ -161,7 +161,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 ## [param summary] contains validation and HUD source counts for this proposal.
 ## [param maxima] holds all replacement maxima, including zero defaults.
 ## [param accepted] identifies HUD/review values, including explicitly recognized zeros.
-func _refresh_summary_text(summary: Dictionary, maxima: Dictionary, accepted: Dictionary) -> void:
+func _refresh_summary_text(maxima: Dictionary, accepted: Dictionary) -> void:
 	var maximum_lines: PackedStringArray = PackedStringArray()
 	maximum_lines.append("Secret-room maximum settings:")
 	for kind in RoomSecretType.ROOM_SECRET_TYPE_CREATE_ORDER:

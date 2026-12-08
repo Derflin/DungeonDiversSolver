@@ -246,11 +246,11 @@ static func _match_blue_overlay_lower_rows(
 	var best_errors: int = 36
 	var next_errors: int = 36
 	for digit in DIGIT_PATTERNS:
-		var reference: Array = DIGIT_PATTERNS[digit]
+		var reference_pattern: Array = DIGIT_PATTERNS[digit]
 		var errors: int = 0
-		for y in range(3, 7):
+		for y in range(7):
 			for x in range(5):
-				if str(observed[y])[x] != str(reference[y])[x]:
+				if str(observed[y])[x] != str(reference_pattern[y])[x]:
 					errors += 1
 		if errors < best_errors:
 			next_errors = best_errors
@@ -278,11 +278,11 @@ static func _match_tile(sampled: Dictionary) -> Dictionary:
 	var best_errors: int = 36
 	var next_errors: int = 36
 	for digit in DIGIT_PATTERNS:
-		var reference: Array = DIGIT_PATTERNS[digit]
+		var reference_pattern: Array = DIGIT_PATTERNS[digit]
 		var errors: int = 0
-		for y in range(7):
+		for y in range(3, 7):
 			for x in range(5):
-				if str(observed[y])[x] != str(reference[y])[x]:
+				if str(observed[y])[x] != str(reference_pattern[y])[x]:
 					errors += 1
 		if errors < best_errors:
 			next_errors = best_errors

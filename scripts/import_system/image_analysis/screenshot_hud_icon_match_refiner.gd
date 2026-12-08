@@ -247,8 +247,8 @@ static func _score_icon_region(
 	
 	# Calculate original RGB-channel error, retaining the catalog's
 	# circular-only sampling mask instead of its transparent square corners.
-	for reference in references:
-		var colors: PackedColorArray = reference["colors"]
+	for catalog_entry in references:
+		var colors: PackedColorArray = catalog_entry["colors"]
 		if colors.size() != points.size():
 			continue
 		var total: float = 0.0
@@ -261,8 +261,8 @@ static func _score_icon_region(
 				+ absf(actual.b - expected.b)
 			) * (255.0 / 3.0)
 		ranked.append({
-			"kind": reference["kind"],
-			"name": reference["name"],
+			"kind": catalog_entry["kind"],
+			"name": catalog_entry["name"],
 			"mean_error": total / float(indices.size()),
 		})
 	ranked.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:

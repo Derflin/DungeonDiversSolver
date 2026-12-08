@@ -352,7 +352,7 @@ static func _sample_profile(
 				return {"available": false}
 			band_pixels.append(brightness)
 		band_pixels.sort()
-		var band_median: float = band_pixels[int(band_pixels.size() / 2)]
+		var band_median: float = band_pixels[floori(float(band_pixels.size()) / 2.0)]
 		if shift == 0:
 			center = band_median
 		if band_median < darkest_band:

@@ -57,7 +57,7 @@ static func _find_content_right_edge(image: Image) -> int:
 	]
 	
 	# Require agreement on two different rows so isolated UI pixels do not qualify.
-	for x in range(width - 1, maxi(0, int(width / 2)), -4):
+	for x in range(width - 1, maxi(0, floori(float(width) / 2.0)), -4):
 		var visible: int = 0
 		for y in ys:
 			var color: Color = image.get_pixel(x, clampi(y, 0, height - 1))
@@ -165,7 +165,7 @@ static func _extract_component(
 	while head < queue.size():
 		var index: int = queue[head]
 		head += 1
-		var y: int = int(index / width)
+		var y: int = floori(float(index) / float(width))
 		var x: int = index - y * width
 		min_x = mini(min_x, x)
 		max_x = maxi(max_x, x)

@@ -143,7 +143,7 @@ static func _find_reliable_row_step(column: Array[ScreenshotHudCounterLocation])
 	if intervals.size() < 2:
 		return 0
 	intervals.sort()
-	var typical: int = intervals[int(intervals.size() / 2)]
+	var typical: int = intervals[floori(float(intervals.size()) / 2.0)]
 	var matching: int = 0
 	for delta in intervals:
 		if abs(delta - typical) <= 5:
@@ -178,20 +178,20 @@ static func _has_existing_row(
 
 ## Measures how much of a confirmed source slash's bright pixel pattern survives at a predicted row.
 ## [param image] contains the source RGB pixels without diagnostic drawing.
-## [param reference] encloses a directly located slash used as the shape reference.
+## [param reference_rect] encloses a directly located slash used as the shape reference.
 ## [param proposed] encloses the same-sized expected slash at a missing row position.
 ## Returns a diagnostic fraction, not a calibrated probability of a counter.
-static func _retained_slash_ink_fraction(image: Image, reference: Rect2i, proposed: Rect2i) -> float:
-	if reference.size != proposed.size:
+static func _retained_slash_ink_fraction(image: Image, reference_rect: Rect2i, proposed: Rect2i) -> float:
+	if reference_rect.size != proposed.size:
 		return 0.0
 	var bounds: Rect2i = Rect2i(Vector2i.ZERO, image.get_size())
-	if not bounds.encloses(reference) or not bounds.encloses(proposed):
+	if not bounds.encloses(reference_rect) or not bounds.encloses(proposed):
 		return 0.0
 	var reference_ink: int = 0
 	var retained_ink: int = 0
-	for y in range(reference.size.y):
-		for x in range(reference.size.x):
-			if not _is_text_ink(image.get_pixel(reference.position.x + x, reference.position.y + y)):
+	for y in range(reference_rect.size.y):
+		for x in range(reference_rect.size.x):
+			if not _is_text_ink(image.get_pixel(reference_rect.position.x + x, reference_rect.position.y + y)):
 				continue
 			reference_ink += 1
 			if _is_text_ink(image.get_pixel(proposed.position.x + x, proposed.position.y + y)):

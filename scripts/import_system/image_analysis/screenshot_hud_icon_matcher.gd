@@ -129,9 +129,9 @@ static func recognize(
 					if observed.size() != points.size():
 						continue
 					measured_positions += 1
-					for reference in references:
-						var kind: RoomSecretType.Kind = reference["kind"]
-						var colors: PackedColorArray = reference["colors"]
+					for catalog_entry in references:
+						var kind: RoomSecretType.Kind = catalog_entry["kind"]
+						var colors: PackedColorArray = catalog_entry["colors"]
 						var difference: float = 0.0
 						for index in range(observed.size()):
 							var actual: Color = observed[index]
@@ -145,7 +145,7 @@ static func recognize(
 						if mean_error < float(best_by_kind.get(kind, {}).get("mean_error", INF)):
 							best_by_kind[kind] = {
 								"kind": kind,
-								"name": reference["name"],
+								"name": catalog_entry["name"],
 								"mean_error": mean_error,
 								"icon_rect": rect,
 								"layout": layout_name,

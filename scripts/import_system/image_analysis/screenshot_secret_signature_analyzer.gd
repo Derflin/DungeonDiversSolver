@@ -103,19 +103,19 @@ static func _get_shape_masks() -> Dictionary:
 		return {}
 
 	# Reject incompatible geometry instead of constructing misleading sample masks.
-	var reference: Image = texture.get_image()
-	if reference == null or reference.is_empty() \
-			or reference.get_size() != Vector2i(REFERENCE_SIZE, REFERENCE_SIZE):
+	var reference_image: Image = texture.get_image()
+	if reference_image == null or reference_image.is_empty() \
+			or reference_image.get_size() != Vector2i(REFERENCE_SIZE, REFERENCE_SIZE):
 		return {}
 	
 	# The two representative points are inside the outer square and inner disk.
-	var outer_color: Color = reference.get_pixel(1, 1)
-	var inner_color: Color = reference.get_pixel(7, 2)
+	var outer_color: Color = reference_image.get_pixel(1, 1)
+	var inner_color: Color = reference_image.get_pixel(7, 2)
 	var outer_points: Array[Vector2i] = []
 	var inner_points: Array[Vector2i] = []
 	for y in range(1, REFERENCE_SIZE - 1):
 		for x in range(1, REFERENCE_SIZE - 1):
-			var color: Color = reference.get_pixel(x, y)
+			var color: Color = reference_image.get_pixel(x, y)
 			if color != outer_color and color != inner_color:
 				continue
 			
@@ -123,7 +123,7 @@ static func _get_shape_masks() -> Dictionary:
 			if color == outer_color and (x == 1 or x == REFERENCE_SIZE - 2) \
 					and (y == 1 or y == REFERENCE_SIZE - 2):
 				continue
-			if not _is_region_interior(reference, Vector2i(x, y), color):
+			if not _is_region_interior(reference_image, Vector2i(x, y), color):
 				continue
 			if color == outer_color:
 				outer_points.append(Vector2i(x, y))
@@ -138,12 +138,12 @@ static func _get_shape_masks() -> Dictionary:
 
 
 ## Checks that a sample belongs to a solid interior, not a sprite boundary.
-## [param reference] is the 15x15 static composite reference image.
+## [param reference_image] is the 15x15 static composite reference image.
 ## [param point] is the candidate reference pixel coordinate.
 ## [param color] is the region's reference color.
-static func _is_region_interior(reference: Image, point: Vector2i, color: Color) -> bool:
+static func _is_region_interior(reference_image: Image, point: Vector2i, color: Color) -> bool:
 	for direction in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
-		if reference.get_pixelv(point + direction) != color:
+		if reference_image.get_pixelv(point + direction) != color:
 			return false
 	return true
 
@@ -223,11 +223,11 @@ static func _median_color(colors: Array[Color]) -> Color:
 
 ## Returns the average color deviation within one geometric sample region.
 ## [param colors] supplies the pixels assigned to that region.
-## [param reference] is the region's median RGB color.
-static func _mean_distance(colors: Array[Color], reference: Color) -> float:
+## [param reference_color] is the region's median RGB color.
+static func _mean_distance(colors: Array[Color], reference_color: Color) -> float:
 	var distance: float = 0.0
 	for color in colors:
-		distance += _rgb_distance(color, reference)
+		distance += _rgb_distance(color, reference_color)
 	return distance / float(maxi(1, colors.size()))
 
 

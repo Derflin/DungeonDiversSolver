@@ -6,7 +6,8 @@
 [ext_resource type="Script" uid="uid://8ptruxv0li" path="res://scripts/import_system/ui/screenshot_import_preview_overlay.gd" id="3_e0l12"]
 [ext_resource type="PackedScene" uid="uid://bjdxb27pyaqgh" path="res://scenes/import_system/screenshot_bounds_review_dialog.tscn" id="4_n3tcn"]
 [ext_resource type="Script" uid="uid://cjc5rct2xindx" path="res://scripts/import_system/ui/screenshot_import_reconstructed_preview.gd" id="5_0fuul"]
-[ext_resource type="PackedScene" path="res://scenes/import_system/screenshot_secret_counts_review_dialog.tscn" id="7_j67jb"]
+[ext_resource type="PackedScene" uid="uid://c25sygwikq5g8" path="res://scenes/import_system/screenshot_secret_counts_review_dialog.tscn" id="7_j67jb"]
+[ext_resource type="PackedScene" uid="uid://c0scppa2j4414" path="res://scenes/import_system/screenshot_import_summary_dialog.tscn" id="8_ihc2i"]
 
 [node name="ScreenshotImportDialog" type="Control" unique_id=29875892 groups=["blocks_map_result_tooltips"]]
 visible = false
@@ -319,3 +320,7 @@ text = "Cancel"
 layout_mode = 1
 
 [node name="ScreenshotSecretCountsReviewDialog" parent="." unique_id=818212671 instance=ExtResource("7_j67jb")]
+layout_mode = 1
+
+[node name="ScreenshotImportSummaryDialog" parent="." unique_id=342107096 instance=ExtResource("8_ihc2i")]
+layout_mode = 1

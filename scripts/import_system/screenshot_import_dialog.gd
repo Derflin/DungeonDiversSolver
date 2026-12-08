@@ -38,6 +38,8 @@ var _room_types: ScreenshotRoomTypeGrid = null
 var _hud_counter_set: ScreenshotHudCounterSet = null
 # Editable corrections are separate from immutable recognition evidence.
 var _hud_count_review: ScreenshotHudCountReview = null
+# Only a validated current-attempt proposal enables the final read-only summary.
+var _import_summary_ready: bool = false
 
 # Enables both preview modes during the presentation-only final result reveal.
 var _final_reveal_active: bool = false
@@ -84,6 +86,7 @@ var _inspected_cell: ScreenshotCellObservation = null
 # Independent review modals commit only through guarded controller signals.
 @onready var bounds_review_dialog: ScreenshotBoundsReviewDialog = $ScreenshotBoundsReviewDialog
 @onready var secret_counts_review_dialog: ScreenshotSecretCountsReviewDialog = $ScreenshotSecretCountsReviewDialog
+@onready var import_summary_dialog: ScreenshotImportSummaryDialog = $ScreenshotImportSummaryDialog
 
 
 #region Initialization
@@ -820,17 +823,37 @@ func show_hud_kinds_complete(counters: ScreenshotHudCounterSet) -> void:
 	# Show distinct unknown values and editable proposals without hiding the map previews.
 	_refresh_secret_count_preview()
 	cell_progress_label.visible = true
-	cell_progress_label.text = "Secret counter inspection complete; explicit import application is not implemented yet"
-	current_progress_detail_label.text = "HUD readings ready for optional review"
+	cell_progress_label.text = "Secret counters complete; inspect the final replacement summary before import."
+	current_progress_detail_label.text = "HUD readings ready for optional review and import summary"
 	current_progress_bar.indeterminate = false
 	current_progress_bar.min_value = 0.0
 	current_progress_bar.max_value = 1.0
 	current_progress_bar.value = 1.0
 	diagnostics_toggle.disabled = false
+	continue_button.visible = true
+	continue_button.text = "Continue"
 	continue_button.disabled = true
 	review_bounds_button.disabled = true
 	close_button.text = "Close"
 	close_button.disabled = false
+	_queue_scroll_area_update()
+
+
+## Enables the final Continue action only for a validated proposal of this HUD pass.
+## [param available] indicates that the controller has a current accepted proposal.
+## [param reason] describes a rejected proposal for visible feedback.
+func set_import_summary_available(available: bool, reason: String = "") -> void:
+	_import_summary_ready = available
+	if _hud_counter_set == null or not _hud_counter_set.is_complete():
+		return
+	continue_button.visible = true
+	continue_button.disabled = _processing or not available
+	if available:
+		cell_progress_label.text = "Validated replacement ready for final summary."
+	else:
+		cell_progress_label.text = "Replacement summary unavailable: %s" % (
+			reason if not reason.is_empty() else "the proposal is not valid"
+		)
 	_queue_scroll_area_update()
 
 
@@ -863,7 +886,7 @@ func _refresh_secret_count_preview() -> void:
 		lines.append("#%d  %s: Y=%s%s%s" % [
 			int(row["index"]) + 1, kind_name, maximum_name, warning, edited
 		])
-	lines.append("Types not shown in the HUD are unknown, not automatically zero.")
+	lines.append("Types without an accepted HUD maximum will default to zero when the import is confirmed.")
 	secret_counts_summary_label.text = "\n".join(lines)
 	secret_counts_summary_label.visible = true
 	review_secret_counts_button.visible = not _processing
@@ -1090,7 +1113,9 @@ func _clear_import_presentation() -> void:
 	_room_types = null
 	_hud_counter_set = null
 	_hud_count_review = null
+	_import_summary_ready = false
 	secret_counts_review_dialog.cancel_review()
+	import_summary_dialog.close_summary()
 	secret_counts_summary_label.visible = false
 	review_secret_counts_button.visible = false
 	_room_properties_processing = false
@@ -1262,7 +1287,8 @@ func set_bounds_review_available(available: bool) -> void:
 
 ## Handles the cancel shortcut while the progress dialog is visible.
 func _unhandled_key_input(event: InputEvent) -> void:
-	if bounds_review_dialog.is_review_open() or secret_counts_review_dialog.is_review_open():
+	if bounds_review_dialog.is_review_open() or secret_counts_review_dialog.is_review_open() \
+			or import_summary_dialog.is_summary_open():
 		return
 	
 	if not is_visible_in_tree() or event.is_echo() or not event.is_action_pressed("ui_cancel"):
@@ -1299,7 +1325,8 @@ func _input(event: InputEvent) -> void:
 
 ## Cancels active processing or dismisses the dialog from any non-review view.
 func _on_close_button_pressed() -> void:
-	if bounds_review_dialog.is_review_open() or secret_counts_review_dialog.is_review_open():
+	if bounds_review_dialog.is_review_open() or secret_counts_review_dialog.is_review_open() \
+			or import_summary_dialog.is_summary_open():
 		return
 	
 	if close_button.disabled:
@@ -1334,7 +1361,7 @@ func _on_review_bounds_pressed() -> void:
 ## Requests a review without modifying any stored screenshot result.
 func _on_review_secret_counts_pressed() -> void:
 	if _processing or _hud_count_review == null or not review_secret_counts_button.visible \
-			or secret_counts_review_dialog.is_review_open():
+			or secret_counts_review_dialog.is_review_open() or import_summary_dialog.is_summary_open():
 		return
 	review_secret_counts_requested.emit()
 
@@ -1377,10 +1404,37 @@ func report_secret_count_review_error(message: String) -> void:
 	secret_counts_review_dialog.show_save_error(message)
 
 
-## Requests progression only after the session has valid effective bounds.
+## Opens the read-only summary while leaving the detected map and settings untouched.
+## [param proposal] is the validated candidate for the current screenshot attempt.
+## [param review] is the same current effective HUD review used by that candidate.
+## Returns true only if the matching proposal was displayed successfully.
+func open_import_summary(
+	proposal: ScreenshotImportStateProposal, review: ScreenshotHudCountReview
+) -> bool:
+	if _processing or not _import_summary_ready or import_summary_dialog.is_summary_open() \
+			or _hud_counter_set == null or not _hud_counter_set.is_complete() \
+			or review == null or _hud_count_review != review:
+		return false
+	return import_summary_dialog.open_summary(proposal, review)
+
+
+## Requests either bounds recognition or the validated final import summary.
+## The completed HUD stage must not be blocked by the earlier recognition guard.
 func _on_continue_pressed() -> void:
-	if _processing or _ready_for_recognition or _effective_bounds == null:
+	if _processing or _effective_bounds == null:
 		return
+	
+	# Final summary is a separate checkpoint from initial bounds recognition.
+	if _hud_counter_set != null and _hud_counter_set.is_complete():
+		if not _import_summary_ready or import_summary_dialog.is_summary_open():
+			return
+		continue_requested.emit()
+		return
+	
+	# Do not restart occupancy recognition after the bounds checkpoint has passed.
+	if _ready_for_recognition:
+		return
+	
 	continue_requested.emit()
 
 #endregion

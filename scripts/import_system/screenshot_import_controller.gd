@@ -463,11 +463,34 @@ func _on_secret_counts_review_submitted(
 	
 	# Session emission refreshes the preview; acknowledgement closes the local draft.
 	screenshot_import_dialog.acknowledge_secret_count_review_saved()
+	screenshot_import_dialog.set_import_summary_available(
+		_session.get_state_proposal() != null, _session.get_state_proposal_error()
+	)
 
 
-## Builds visibility records, then classifies usable cells without modifying the map.
+## Continues bounds recognition or opens a validated final replacement summary.
+## Both branches remain read-only with respect to the live map and game settings.
 func _on_continue_requested() -> void:
-	if _session == null or _session.stage != ScreenshotImportSession.Stage.AWAITING_BOUNDS:
+	if _session == null:
+		return
+	if _session.stage == ScreenshotImportSession.Stage.HUD_COUNTERS_READY:
+		if not screenshot_import_dialog.visible or screenshot_import_dialog.is_secret_count_review_open():
+			return
+		var proposal: ScreenshotImportStateProposal = _session.get_state_proposal()
+		var review: ScreenshotHudCountReview = _session.get_hud_count_review()
+		var summary_bounds: ScreenshotEffectiveBounds = _session.get_effective_bounds()
+		if proposal == null or review == null or summary_bounds == null \
+				or not proposal.matches_attempt(
+					_session.session_id, _session.attempt_id, review, summary_bounds.grid_size
+				):
+			screenshot_import_dialog.set_import_summary_available(
+				false, "The validated proposal is missing or belongs to another attempt."
+			)
+			return
+		if not screenshot_import_dialog.open_import_summary(proposal, review):
+			push_warning("The current screenshot replacement summary could not be displayed.")
+		return
+	if _session.stage != ScreenshotImportSession.Stage.AWAITING_BOUNDS:
 		return
 	var bounds: ScreenshotEffectiveBounds = _session.get_effective_bounds()
 	if bounds == null or _occupancy_detector == null or _occupancy_detector.is_analyzing() \
@@ -1454,6 +1477,9 @@ func _recognize_hud_counter_kinds(
 		if exported.is_empty():
 			push_warning("HUD kind diagnostics could not be exported.")
 	screenshot_import_dialog.show_hud_kinds_complete(counters)
+	screenshot_import_dialog.set_import_summary_available(
+		active_session.get_state_proposal() != null, active_session.get_state_proposal_error()
+	)
 
 
 ## Prevents stale icon matching from publishing into another screenshot attempt.

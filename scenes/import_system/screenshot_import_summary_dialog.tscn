@@ -1,0 +1,113 @@
+[gd_scene format=3 uid="uid://c0scppa2j4414"]
+
+[ext_resource type="Script" uid="uid://ypufx23po25a" path="res://scripts/import_system/ui/screenshot_import_summary_dialog.gd" id="1_dmqm5"]
+
+[node name="ScreenshotImportSummaryDialog" type="Control" unique_id=342107096]
+visible = false
+z_index = 40
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_dmqm5")
+
+[node name="Dimmer" type="ColorRect" parent="." unique_id=906216145]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0, 0, 0, 0.85)
+
+[node name="CenterContainer" type="CenterContainer" parent="." unique_id=824291436]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="PanelContainer" type="PanelContainer" parent="CenterContainer" unique_id=2119236931]
+custom_minimum_size = Vector2(640, 0)
+layout_mode = 2
+
+[node name="MarginContainer" type="MarginContainer" parent="CenterContainer/PanelContainer" unique_id=2025417606]
+layout_mode = 2
+theme_override_constants/margin_left = 16
+theme_override_constants/margin_top = 16
+theme_override_constants/margin_right = 16
+theme_override_constants/margin_bottom = 16
+
+[node name="Contents" type="VBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer" unique_id=87476132]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="TitleLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1542814563]
+layout_mode = 2
+text = "Screenshot Import Summary"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="IntroLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=651577917]
+layout_mode = 2
+text = "Review exactly what will replace your current map. Nothing has been applied yet."
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="SummaryScroll" type="ScrollContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1222082218]
+custom_minimum_size = Vector2(0, 340)
+layout_mode = 2
+horizontal_scroll_mode = 0
+
+[node name="ScrollContent" type="VBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll" unique_id=1559808917]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="MapLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent" unique_id=598933151]
+layout_mode = 2
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="PropertiesLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent" unique_id=202924371]
+layout_mode = 2
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="SecretMaximaLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent" unique_id=1523320131]
+layout_mode = 2
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="OmissionsLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent" unique_id=925310258]
+layout_mode = 2
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="WarningLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SummaryScroll/ScrollContent" unique_id=581971696]
+layout_mode = 2
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="StatusLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1736732058]
+layout_mode = 2
+text = "Preview only. Applying the import is not available in this stage."
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="Actions" type="HBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=2065325178]
+layout_mode = 2
+theme_override_constants/separation = 8
+alignment = 2
+
+[node name="BackButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=1245369008]
+layout_mode = 2
+text = "Back"
+
+[node name="ImportButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=1186152239]
+layout_mode = 2
+disabled = true
+text = "Import Map"

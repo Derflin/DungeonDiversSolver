@@ -105,6 +105,14 @@ func build(
 		"hud_review_saved": review.has_saved_review(),
 		"secret_types_defaulted_to_zero": maxima.size() - int(maxima_result["applied"]),
 	}
+	# Reject structural errors and discrepancies before publishing this replacement.
+	# Validation reads catalogs and detached data but never restores a live provider.
+	var validator := ScreenshotImportStateValidator.new()
+	if not validator.validate(
+		replacement_data, summary, cells.grid_size, cells, properties, types, review
+	):
+		return _fail("Screenshot replacement validation failed: %s" % validator.last_error)
+	summary["validation"] = validator.last_report.duplicate(true)
 	var proposal: ScreenshotImportStateProposal = ScreenshotImportStateProposal.create_for_attempt(
 		id, attempt, bounds, review, replacement_data, summary
 	)

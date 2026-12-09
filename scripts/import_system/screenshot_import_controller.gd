@@ -513,7 +513,8 @@ func _on_import_summary_requested(session_id: int, attempt_id: int) -> void:
 	_session = null
 	session_closed.emit(closed_session_id)
 	_set_input_active(false)
-	screenshot_import_dialog.hide()
+	# The session is already closed; this is presentation-only dismissal.
+	await screenshot_import_dialog.close_with_fade()
 
 
 ## Continues bounds recognition or opens a validated final replacement summary.

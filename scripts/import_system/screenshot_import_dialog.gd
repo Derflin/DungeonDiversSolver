@@ -17,6 +17,15 @@ const MAX_SCROLL_VIEWPORT_RATIO: float = 0.65
 const SCROLL_BOTTOM_TOLERANCE: float = 20.0
 
 
+@export_group("Display Transitions", "transition_")
+@export_range(0.0, 1.0, 0.01) var transition_open_duration: float = 0.30
+@export_range(0.0, 1.0, 0.01) var transition_close_duration: float = 0.27
+
+
+# Independent of screenshot processing and the progressive-scroll tween.
+var _display_transition_tween: Tween = null
+var _display_closing: bool = false
+
 # UI-local lifecycle and drag/scroll state. The authoritative screenshot
 # attempt and effective-bounds provenance remain in ScreenshotImportSession.
 var _processing: bool = false
@@ -144,6 +153,71 @@ func _ready() -> void:
 	# Initialize review-action visibility from the empty import presentation.
 	_refresh_review_action_visibility()
 	visible = false
+
+#endregion
+
+
+#region Display Transitions
+
+## Stops a previous root-opacity transition before changing its direction.
+func _stop_display_transition() -> void:
+	if _display_transition_tween != null and _display_transition_tween.is_valid():
+		_display_transition_tween.kill()
+	_display_transition_tween = null
+
+
+## Immediately sets the importer's root opacity.
+## [param alpha] is the desired opacity from zero to one.
+func _set_display_alpha(alpha: float) -> void:
+	var display_modulate: Color = modulate
+	display_modulate.a = clampf(alpha, 0.0, 1.0)
+	modulate = display_modulate
+
+
+## Shows the importer with a fade only when it was previously hidden.
+## Switching from input to processing while visible must not restart the fade.
+func _show_with_fade() -> void:
+	if visible or _display_closing:
+		return
+	
+	_stop_display_transition()
+	_set_display_alpha(0.0)
+	visible = true
+	
+	if transition_open_duration <= 0.0:
+		_set_display_alpha(1.0)
+		return
+	
+	_display_transition_tween = create_tween()
+	_display_transition_tween.set_trans(Tween.TRANS_QUAD)
+	_display_transition_tween.set_ease(Tween.EASE_OUT)
+	_display_transition_tween.tween_property(self, "modulate:a", 1.0, transition_open_duration)
+
+
+## Closes the importer visually without committing or cancelling its session.
+## Caller decides whether to emit close_requested after the fade completes.
+func close_with_fade() -> void:
+	if not visible or _display_closing:
+		return
+	
+	_display_closing = true
+	close_button.disabled = true
+	_stop_display_transition()
+	
+	if transition_close_duration > 0.0:
+		var closing_tween: Tween = create_tween()
+		_display_transition_tween = closing_tween
+		closing_tween.set_trans(Tween.TRANS_QUAD)
+		closing_tween.set_ease(Tween.EASE_OUT)
+		closing_tween.tween_property(self, "modulate:a", 0.0, transition_close_duration)
+		await closing_tween.finished
+		if _display_transition_tween != closing_tween:
+			return
+	
+	_display_transition_tween = null
+	visible = false
+	_set_display_alpha(1.0)
+	_display_closing = false
 
 #endregion
 
@@ -1294,7 +1368,7 @@ func _clear_import_presentation() -> void:
 ## Displays the screenshot selection controls and resets the previous result.
 func show_input() -> void:
 	_processing = false
-	visible = true
+	_show_with_fade()
 	
 	# Display input controls while keeping previous processing content hidden.
 	_set_progress_view_active(false)
@@ -1308,13 +1382,13 @@ func show_input() -> void:
 
 ## Returns whether the dialog is accepting new screenshot input.
 func is_waiting_for_input() -> bool:
-	return is_visible_in_tree() and input_container.visible and not _processing
+	return is_visible_in_tree() and input_container.visible and not _processing and not _display_closing
 
 
 ## Displays the progress dialog for a newly selected screenshot.
 func begin() -> void:
 	_processing = true
-	visible = true
+	_show_with_fade()
 	
 	# Replace screenshot selection controls with grouped processing feedback.
 	_set_progress_view_active(true)
@@ -1449,6 +1523,9 @@ func _refresh_review_action_visibility() -> void:
 
 ## Handles the cancel shortcut while the progress dialog is visible.
 func _unhandled_key_input(event: InputEvent) -> void:
+	if _display_closing:
+		return
+	
 	if bounds_review_dialog.is_review_open() or secret_counts_review_dialog.is_review_open() \
 			or import_summary_dialog.is_summary_open():
 		return
@@ -1462,6 +1539,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 ## Requests clipboard image input when the selection view receives a paste shortcut.
 func _input(event: InputEvent) -> void:
+	if _display_closing:
+		return
+	
 	_track_scroll_input(event)
 	
 	# Browser clipboard input is handled through the page's paste event.
@@ -1489,6 +1569,9 @@ func _input(event: InputEvent) -> void:
 
 ## Cancels active processing or dismisses the dialog from any non-review view.
 func _on_close_button_pressed() -> void:
+	if _display_closing:
+		return
+	
 	if bounds_review_dialog.is_review_open() or secret_counts_review_dialog.is_review_open() \
 			or import_summary_dialog.is_summary_open():
 		return
@@ -1502,7 +1585,8 @@ func _on_close_button_pressed() -> void:
 		cancel_requested.emit()
 		return
 	
-	visible = false
+	# Keep the blocker visible and the session intact until the fade finishes.
+	await close_with_fade()
 	close_requested.emit()
 
 
@@ -1517,6 +1601,9 @@ func _on_select_screenshot_button_pressed() -> void:
 
 ## Requests calibration only after screenshot processing has finished.
 func _on_review_bounds_pressed() -> void:
+	if _display_closing:
+		return
+	
 	if _processing or not review_bounds_button.visible or bounds_review_dialog.is_review_open():
 		return
 	review_bounds_requested.emit()
@@ -1524,6 +1611,9 @@ func _on_review_bounds_pressed() -> void:
 
 ## Requests a review without modifying any stored screenshot result.
 func _on_review_secret_counts_pressed() -> void:
+	if _display_closing:
+		return
+	
 	if _processing or _hud_count_review == null or not review_secret_counts_button.visible \
 			or secret_counts_review_dialog.is_review_open() or import_summary_dialog.is_summary_open():
 		return
@@ -1585,6 +1675,9 @@ func open_import_summary(
 ## Requests either bounds recognition or the validated final import summary.
 ## The controller, not the dialog, accepts a current proposed square on Continue.
 func _on_continue_pressed() -> void:
+	if _display_closing:
+		return
+	
 	if _processing or (_effective_bounds == null \
 			and not bool(_bounds_proposal.get("direct_acceptable", false))):
 		return

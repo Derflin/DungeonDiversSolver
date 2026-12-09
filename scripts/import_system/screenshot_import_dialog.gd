@@ -42,6 +42,8 @@ var _hud_counter_set: ScreenshotHudCounterSet = null
 var _hud_count_review: ScreenshotHudCountReview = null
 # Only a validated current-attempt proposal enables the final read-only summary.
 var _import_summary_ready: bool = false
+# A user-facing validation failure, never a reconstructed detector result.
+var _summary_validation_error: String = ""
 # A source-geometry capability; the visible action is derived from the workflow stage.
 var _bounds_review_available: bool = false
 
@@ -68,20 +70,21 @@ var _inspected_cell: ScreenshotCellObservation = null
 @onready var smooth_scroll_container: SmoothScrollContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer
 @onready var scroll_content: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent
 @onready var message_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/MessageLabel
-@onready var preview_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer
-@onready var preview_texture: TextureRect = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture
-@onready var preview_status_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewStatusLabel
-@onready var secret_counts_summary_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/SecretCountsSummaryLabel
-@onready var preview_mode_selector: OptionButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewModeSelector
-@onready var preview_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewLabel
-@onready var reconstructed_preview: ScreenshotImportReconstructedPreview = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/ReconstructedPreview
-@onready var occupancy_legend_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/OccupancyLegendLabel
-@onready var cell_inspection_toggle: CheckButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/CellInspectionToggle
-@onready var cell_inspection_details_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/CellInspectionDetailsLabel
-@onready var user_preview_overlay: ScreenshotImportPreviewOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture/UserPreviewOverlay
-@onready var diagnostics_toggle: CheckButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/DiagnosticsToggle
-@onready var diagnostic_details_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/DiagnosticDetailsLabel
-@onready var grid_debug_overlay: ScreenshotGridDebugOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewContainer/PreviewTexture/GridDebugOverlay
+@onready var preview_margin_container: MarginContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer
+@onready var preview_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer
+@onready var preview_texture: TextureRect = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/PreviewTexture
+@onready var preview_status_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/PreviewStatusLabel
+@onready var preview_separator_margin: MarginContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/PreviewSeparatorMargin
+@onready var secret_counts_summary_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/SecretCountsSummaryLabel
+@onready var preview_mode_selector: OptionButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/PreviewModeSelector
+@onready var reconstructed_preview: ScreenshotImportReconstructedPreview = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/ReconstructedPreview
+@onready var occupancy_legend_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/OccupancyLegendLabel
+@onready var cell_inspection_toggle: CheckButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/CellInspectionToggle
+@onready var cell_inspection_details_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/CellInspectionDetailsLabel
+@onready var user_preview_overlay: ScreenshotImportPreviewOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/PreviewTexture/UserPreviewOverlay
+@onready var diagnostics_toggle: CheckButton = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/DiagnosticsToggle
+@onready var diagnostic_details_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/DiagnosticDetailsLabel
+@onready var grid_debug_overlay: ScreenshotGridDebugOverlay = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/PreviewTexture/GridDebugOverlay
 # Dialog actions stay outside ProgressContainer so Close works in both views.
 @onready var close_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/CloseButton
 @onready var continue_button: Button = $CenterContainer/PanelContainer/MarginContainer/Contents/Actions/ContinueButton
@@ -172,6 +175,7 @@ func set_effective_bounds(bounds: ScreenshotEffectiveBounds) -> void:
 		_bounds_proposal.clear()
 	user_preview_overlay.set_effective_bounds(bounds)
 	_refresh_checkpoint()
+	_queue_scroll_area_update()
 
 
 ## Displays an attempt-local proposal without accepting the candidate as map bounds.
@@ -179,6 +183,7 @@ func set_effective_bounds(bounds: ScreenshotEffectiveBounds) -> void:
 func set_bounds_proposal(proposal: Dictionary) -> void:
 	_bounds_proposal = proposal.duplicate(true)
 	_refresh_checkpoint()
+	_queue_scroll_area_update()
 
 
 ## Advances the UI to the next-workflow checkpoint without inventing room results.
@@ -217,7 +222,8 @@ func show_occupancy_processing(grid: ScreenshotCellGrid) -> void:
 	preview_mode_selector.select(0)
 	preview_texture.visible = true
 	reconstructed_preview.visible = false
-	occupancy_legend_label.visible = true
+	# The occupancy color legend is available only through optional cell evidence.
+	occupancy_legend_label.visible = false
 	# Begin recognition in the normal user-facing overlay, even if diagnostics
 	# were opened while reviewing the playable bounds.
 	diagnostics_toggle.set_pressed_no_signal(false)
@@ -314,7 +320,7 @@ func show_occupancy_complete(grid: ScreenshotCellGrid) -> void:
 	user_preview_overlay.clear_active_cell()
 	reconstructed_preview.clear_active_cell()
 	preview_mode_selector.set_item_disabled(1, false)
-	cell_inspection_toggle.visible = true
+	_refresh_optional_diagnostics_ui()
 	diagnostics_toggle.disabled = false
 	current_progress_detail_label.text = "Current operation complete"
 	current_progress_bar.indeterminate = false
@@ -470,7 +476,7 @@ func show_cardinal_connections_complete(properties: ScreenshotRoomPropertyGrid) 
 	cell_progress_label.text = "%d occupied-room boundaries examined" % (present + absent + uncertain)
 	user_preview_overlay.clear_active_cell()
 	reconstructed_preview.clear_active_cell()
-	cell_inspection_toggle.visible = true
+	_refresh_optional_diagnostics_ui()
 	diagnostics_toggle.disabled = false
 	current_progress_detail_label.text = "Cardinal connection pass complete"
 	current_progress_bar.indeterminate = false
@@ -524,7 +530,7 @@ func show_diagonal_connections_complete(properties: ScreenshotRoomPropertyGrid) 
 	cell_progress_label.text = "%d diagonal room pairs examined" % (present + absent + uncertain)
 	user_preview_overlay.clear_active_cell()
 	reconstructed_preview.clear_active_cell()
-	cell_inspection_toggle.visible = true
+	_refresh_optional_diagnostics_ui()
 	diagnostics_toggle.disabled = false
 	current_progress_detail_label.text = "Diagonal connection pass complete"
 	current_progress_bar.indeterminate = false
@@ -584,7 +590,7 @@ func show_room_properties_complete(properties: ScreenshotRoomPropertyGrid) -> vo
 	cell_progress_label.text = "%d directional observations evaluated" % properties.get_expected_result_count()
 	user_preview_overlay.clear_active_cell()
 	reconstructed_preview.clear_active_cell()
-	cell_inspection_toggle.visible = true
+	_refresh_optional_diagnostics_ui()
 	diagnostics_toggle.disabled = false
 	current_progress_detail_label.text = "Current operation complete"
 	current_progress_bar.indeterminate = false
@@ -653,7 +659,7 @@ func show_secret_signature_complete(types: ScreenshotRoomTypeGrid) -> void:
 	# Restore inspection and preserve directional preview results for calibration.
 	user_preview_overlay.clear_active_cell()
 	reconstructed_preview.clear_active_cell()
-	cell_inspection_toggle.visible = true
+	_refresh_optional_diagnostics_ui()
 	diagnostics_toggle.disabled = false
 	current_progress_detail_label.text = "Room-type decisions ready for inspection"
 	current_progress_bar.indeterminate = false
@@ -861,6 +867,9 @@ func show_hud_kinds_complete(counters: ScreenshotHudCounterSet) -> void:
 ## [param reason] describes a rejected proposal for visible feedback.
 func set_import_summary_available(available: bool, reason: String = "") -> void:
 	_import_summary_ready = available
+	_summary_validation_error = "" if available else (
+		reason if not reason.is_empty() else "the replacement proposal did not validate"
+	)
 	if _hud_counter_set == null or not _hud_counter_set.is_complete():
 		return
 	continue_button.visible = true
@@ -871,6 +880,7 @@ func set_import_summary_available(available: bool, reason: String = "") -> void:
 		cell_progress_label.text = "Replacement summary unavailable: %s" % (
 			reason if not reason.is_empty() else "the proposal is not valid"
 		)
+		message_label.text = "Import summary unavailable: %s" % _summary_validation_error
 	_queue_scroll_area_update()
 
 
@@ -878,6 +888,7 @@ func set_import_summary_available(available: bool, reason: String = "") -> void:
 func _refresh_secret_count_preview() -> void:
 	if _hud_count_review == null or _hud_counter_set == null or not _hud_counter_set.is_complete():
 		secret_counts_summary_label.visible = false
+		preview_separator_margin.visible = false
 		_refresh_review_action_visibility()
 		return
 	
@@ -906,6 +917,7 @@ func _refresh_secret_count_preview() -> void:
 	lines.append("Types without an accepted HUD maximum will default to zero when the import is confirmed.")
 	secret_counts_summary_label.text = "\n".join(lines)
 	secret_counts_summary_label.visible = true
+	preview_separator_margin.visible = true
 	_refresh_review_action_visibility()
 	review_secret_counts_button.text = (
 		"Review Secret Counts (%d incomplete)" % unresolved
@@ -1001,14 +1013,14 @@ func show_processing_preview(preview: Image) -> void:
 		return
 	if preview_texture.texture == null:
 		preview_texture.texture = ImageTexture.create_from_image(preview)
-	preview_container.visible = true
+	preview_margin_container.visible = true
 	preview_status_label.text = "Screenshot decoded; grid analysis in progress."
 	_queue_scroll_area_update()
 
 
 ## Displays screenshot grid diagnostics over the prepared image preview.
 func show_grid_diagnostics(result: ScreenshotGridResult) -> void:
-	if result == null or _processing or not preview_container.visible:
+	if result == null or _processing or not preview_margin_container.visible:
 		return
 	
 	# Keep diagnostic evidence optional; the normal preview shows only grid/bounds.
@@ -1023,12 +1035,15 @@ func show_grid_diagnostics(result: ScreenshotGridResult) -> void:
 	diagnostic_details_label.text = result.status_message
 	if not result.warnings.is_empty():
 		diagnostic_details_label.text += "\nWarnings:\n" + "\n".join(result.warnings)
-	diagnostics_toggle.visible = true
 	_refresh_checkpoint()
+	_queue_scroll_area_update()
 
 
 ## Makes the heavy diagnostic overlay and detailed text explicitly opt-in.
 func _on_diagnostics_toggled(enabled: bool) -> void:
+	if enabled and (not OS.is_debug_build() or _analysis_result == null or _processing):
+		diagnostics_toggle.set_pressed_no_signal(false)
+		return
 	# Grid-analysis diagnostics and per-cell selection are independent modes;
 	# the heavy grid debug overlay should not cover an inspected occupancy cell.
 	if enabled and cell_inspection_toggle.button_pressed:
@@ -1053,8 +1068,57 @@ func _on_preview_mode_selected(index: int) -> void:
 		_on_diagnostics_toggled(false)
 	preview_texture.visible = not reconstructed
 	reconstructed_preview.visible = reconstructed
-	preview_label.text = "Reconstructed occupancy preview" if reconstructed else "Screenshot preview"
+	# The selector identifies the active view; no duplicate caption is needed.
 	_queue_scroll_area_update()
+
+
+## Keeps optional evidence controls in editor and debug exports only.
+## A completed grid report enables grid diagnostics; classified cells enable inspection.
+## Processing temporarily disables both to avoid inspecting intermediate states.
+func _refresh_optional_diagnostics_ui() -> void:
+	var debug_ui: bool = OS.is_debug_build()
+	var can_show_analysis: bool = debug_ui and _analysis_result != null and not _processing
+	var can_inspect_cells: bool = debug_ui and _occupancy_grid != null and not _processing
+	
+	# If an import restarted or this is a release build, discard any stale UI mode.
+	if not can_show_analysis and diagnostics_toggle.button_pressed:
+		diagnostics_toggle.set_pressed_no_signal(false)
+		user_preview_overlay.visible = true
+		grid_debug_overlay.visible = false
+	if not can_inspect_cells and cell_inspection_toggle.button_pressed:
+		cell_inspection_toggle.set_pressed_no_signal(false)
+		_set_cell_inspection_active(false)
+	
+	diagnostics_toggle.visible = debug_ui
+	diagnostics_toggle.disabled = not can_show_analysis
+	cell_inspection_toggle.visible = debug_ui
+	cell_inspection_toggle.disabled = not can_inspect_cells
+	
+	# Evidence text is opt-in. The normal preview never shows the large reports.
+	diagnostic_details_label.visible = can_show_analysis and diagnostics_toggle.button_pressed
+	cell_inspection_details_label.visible = can_inspect_cells and cell_inspection_toggle.button_pressed
+	occupancy_legend_label.visible = can_inspect_cells and cell_inspection_toggle.button_pressed
+
+
+## Shows only notices requiring a user decision, not routine stage descriptions.
+## Accepted/proposed bounds and HUD maxima retain their dedicated preview labels.
+func _refresh_user_notice_visibility() -> void:
+	var bounds_checkpoint: bool = _analysis_result != null and _occupancy_grid == null \
+			and not _processing and not _ready_for_recognition
+	var proposal_needs_attention: bool = _effective_bounds == null and (
+		_bounds_proposal.is_empty() or bool(_bounds_proposal.get("review_recommended", false))
+	)
+	var accepted_bounds_cropped: bool = _effective_bounds != null \
+			and _effective_bounds.extends_beyond_image
+	var bounds_warning: bool = bounds_checkpoint and (
+		proposal_needs_attention or accepted_bounds_cropped
+	)
+	var summary_warning: bool = _hud_counter_set != null \
+			and _hud_counter_set.is_complete() and not _summary_validation_error.is_empty()
+	
+	message_label.visible = progress_container.visible and (bounds_warning or summary_warning)
+	preview_status_label.visible = _analysis_result != null \
+			and _occupancy_grid == null and progress_container.visible
 
 #endregion
 
@@ -1063,6 +1127,9 @@ func _on_preview_mode_selected(index: int) -> void:
 
 ## Enables click-to-inspect after classification without changing the cell grid.
 func _on_cell_inspection_toggled(enabled: bool) -> void:
+	if enabled and (not OS.is_debug_build() or _occupancy_grid == null or _processing):
+		cell_inspection_toggle.set_pressed_no_signal(false)
+		return
 	if enabled and diagnostics_toggle.button_pressed:
 		diagnostics_toggle.set_pressed_no_signal(false)
 		_on_diagnostics_toggled(false)
@@ -1071,7 +1138,8 @@ func _on_cell_inspection_toggled(enabled: bool) -> void:
 
 ## Changes preview click handling and clears stale selections on deactivation.
 func _set_cell_inspection_active(enabled: bool) -> void:
-	var active: bool = enabled and _occupancy_grid != null and not _processing
+	var active: bool = enabled and OS.is_debug_build() \
+			and _occupancy_grid != null and not _processing
 	preview_texture.mouse_filter = Control.MOUSE_FILTER_PASS if active else Control.MOUSE_FILTER_IGNORE
 	reconstructed_preview.mouse_filter = Control.MOUSE_FILTER_PASS if active else Control.MOUSE_FILTER_IGNORE
 	if active:
@@ -1159,15 +1227,17 @@ func _clear_import_presentation() -> void:
 	_hud_counter_set = null
 	_hud_count_review = null
 	_import_summary_ready = false
+	_summary_validation_error = ""
 	secret_counts_review_dialog.cancel_review()
 	import_summary_dialog.close_summary()
 	secret_counts_summary_label.visible = false
+	preview_separator_margin.visible = false
 	_room_properties_processing = false
 	_final_reveal_active = false
 	_clear_cell_inspection()
 	
 	# Clear the displayed screenshot and both independent overlay layers.
-	preview_container.visible = false
+	preview_margin_container.visible = false
 	preview_texture.texture = null
 	smooth_scroll_container.scroll_vertical = 0
 	user_preview_overlay.clear_preview()
@@ -1193,6 +1263,8 @@ func _clear_import_presentation() -> void:
 	# Restore the drop target to its default non-hover appearance.
 	_drop_hovered = false
 	_update_drop_target_state()
+	_refresh_optional_diagnostics_ui()
+	_refresh_user_notice_visibility()
 
 
 ## Displays the screenshot selection controls and resets the previous result.
@@ -1279,7 +1351,7 @@ func show_prepared(image: Image, preview: Image, file_name: String) -> void:
 	current_progress_bar.value = 1.0
 	if preview_texture.texture == null:
 		preview_texture.texture = ImageTexture.create_from_image(preview)
-	preview_container.visible = true
+	preview_margin_container.visible = true
 	close_button.text = "Close"
 	close_button.disabled = false
 	
@@ -1509,8 +1581,13 @@ func _on_continue_pressed() -> void:
 
 #region Scroll Layout
 
-## Defers scroll sizing until the label and preview have completed their layout.
+## Refreshes presentation flags and defers sizing until controls have relaid out.
+## Smooth bottom-follow is intentionally deferred to Milestone 7E.
 func _queue_scroll_area_update() -> void:
+	if not is_node_ready():
+		return
+	_refresh_optional_diagnostics_ui()
+	_refresh_user_notice_visibility()
 	if _scroll_area_update_queued:
 		return
 	_scroll_area_update_queued = true

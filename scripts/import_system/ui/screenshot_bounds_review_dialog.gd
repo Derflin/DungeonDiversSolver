@@ -26,6 +26,8 @@ var _draft_source: String = "manual"
 var _selected_candidate_provisional: bool = false
 var _validated_bounds: Rect2 = Rect2()
 
+var _preview_resize_queued: bool = false
+
 
 # Review preview and controls; WarningLabel stays outside the scrolling area.
 @onready var scroll_container: SmoothScrollContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer
@@ -56,6 +58,7 @@ func _ready() -> void:
 	scroll_container.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll_container.shift_wheel_scrolls_horizontally = false
 	_update_scroll_height()
+	preview_texture.resized.connect(_queue_preview_height_update)
 
 #endregion
 
@@ -71,6 +74,29 @@ func _update_scroll_height() -> void:
 	var minimum_size: Vector2 = scroll_container.custom_minimum_size
 	minimum_size.y = maxf(80.0, height_limit)
 	scroll_container.custom_minimum_size = minimum_size
+
+
+## Schedules a single update after containers have resolved the preview width.
+func _queue_preview_height_update() -> void:
+	if _preview_resize_queued:
+		return
+	_preview_resize_queued = true
+	_apply_preview_height_update.call_deferred()
+
+
+## Uses the source texture ratio to size the preview without vertical letterboxing.
+func _apply_preview_height_update() -> void:
+	_preview_resize_queued = false
+	if not is_instance_valid(preview_texture) or preview_texture.texture == null:
+		return
+	var image_size: Vector2 = preview_texture.texture.get_size()
+	var available_width: float = preview_texture.size.x
+	if image_size.x <= 0.0 or image_size.y <= 0.0 or available_width <= 0.0:
+		return
+	var target_height: float = maxf(1.0, available_width * image_size.y / image_size.x)
+	if absf(preview_texture.custom_minimum_size.y - target_height) < 0.5:
+		return
+	preview_texture.custom_minimum_size.y = target_height
 
 #endregion
 
@@ -97,6 +123,7 @@ func open_for_result(
 	_selected_candidate_provisional = false
 	_validated_bounds = Rect2()
 	preview_texture.texture = ImageTexture.create_from_image(preview_image)
+	_queue_preview_height_update()
 	bounds_overlay.set_result(result)
 	_populate_candidates()
 	_configure_field_limits()

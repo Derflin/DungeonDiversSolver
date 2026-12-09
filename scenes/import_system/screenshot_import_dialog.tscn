@@ -322,6 +322,7 @@ visible = false
 layout_mode = 2
 theme_override_colors/font_color = Color(0.6509804, 0.627451, 0.6039216, 1)
 text = "Processing screenshot..."
+horizontal_alignment = 1
 vertical_alignment = 1
 
 [node name="ActionsSeparator" type="HSeparator" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=473284083]

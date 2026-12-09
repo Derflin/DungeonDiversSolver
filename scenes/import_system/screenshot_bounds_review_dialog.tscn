@@ -59,6 +59,9 @@ layout_mode = 2
 text = "Inspect the suggested grid square, choose another candidate, or edit the grid coordinates. The current map will not change."
 autowrap_mode = 3
 
+[node name="BodySeparator" type="HSeparator" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=1501212862]
+layout_mode = 2
+
 [node name="SmoothScrollContainer" type="ScrollContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=456632841]
 custom_minimum_size = Vector2(0, 440)
 layout_mode = 2
@@ -77,10 +80,9 @@ layout_mode = 2
 text = "Yellow: editable bounds | White dashed: suggested bounds"
 
 [node name="PreviewTexture" type="TextureRect" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ReviewContent" unique_id=992430754]
-custom_minimum_size = Vector2(440, 240)
 layout_mode = 2
 mouse_filter = 2
-expand_mode = 1
+expand_mode = 3
 stretch_mode = 5
 
 [node name="BoundsOverlay" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/SmoothScrollContainer/ReviewContent/PreviewTexture" unique_id=761468516]
@@ -140,6 +142,9 @@ rounded = true
 [node name="WarningLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=706439678]
 layout_mode = 2
 autowrap_mode = 3
+
+[node name="ActionsSeparator" type="HSeparator" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=595315753]
+layout_mode = 2
 
 [node name="Actions" type="HBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=666416447]
 layout_mode = 2

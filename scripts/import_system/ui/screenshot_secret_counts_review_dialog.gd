@@ -75,7 +75,7 @@ func open_review(review: ScreenshotHudCountReview, image: Image) -> void:
 	else:
 		warning_label.text = "No HUD counters were located. Missing counters are not zero."
 		_save_enabled(false)
-	entries_list.grab_focus()
+	#entries_list.grab_focus()
 
 
 ## Discards local input without changing the attempt's saved review or recognition evidence.

@@ -140,7 +140,10 @@ func _refresh_entries() -> void:
 func _select_entry(index: int) -> void:
 	if index < 0 or index >= _rows.size():
 		return
+	
+	# Keep the visual list selection synchronized with the active editor row.
 	_selected_index = index
+	entries_list.select(index)
 	var row: Dictionary = _rows[index]
 	_editing_fields = true
 	

@@ -10,6 +10,9 @@ var _confirmation_pending: bool = false
 
 @onready var confirmation_dialog: ModalConfirmationDialog = $HudLayer/HudRoot/ModalConfirmationDialog
 
+@onready var screenshot_import_dialog: ScreenshotImportDialog = $HudLayer/HudRoot/ScreenshotImportDialog
+@onready var map_parameters_control: MapParametersControl = $HudLayer/HudRoot/MapParametersControl
+
 @onready var screenshot_import_controller: ScreenshotImportController = $Systems/ScreenshotImportController
 
 
@@ -23,6 +26,11 @@ func _ready() -> void:
 	
 	# Connect the request to open the screenshot import workflow.
 	map_manager_control.map_manager_import_screenshot_requested.connect(_on_map_manager_control_import_screenshot_requested)
+	
+	# Full-screen modal visibility controls the map-parameter help interaction.
+	confirmation_dialog.visibility_changed.connect(_refresh_map_parameter_help_blocking)
+	screenshot_import_dialog.visibility_changed.connect(_refresh_map_parameter_help_blocking)
+	_refresh_map_parameter_help_blocking()
 
 #endregion
 
@@ -51,6 +59,18 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") and is_fullscreen:
 		window.mode = Window.MODE_WINDOWED
 		get_viewport().set_input_as_handled()
+
+#endregion
+
+
+#region Modal Help Blocking
+
+## Reconciles contextual-help blocking with the visible full-screen dialogs.
+## The final visible blocker owns suppression, including during fade-out.
+func _refresh_map_parameter_help_blocking() -> void:
+	map_parameters_control.set_help_blocked(
+		confirmation_dialog.visible or screenshot_import_dialog.visible
+	)
 
 #endregion
 

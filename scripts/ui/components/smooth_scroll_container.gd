@@ -127,6 +127,33 @@ func _scroll_horizontal(direction: float, factor: float) -> void:
 	smooth_h_scroll_bar.scroll_wheel(direction, factor)
 
 
+## Smoothly moves the vertical scrollbar to [param target_value] using its existing easing logic.
+## Handles the internally managed scrollbar and an optionally assigned smooth scrollbar.
+func smooth_scroll_vertical_to(target_value: float) -> void:
+	if smooth_v_scroll_bar != null:
+		smooth_v_scroll_bar.smooth_scroll_to(target_value)
+		return
+	
+	if _smooth_v_scroll_logic == null:
+		return
+	_smooth_v_scroll_logic.smooth_scroll_to(target_value)
+	set_process(true)
+
+
+## Stops a pending programmatic vertical animation at its current position.
+## The next user wheel movement starts from the actual current scrollbar value.
+func cancel_vertical_smooth_scroll() -> void:
+	if smooth_v_scroll_bar != null:
+		# An assigned smooth bar owns its own logic; the importer does not use one.
+		return
+	
+	if _smooth_v_scroll_logic == null:
+		return
+	_smooth_v_scroll_logic.target_value = get_v_scroll_bar().value
+	_smooth_v_scroll_logic.active = false
+	set_process(_smooth_h_scroll_logic != null and _smooth_h_scroll_logic.active)
+
+
 ## Handle value changed signal if the internal scroll container vertical scroll bar value was changed internally or externally.
 func _on_v_scroll_bar_value_changed(new_value: float) -> void:
 	_smooth_v_scroll_logic.handle_value_changed(new_value)

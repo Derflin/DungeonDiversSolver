@@ -14,6 +14,7 @@ signal continue_requested()
 
 const MAX_SCROLL_AREA_HEIGHT: float = 620.0
 const MAX_SCROLL_VIEWPORT_RATIO: float = 0.65
+const SCROLL_BOTTOM_TOLERANCE: float = 20.0
 
 
 # UI-local lifecycle and drag/scroll state. The authoritative screenshot
@@ -21,6 +22,16 @@ const MAX_SCROLL_VIEWPORT_RATIO: float = 0.65
 var _processing: bool = false
 var _drop_hovered: bool = false
 var _scroll_area_update_queued: bool = false
+
+# Preview follow state is UI-local; no screenshot observations are modified.
+var _scroll_follow_suspended: bool = false
+var _scroll_bar_dragging: bool = false
+var _preview_interacting: bool = false
+var _last_scroll_value: float = 0.0
+var _scroll_follow_update_queued: bool = false
+var _scroll_layout_epoch: int = 0
+var _processing_indicator_tween: Tween = null
+
 # Cached results for presentation only; never used to modify game state.
 var _analysis_result: ScreenshotGridResult = null
 var _effective_bounds: ScreenshotEffectiveBounds = null
@@ -70,6 +81,7 @@ var _inspected_cell: ScreenshotCellObservation = null
 @onready var smooth_scroll_container: SmoothScrollContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer
 @onready var scroll_content: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent
 @onready var message_label: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/MessageLabel
+@onready var processing_indicator: Label = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/ProcessingIndicator
 @onready var preview_margin_container: MarginContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer
 @onready var preview_container: VBoxContainer = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer
 @onready var preview_texture: TextureRect = $CenterContainer/PanelContainer/MarginContainer/Contents/ProgressContainer/SmoothScrollContainer/ScrollContent/PreviewMarginContainer/PreviewContainer/PreviewTexture
@@ -121,9 +133,13 @@ func _ready() -> void:
 	preview_mode_selector.select(0)
 	preview_mode_selector.item_selected.connect(_on_preview_mode_selected)
 	
-	# Recompute the scroll viewport after window resizing or content relayout.
+	# Recompute after content, viewport, or available vertical scroll range changes.
 	get_viewport().size_changed.connect(_queue_scroll_area_update)
 	scroll_content.resized.connect(_queue_scroll_area_update)
+	var vertical_bar: ScrollBar = smooth_scroll_container.get_v_scroll_bar()
+	vertical_bar.changed.connect(_queue_scroll_area_update)
+	vertical_bar.value_changed.connect(_on_scroll_value_changed)
+	_last_scroll_value = vertical_bar.value
 	
 	# Initialize review-action visibility from the empty import presentation.
 	_refresh_review_action_visibility()
@@ -1236,10 +1252,17 @@ func _clear_import_presentation() -> void:
 	_final_reveal_active = false
 	_clear_cell_inspection()
 	
-	# Clear the displayed screenshot and both independent overlay layers.
+	# Clear the displayed screenshot and reset bottom-follow for this attempt.
 	preview_margin_container.visible = false
 	preview_texture.texture = null
+	_scroll_follow_suspended = false
+	_scroll_bar_dragging = false
+	_preview_interacting = false
+	_scroll_follow_update_queued = false
+	_scroll_layout_epoch += 1
+	smooth_scroll_container.cancel_vertical_smooth_scroll()
 	smooth_scroll_container.scroll_vertical = 0
+	_last_scroll_value = smooth_scroll_container.get_v_scroll_bar().value
 	user_preview_overlay.clear_preview()
 	reconstructed_preview.clear_preview()
 	preview_texture.visible = true
@@ -1265,6 +1288,7 @@ func _clear_import_presentation() -> void:
 	_update_drop_target_state()
 	_refresh_optional_diagnostics_ui()
 	_refresh_user_notice_visibility()
+	_refresh_processing_indicator()
 
 
 ## Displays the screenshot selection controls and resets the previous result.
@@ -1438,6 +1462,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 ## Requests clipboard image input when the selection view receives a paste shortcut.
 func _input(event: InputEvent) -> void:
+	_track_scroll_input(event)
+	
 	# Browser clipboard input is handled through the page's paste event.
 	if OS.has_feature("web"):
 		return
@@ -1588,6 +1614,7 @@ func _queue_scroll_area_update() -> void:
 		return
 	_refresh_optional_diagnostics_ui()
 	_refresh_user_notice_visibility()
+	_refresh_processing_indicator()
 	if _scroll_area_update_queued:
 		return
 	_scroll_area_update_queued = true
@@ -1609,6 +1636,152 @@ func _update_scroll_area() -> void:
 		var minimum_size: Vector2 = smooth_scroll_container.custom_minimum_size
 		minimum_size.y = desired_height
 		smooth_scroll_container.custom_minimum_size = minimum_size
+	
+	# Read the resulting scrollbar range after containers finish arranging children.
+	_queue_bottom_follow_after_layout()
+
+
+## Returns the maximum usable vertical scroll position, accounting for page size.
+func _get_scroll_bottom() -> float:
+	var bar: ScrollBar = smooth_scroll_container.get_v_scroll_bar()
+	return maxf(bar.min_value, bar.max_value - bar.page)
+
+
+## Checks whether the user has deliberately returned near the bottom.
+func _is_scroll_near_bottom() -> bool:
+	var bar: ScrollBar = smooth_scroll_container.get_v_scroll_bar()
+	return _get_scroll_bottom() - bar.value <= SCROLL_BOTTOM_TOLERANCE
+
+
+## Observes manual scrolling and preview interaction without consuming GUI events.
+## [param event] is an input event from the current viewport.
+func _track_scroll_input(event: InputEvent) -> void:
+	if not is_visible_in_tree() or not progress_container.visible \
+			or not smooth_scroll_container.is_visible_in_tree() \
+			or bounds_review_dialog.is_review_open() \
+			or secret_counts_review_dialog.is_review_open() \
+			or import_summary_dialog.is_summary_open():
+		return
+	
+	# Mouse-wheel events are received by SmoothScrollContainer later in GUI input.
+	# Cancel its current bottom-follow target before an upward wheel step.
+	if event is InputEventMouseButton:
+		var mouse: InputEventMouseButton = event as InputEventMouseButton
+		var over_content: bool = smooth_scroll_container.get_global_rect().has_point(mouse.position)
+		var bar: ScrollBar = smooth_scroll_container.get_v_scroll_bar()
+		var over_bar: bool = bar.get_global_rect().has_point(mouse.position)
+		if mouse.button_index == MOUSE_BUTTON_LEFT:
+			if mouse.pressed and over_bar:
+				_scroll_bar_dragging = true
+				_scroll_follow_suspended = true
+				smooth_scroll_container.cancel_vertical_smooth_scroll()
+			elif not mouse.pressed and _scroll_bar_dragging:
+				_scroll_bar_dragging = false
+				if _is_scroll_near_bottom():
+					_scroll_follow_suspended = false
+			elif not mouse.pressed and _preview_interacting:
+				_preview_interacting = false
+				if not preview_mode_selector.get_popup().visible:
+					_queue_bottom_follow_after_layout()
+			elif mouse.pressed and over_content and (
+					preview_mode_selector.get_global_rect().has_point(mouse.position)
+					or diagnostics_toggle.get_global_rect().has_point(mouse.position)
+					or cell_inspection_toggle.get_global_rect().has_point(mouse.position)
+					or preview_texture.get_global_rect().has_point(mouse.position)
+					or reconstructed_preview.get_global_rect().has_point(mouse.position)
+			):
+				# Pause only during the press, rather than permanently disabling follow
+				# when the content cannot yet scroll.
+				_preview_interacting = true
+				smooth_scroll_container.cancel_vertical_smooth_scroll()
+			return
+		
+		if not mouse.pressed or not (over_content or over_bar):
+			return
+		if mouse.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_scroll_follow_suspended = true
+			smooth_scroll_container.cancel_vertical_smooth_scroll()
+		return
+	
+	# Touchpad panning and touch drags also count as intentional user scrolling.
+	if event is InputEventPanGesture:
+		var pan: InputEventPanGesture = event as InputEventPanGesture
+		if smooth_scroll_container.get_global_rect().has_point(pan.position):
+			_scroll_follow_suspended = true
+			smooth_scroll_container.cancel_vertical_smooth_scroll()
+		return
+	if event is InputEventScreenDrag:
+		var drag: InputEventScreenDrag = event as InputEventScreenDrag
+		if smooth_scroll_container.get_global_rect().has_point(drag.position):
+			_scroll_follow_suspended = true
+			smooth_scroll_container.cancel_vertical_smooth_scroll()
+		return
+	
+	# Keyboard scrolling is relevant only when focus is inside the scroll area.
+	if event is InputEventKey:
+		var key: InputEventKey = event as InputEventKey
+		if not key.pressed or key.echo:
+			return
+		var focused: Control = get_viewport().gui_get_focus_owner()
+		if focused == null or (focused != smooth_scroll_container \
+				and not smooth_scroll_container.is_ancestor_of(focused)):
+			return
+		if key.keycode in [KEY_UP, KEY_PAGEUP, KEY_HOME]:
+			_scroll_follow_suspended = true
+			smooth_scroll_container.cancel_vertical_smooth_scroll()
+
+
+## Resumes following only after a deliberate downward movement reaches the bottom.
+## [param new_value] is the current scrollbar position, not a content-height change.
+func _on_scroll_value_changed(new_value: float) -> void:
+	var moved_down: bool = new_value > _last_scroll_value + 0.01
+	_last_scroll_value = new_value
+	if _scroll_follow_suspended and not _scroll_bar_dragging and moved_down \
+			and _is_scroll_near_bottom():
+		_scroll_follow_suspended = false
+
+
+## Coalesces bottom-follow requests after the existing size update.
+func _queue_bottom_follow_after_layout() -> void:
+	if _scroll_follow_update_queued or _scroll_follow_suspended or _scroll_bar_dragging \
+			or _preview_interacting:
+		return
+	_scroll_follow_update_queued = true
+	call_deferred("_follow_bottom_after_layout", _scroll_layout_epoch)
+
+
+## Retargets the existing smooth scrollbar animation after the final layout pass.
+## [param epoch] rejects a deferred update from an earlier import attempt.
+func _follow_bottom_after_layout(epoch: int) -> void:
+	if epoch != _scroll_layout_epoch:
+		return
+	_scroll_follow_update_queued = false
+	if not is_node_ready() or not is_visible_in_tree() or not progress_container.visible \
+			or _scroll_follow_suspended or _scroll_bar_dragging or _preview_interacting \
+			or preview_mode_selector.get_popup().visible:
+		return
+	smooth_scroll_container.smooth_scroll_vertical_to(_get_scroll_bottom())
+
+
+## Pulses a small activity label without delaying analysis or resizing its text.
+func _refresh_processing_indicator() -> void:
+	var active: bool = _processing and is_visible_in_tree() and progress_container.visible
+	if processing_indicator.visible == active:
+		return
+	
+	# A cancelled attempt must never leave a tween or stale visible indicator.
+	if _processing_indicator_tween != null:
+		_processing_indicator_tween.kill()
+		_processing_indicator_tween = null
+	processing_indicator.visible = active
+	processing_indicator.modulate.a = 1.0
+	if not active:
+		return
+	
+	# A fixed string and alpha pulse avoid unnecessary text relayout.
+	_processing_indicator_tween = create_tween().set_loops()
+	_processing_indicator_tween.tween_property(processing_indicator, "modulate:a", 0.45, 0.65)
+	_processing_indicator_tween.tween_property(processing_indicator, "modulate:a", 1.0, 0.65)
 
 #endregion
 

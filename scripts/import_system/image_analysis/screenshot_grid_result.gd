@@ -138,9 +138,8 @@ func get_preferred_bounds_proposal() -> Dictionary:
 		if not inferred_two.is_empty():
 			return inferred_two
 	
-	# Only the detector-selected exhaustive square may be accepted directly.
-	# A transition-selected square requires the existing manual review even if
-	# its visible rectangle is otherwise geometrically valid.
+	# Prefer the detector-selected square when no higher-priority inference exists.
+	# Any valid visible proposal can be accepted by an explicit Continue press.lid.
 	for candidate in square_fit_review_candidates:
 		if not bool(candidate.get("selected", false)):
 			continue
@@ -150,8 +149,8 @@ func get_preferred_bounds_proposal() -> Dictionary:
 		if not selected.is_empty():
 			return selected
 	
-	# A fallback is useful for displaying the leading alternative, but without
-	# an actual selected candidate it must never enable one-click acceptance.
+	# Show the leading valid fallback if no selected candidate is usable.
+	# Such an alternative remains explicitly reviewable, not automatically accepted.
 	for candidate in square_fit_review_candidates:
 		var fallback: Dictionary = _make_bounds_review_proposal(
 			candidate, "unselected_alternative", true
@@ -161,13 +160,13 @@ func get_preferred_bounds_proposal() -> Dictionary:
 	return {}
 
 
-## Validates one review candidate and labels whether it is safe for direct acceptance.
+## Validates a proposed square while retaining uncertainty as a separate warning.
 ## [param candidate] is a grid-indexed detector or inferred-square dictionary.
 ## [param source] identifies how the proposal was chosen, not an accepted source.
-## [param force_review] prevents Continue from accepting inferred or unselected data.
-## Returns an empty dictionary when the geometry is not valid.
+## [param recommend_review] marks proposals that deserve closer visual inspection.
+## Returns an empty dictionary when the geometry is invalid.
 func _make_bounds_review_proposal(
-	candidate: Dictionary, source: String, force_review: bool
+	candidate: Dictionary, source: String, recommend_review: bool
 ) -> Dictionary:
 	if not candidate.has("left") or not candidate.has("top") or not candidate.has("cell_count"):
 		return {}
@@ -189,7 +188,11 @@ func _make_bounds_review_proposal(
 		"source": source,
 		"provisional": provisional,
 		"requires_manual_alignment": needs_alignment,
-		"direct_acceptable": not force_review and not provisional and not needs_alignment,
+		# Every returned candidate has passed geometry validation. The user can
+		# explicitly accept the exact displayed square with Continue.
+		"direct_acceptable": true,
+		# Uncertainty is informational and must not disappear upon presentation.
+		"review_recommended": recommend_review or provisional or needs_alignment,
 	}
 
 #endregion

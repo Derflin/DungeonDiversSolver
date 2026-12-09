@@ -939,8 +939,7 @@ func _refresh_checkpoint() -> void:
 	var can_accept_proposal: bool = bool(_bounds_proposal.get("direct_acceptable", false))
 	_set_completed_stages(2 if has_bounds else 1)
 	continue_button.visible = true
-	continue_button.disabled = _processing or _ready_for_recognition \
-			or (not has_bounds and not can_accept_proposal)
+	continue_button.disabled = _processing or _ready_for_recognition or (not has_bounds and not can_accept_proposal)
 	if not has_bounds:
 		if not _analysis_result.has_grid_geometry:
 			preview_status_label.text = "Grid geometry unavailable; boundary confirmation is not possible."
@@ -954,22 +953,25 @@ func _refresh_checkpoint() -> void:
 		# Describe exactly which yellow dashed square Continue would accept.
 		var left: int = int(_bounds_proposal["left"])
 		var top: int = int(_bounds_proposal["top"])
-		var count: int = int(_bounds_proposal["cell_count"])
+		var cell_count: int = int(_bounds_proposal["cell_count"])
 		preview_status_label.text = "Proposed (not yet accepted): %dx%d at (%d,%d)" % [
-			count, count, left, top
+			cell_count, cell_count, left, top
 		]
 		if can_accept_proposal:
-			message_label.text = (
-				"Continue explicitly accepts the displayed yellow square and starts room recognition. "
-				+ "Review Bounds to inspect or change it. "
-				+ _analysis_result.square_fit_review_reason
-			)
+			if bool(_bounds_proposal.get("review_recommended", false)):
+				message_label.text = (
+					"Provisional suggestion — check the yellow boundary carefully. "
+					+ "Continue accepts these exact bounds; Review Bounds lets you adjust them. "
+					+ _analysis_result.square_fit_review_reason
+				)
+			else:
+				message_label.text = (
+					"Continue accepts the displayed yellow boundary and starts room recognition. "
+					+ "Review Bounds lets you inspect or change it."
+				)
 		else:
-			message_label.text = (
-				"This candidate is inferred, provisional, or needs alignment verification. "
-				+ "Use Review Bounds before continuing. "
-				+ _analysis_result.square_fit_review_reason
-			)
+			message_label.text = "No valid proposed bounds are available; use Review Bounds."
+		
 		return
 	
 	var origin: Vector2i = _effective_bounds.grid_origin

@@ -226,10 +226,10 @@ func get_preferred_bounds_proposal() -> Dictionary:
 	return grid_result.get_preferred_bounds_proposal()
 
 
-## Explicitly accepts the displayed, current-attempt proposal after Continue is pressed.
-## Only nonprovisional, detector-selected geometry may use this shortcut;
-## inferred or ambiguous geometry must use the existing Review Bounds dialog.
-## Returns false without changing acceptance when the candidate is not eligible.
+## Accepts the current attempt's visible geometry only after Continue is pressed.
+## Provisional, inferred, and alignment-uncertain proposals are allowed when
+## their geometry validates; the user action does not change detector confidence.
+## Returns false without changing the selection when no valid proposal exists.
 func accept_preferred_bounds_proposal() -> bool:
 	if stage != Stage.AWAITING_BOUNDS or grid_result == null or _accepted_selection != null:
 		return false
@@ -242,7 +242,9 @@ func accept_preferred_bounds_proposal() -> bool:
 	var top: int = int(proposal["top"])
 	var count: int = int(proposal["cell_count"])
 	var geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(grid_result, left, top, count)
-	if not bool(geometry.get("valid", false)) or bool(geometry.get("provisional", false)):
+	# Provisional geometry may be explicitly confirmed, just as in Review Bounds.
+	# Validation itself remains mandatory for both routes.
+	if not bool(geometry.get("valid", false)):
 		return false
 	
 	var selection := ScreenshotBoundsSelection.new()
@@ -258,8 +260,9 @@ func accept_preferred_bounds_proposal() -> bool:
 	selection.extends_beyond_image = bool(geometry["extends_beyond_image"])
 	selection.extends_beyond_measured_grid = bool(geometry["extends_beyond_measured_grid"])
 	selection.selection_source = str(proposal["source"])
-	# The automatic checks did not confirm the candidate; the user did.
-	selection.was_provisional = grid_result.square_fit_review_required
+	# Preserve detector uncertainty even though the user has accepted this square.
+	selection.was_provisional = bool(proposal.get("review_recommended", false)) \
+			or grid_result.square_fit_review_required
 	selection.confirmed_by_user = true
 	return accept_bounds(selection)
 

@@ -1,6 +1,7 @@
 [gd_scene format=3 uid="uid://r148iost0ict"]
 
 [ext_resource type="Script" uid="uid://b4n3rffd078fn" path="res://scripts/import_system/screenshot_import_dialog.gd" id="1_6xyqd"]
+[ext_resource type="Theme" uid="uid://ea3uold54bmk" path="res://themes/screenshot_import_theme.tres" id="1_fihwx"]
 [ext_resource type="Script" uid="uid://c300hvn4msg8b" path="res://scripts/ui/components/smooth_scroll_container.gd" id="2_oxchb"]
 [ext_resource type="Script" uid="uid://u3nmnw2bnymh" path="res://scripts/import_system/ui/screenshot_grid_debug_overlay.gd" id="2_x40pi"]
 [ext_resource type="Script" uid="uid://8ptruxv0li" path="res://scripts/import_system/ui/screenshot_import_preview_overlay.gd" id="3_e0l12"]
@@ -18,6 +19,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+theme = ExtResource("1_fihwx")
 script = ExtResource("1_6xyqd")
 
 [node name="Dimmer" type="ColorRect" parent="." unique_id=1375520100]
@@ -42,6 +44,7 @@ grow_vertical = 2
 [node name="PanelContainer" type="PanelContainer" parent="CenterContainer" unique_id=1127381933]
 custom_minimum_size = Vector2(460, 0)
 layout_mode = 2
+theme_type_variation = &"ImportDialogPanel"
 
 [node name="MarginContainer" type="MarginContainer" parent="CenterContainer/PanelContainer" unique_id=9619774]
 layout_mode = 2
@@ -73,12 +76,14 @@ autowrap_mode = 3
 
 [node name="SelectScreenshotButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer" unique_id=1507036964]
 layout_mode = 2
+theme_type_variation = &"ImportPrimaryButton"
 text = "Select Screenshot"
 
 [node name="DropTargetPanel" type="PanelContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer" unique_id=556414827]
 custom_minimum_size = Vector2(0, 120)
 layout_mode = 2
 mouse_filter = 2
+theme_type_variation = &"ImportDropTargetPanel"
 
 [node name="DropTargetMargin" type="MarginContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer/DropTargetPanel" unique_id=1568909013]
 layout_mode = 2
@@ -90,6 +95,7 @@ theme_override_constants/margin_bottom = 14
 [node name="DropTargetContents" type="VBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer/DropTargetPanel/DropTargetMargin" unique_id=1426206671]
 layout_mode = 2
 theme_override_constants/separation = 6
+alignment = 1
 
 [node name="DropTargetTitleLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/Contents/InputContainer/DropTargetPanel/DropTargetMargin/DropTargetContents" unique_id=931183990]
 layout_mode = 2
@@ -221,6 +227,8 @@ offset_top = -6.5
 offset_right = 150.0
 offset_bottom = 6.5
 grow_vertical = 2
+offset_transform_enabled = true
+offset_transform_position = Vector2(8, 0)
 text = "Inspect cell evidence (click a cell)"
 vertical_alignment = 1
 
@@ -278,6 +286,8 @@ offset_top = -6.5
 offset_right = 150.0
 offset_bottom = 6.5
 grow_vertical = 2
+offset_transform_enabled = true
+offset_transform_position = Vector2(8, 0)
 text = "Show analysis diagnostics"
 vertical_alignment = 1
 
@@ -296,6 +306,7 @@ theme_override_constants/separation = 8
 
 [node name="CloseButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=734472599]
 layout_mode = 2
+theme_type_variation = &"ImportDangerButton"
 text = "Cancel"
 
 [node name="ActionsSpacer" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=1723643935]
@@ -306,18 +317,21 @@ mouse_filter = 2
 [node name="ReviewBoundsButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=1918981450]
 visible = false
 layout_mode = 2
+theme_type_variation = &"ImportSecondaryButton"
 disabled = true
 text = "Review Bounds"
 
 [node name="ReviewSecretCountsButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=740297777]
 visible = false
 layout_mode = 2
+theme_type_variation = &"ImportSecondaryButton"
 disabled = true
 text = "Review Secret Counts"
 
 [node name="ContinueButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=922160898]
 visible = false
 layout_mode = 2
+theme_type_variation = &"ImportPrimaryButton"
 disabled = true
 text = "Continue"
 

@@ -1,6 +1,7 @@
 [gd_scene format=3 uid="uid://c0scppa2j4414"]
 
 [ext_resource type="Script" uid="uid://ypufx23po25a" path="res://scripts/import_system/ui/screenshot_import_summary_dialog.gd" id="1_dmqm5"]
+[ext_resource type="Theme" uid="uid://ea3uold54bmk" path="res://themes/screenshot_import_theme.tres" id="1_sh3pe"]
 [ext_resource type="Script" uid="uid://c300hvn4msg8b" path="res://scripts/ui/components/smooth_scroll_container.gd" id="2_20tim"]
 [ext_resource type="PackedScene" uid="uid://bsnn3dr4j3f2a" path="res://scenes/import_system/screenshot_import_map_preview.tscn" id="3_sh3pe"]
 
@@ -13,6 +14,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+theme = ExtResource("1_sh3pe")
 script = ExtResource("1_dmqm5")
 
 [node name="Dimmer" type="ColorRect" parent="." unique_id=906216145]
@@ -35,6 +37,7 @@ grow_vertical = 2
 [node name="PanelContainer" type="PanelContainer" parent="CenterContainer" unique_id=2119236931]
 custom_minimum_size = Vector2(700, 0)
 layout_mode = 2
+theme_type_variation = &"ImportDialogPanel"
 
 [node name="MarginContainer" type="MarginContainer" parent="CenterContainer/PanelContainer" unique_id=2025417606]
 layout_mode = 2
@@ -91,6 +94,7 @@ theme_override_constants/separation = 8
 
 [node name="BackButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=1245369008]
 layout_mode = 2
+theme_type_variation = &"ImportDangerButton"
 text = "Back"
 
 [node name="ActionsSpacer" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=104132864]
@@ -100,5 +104,6 @@ mouse_filter = 2
 
 [node name="ImportButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=1186152239]
 layout_mode = 2
+theme_type_variation = &"ImportPrimaryButton"
 disabled = true
 text = "Import Map"

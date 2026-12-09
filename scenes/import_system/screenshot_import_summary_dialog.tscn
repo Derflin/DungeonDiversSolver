@@ -88,11 +88,15 @@ autowrap_mode = 3
 [node name="Actions" type="HBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/Contents" unique_id=2065325178]
 layout_mode = 2
 theme_override_constants/separation = 8
-alignment = 2
 
 [node name="BackButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=1245369008]
 layout_mode = 2
 text = "Back"
+
+[node name="ActionsSpacer" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=104132864]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
 
 [node name="ImportButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=1186152239]
 layout_mode = 2

@@ -294,6 +294,15 @@ layout_mode = 2
 layout_mode = 2
 theme_override_constants/separation = 8
 
+[node name="CloseButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=734472599]
+layout_mode = 2
+text = "Cancel"
+
+[node name="ActionsSpacer" type="Control" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=1723643935]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
 [node name="ReviewBoundsButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=1918981450]
 visible = false
 layout_mode = 2
@@ -311,10 +320,6 @@ visible = false
 layout_mode = 2
 disabled = true
 text = "Continue"
-
-[node name="CloseButton" type="Button" parent="CenterContainer/PanelContainer/MarginContainer/Contents/Actions" unique_id=734472599]
-layout_mode = 2
-text = "Cancel"
 
 [node name="ScreenshotBoundsReviewDialog" parent="." unique_id=1236955981 instance=ExtResource("4_n3tcn")]
 layout_mode = 1

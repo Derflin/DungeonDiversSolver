@@ -42,6 +42,8 @@ var _hud_counter_set: ScreenshotHudCounterSet = null
 var _hud_count_review: ScreenshotHudCountReview = null
 # Only a validated current-attempt proposal enables the final read-only summary.
 var _import_summary_ready: bool = false
+# A source-geometry capability; the visible action is derived from the workflow stage.
+var _bounds_review_available: bool = false
 
 # Enables both preview modes during the presentation-only final result reveal.
 var _final_reveal_active: bool = false
@@ -120,6 +122,8 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_queue_scroll_area_update)
 	scroll_content.resized.connect(_queue_scroll_area_update)
 	
+	# Initialize review-action visibility from the empty import presentation.
+	_refresh_review_action_visibility()
 	visible = false
 
 #endregion
@@ -204,6 +208,8 @@ func show_occupancy_processing(grid: ScreenshotCellGrid) -> void:
 	_processing = true
 	_ready_for_recognition = true
 	_occupancy_grid = grid
+	# Once room analysis starts, changing bounds would invalidate the derived results.
+	_refresh_review_action_visibility()
 	_clear_cell_inspection()
 	user_preview_overlay.set_cell_grid(grid)
 	reconstructed_preview.set_cell_grid(grid)
@@ -872,7 +878,7 @@ func set_import_summary_available(available: bool, reason: String = "") -> void:
 func _refresh_secret_count_preview() -> void:
 	if _hud_count_review == null or _hud_counter_set == null or not _hud_counter_set.is_complete():
 		secret_counts_summary_label.visible = false
-		review_secret_counts_button.visible = false
+		_refresh_review_action_visibility()
 		return
 	
 	var rows: Array[Dictionary] = _hud_count_review.get_rows()
@@ -900,8 +906,7 @@ func _refresh_secret_count_preview() -> void:
 	lines.append("Types without an accepted HUD maximum will default to zero when the import is confirmed.")
 	secret_counts_summary_label.text = "\n".join(lines)
 	secret_counts_summary_label.visible = true
-	review_secret_counts_button.visible = not _processing
-	review_secret_counts_button.disabled = _processing
+	_refresh_review_action_visibility()
 	review_secret_counts_button.text = (
 		"Review Secret Counts (%d incomplete)" % unresolved
 		if unresolved > 0 else "Review Secret Counts"
@@ -935,6 +940,7 @@ func _set_completed_stages(count: int) -> void:
 func _refresh_checkpoint() -> void:
 	if _analysis_result == null:
 		return
+	_refresh_review_action_visibility()
 	var has_bounds: bool = _effective_bounds != null
 	var can_accept_proposal: bool = bool(_bounds_proposal.get("direct_acceptable", false))
 	_set_completed_stages(2 if has_bounds else 1)
@@ -1156,7 +1162,6 @@ func _clear_import_presentation() -> void:
 	secret_counts_review_dialog.cancel_review()
 	import_summary_dialog.close_summary()
 	secret_counts_summary_label.visible = false
-	review_secret_counts_button.visible = false
 	_room_properties_processing = false
 	_final_reveal_active = false
 	_clear_cell_inspection()
@@ -1179,7 +1184,9 @@ func _clear_import_presentation() -> void:
 	diagnostics_toggle.button_pressed = false
 	diagnostics_toggle.visible = false
 	diagnostic_details_label.visible = false
-	continue_button.visible = false
+	# Continue keeps its fixed right-side position, but a fresh attempt cannot advance.
+	continue_button.visible = true
+	continue_button.disabled = true
 	cell_progress_label.visible = false
 	set_bounds_review_available(false)
 	
@@ -1314,10 +1321,30 @@ func _show_selection_message(title: String, message: String) -> void:
 	selection_status_label.visible = true
 
 
-## Enables manual boundary review when reliable grid indices are available.
+## Records whether the current screenshot has geometry that can be reviewed.
+## [param available] identifies reviewable grid geometry, not automatically accepted bounds.
 func set_bounds_review_available(available: bool) -> void:
-	review_bounds_button.visible = available
-	review_bounds_button.disabled = not available or _processing
+	_bounds_review_available = available
+	_refresh_review_action_visibility()
+
+
+## Updates the two review buttons from the current attempt's read-only UI lifecycle.
+## Bounds review is meaningful only before room analysis. HUD review remains
+## available for completed counts even if all recognized maxima look certain.
+func _refresh_review_action_visibility() -> void:
+	# Bounds can be inspected or corrected only at the pre-occupancy checkpoint.
+	var can_review_bounds: bool = _bounds_review_available \
+			and _analysis_result != null and _occupancy_grid == null \
+			and not _ready_for_recognition and not _processing
+	review_bounds_button.visible = can_review_bounds
+	review_bounds_button.disabled = not can_review_bounds
+	
+	# The reviewed HUD overlay, not the number of unknown entries, makes this action useful.
+	var counters_complete: bool = _hud_counter_set != null and _hud_counter_set.is_complete()
+	var can_review_counts: bool = counters_complete and _hud_count_review != null \
+			and not _processing
+	review_secret_counts_button.visible = can_review_counts
+	review_secret_counts_button.disabled = not can_review_counts
 
 #endregion
 

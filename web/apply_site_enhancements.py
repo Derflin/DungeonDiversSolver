@@ -11,7 +11,7 @@ SOURCE_ASSETS = Path(__file__).resolve().parent / "site_enhancements"
 DEST_ASSETS = SITE / "site_enhancements"
 
 STYLESHEETS = ("game-canvas.css", "floating-toc.css", "fullscreen-control.css",)
-SCRIPTS = ("floating-toc.js", "fullscreen-control.js",)
+SCRIPTS = ("floating-toc.js", "fullscreen-control.js", "fullscreen-shortcut.js",)
 
 
 def main() -> None:

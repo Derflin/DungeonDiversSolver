@@ -10,8 +10,8 @@ SITE = Path("builds/web-website")
 SOURCE_ASSETS = Path(__file__).resolve().parent / "site_enhancements"
 DEST_ASSETS = SITE / "site_enhancements"
 
-STYLESHEETS = ("game-canvas.css", "floating-toc.css",)
-SCRIPTS = ("floating-toc.js",)
+STYLESHEETS = ("game-canvas.css", "floating-toc.css", "fullscreen-control.css",)
+SCRIPTS = ("floating-toc.js", "fullscreen-control.js",)
 
 
 def main() -> None:

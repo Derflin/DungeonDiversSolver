@@ -10,7 +10,7 @@ SITE = Path("builds/web-website")
 SOURCE_ASSETS = Path(__file__).resolve().parent / "site_enhancements"
 DEST_ASSETS = SITE / "site_enhancements"
 
-STYLESHEETS = ("focus-ring.css", "floating-toc.css",)
+STYLESHEETS = ("game-canvas.css", "floating-toc.css",)
 SCRIPTS = ("floating-toc.js",)
 
 

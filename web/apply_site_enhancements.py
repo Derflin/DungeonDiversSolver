@@ -10,9 +10,8 @@ SITE = Path("builds/web-website")
 SOURCE_ASSETS = Path(__file__).resolve().parent / "site_enhancements"
 DEST_ASSETS = SITE / "site_enhancements"
 
-# Commit 1: focus styling. Commit 3: add floating-toc.css and floating-toc.js.
-STYLESHEETS = ("focus-ring.css",)
-SCRIPTS = ()
+STYLESHEETS = ("focus-ring.css", "floating-toc.css",)
+SCRIPTS = ("floating-toc.js",)
 
 
 def main() -> None:

@@ -83,9 +83,15 @@ func _ready() -> void:
 	entry_count_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	entry_description_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	
-	# Connect window mouse enter/exit signals to manage hover interactions.
+	# Keep native signals as a desktop fallback.
 	get_window().mouse_entered.connect(_on_window_mouse_entered)
 	get_window().mouse_exited.connect(_on_window_mouse_exited)
+	
+	# Also follow browser canvas boundaries using the shared controller.
+	var pointer_controller: Node = get_tree().get_first_node_in_group("pointer_presence_controller")
+	if pointer_controller is PointerPresenceController:
+		_mouse_inside_window = pointer_controller.is_pointer_inside()
+		pointer_controller.pointer_presence_changed.connect(_on_pointer_presence_changed)
 
 
 func initialize_map_grid_size(help_data: MapParameterHelpData = null) -> void:
@@ -398,6 +404,15 @@ func contains_help_trigger_viewport_point(viewport_position: Vector2) -> bool:
 	# Check whether viewport position lies inside the interactive help area.
 	var local_position: Vector2 = make_canvas_position_local(viewport_position)
 	return _get_help_region_rect().has_point(local_position)
+
+
+## Synchronizes this row's hover state with shared pointer presence.
+## [param inside] indicates whether the pointer is over the game surface.
+func _on_pointer_presence_changed(inside: bool) -> void:
+	if inside:
+		_on_window_mouse_entered()
+	else:
+		_on_window_mouse_exited()
 
 
 ## Restores mouse hover processing when the cursor enters the application window.

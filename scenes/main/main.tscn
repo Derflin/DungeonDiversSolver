@@ -5,6 +5,7 @@
 [ext_resource type="Script" uid="uid://dajs142gr5t7f" path="res://scripts/main/main.gd" id="1_yyfjg"]
 [ext_resource type="PackedScene" uid="uid://q8745vdh26mn" path="res://scenes/hud/map_parameters_control.tscn" id="2_iuonh"]
 [ext_resource type="Script" uid="uid://bke38o0wibaly" path="res://scripts/main/window_shortcut_controller.gd" id="2_raeie"]
+[ext_resource type="Script" uid="uid://j4lu220p5vni" path="res://scripts/main/pointer_presence_controller.gd" id="3_hxu8e"]
 [ext_resource type="PackedScene" uid="uid://b65s6cwmlyn4f" path="res://scenes/hud/map_solver_control.tscn" id="3_k2fmo"]
 [ext_resource type="Script" uid="uid://b2bflacdusdor" path="res://scripts/import_system/screenshot_image_input.gd" id="3_th5th"]
 [ext_resource type="Script" uid="uid://0nro7830vnnn" path="res://scripts/import_system/screenshot_importer.gd" id="4_7smn1"]
@@ -24,6 +25,10 @@ script = ExtResource("1_yyfjg")
 [node name="WindowShortcutController" type="Node" parent="Systems" unique_id=2029539984]
 process_mode = 3
 script = ExtResource("2_raeie")
+
+[node name="PointerPresenceController" type="Node" parent="Systems" unique_id=1701418374]
+process_mode = 3
+script = ExtResource("3_hxu8e")
 
 [node name="GameSaveAdapter" parent="Systems" unique_id=1783445634 instance=ExtResource("1_l3cfh")]
 

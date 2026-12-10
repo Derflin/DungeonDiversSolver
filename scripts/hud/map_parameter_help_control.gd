@@ -77,6 +77,9 @@ var _transition_id: int = 0
 var _close_id: int = 0
 var _close_scheduled: bool = false
 
+# A last-known mouse coordinate is not authoritative after exiting the game surface.
+var _pointer_inside_window: bool = true
+
 # Independent tweens prevent opacity, content and geometry animations from conflicting.
 var _visibility_tween: Tween
 var _content_tween: Tween
@@ -157,6 +160,12 @@ func _ready() -> void:
 	# Connect the viewport size changed signal to handle resizing of the panel.
 	get_viewport().size_changed.connect(_on_viewport_resized)
 	
+	# Share the pointer boundary across entry highlights and the floating help panel.
+	var pointer_controller: Node = get_tree().get_first_node_in_group("pointer_presence_controller")
+	if pointer_controller is PointerPresenceController:
+		_pointer_inside_window = pointer_controller.is_pointer_inside()
+		pointer_controller.pointer_presence_changed.connect(_on_pointer_presence_changed)
+	
 	# Populate room scramble texture.
 	_fill_scramble_textures()
 
@@ -211,7 +220,7 @@ func contains_viewport_point(viewport_position: Vector2) -> bool:
 ## Displays temporary contextual help unless a pinned selection is already active.
 func request_preview(source: Resource, entry: MapParameterEntry, drawer: Control, ui_scale: float) -> void:
 	# Skip the request if another entry is pinned or the resource has no content.
-	if is_pinned() or not _is_valid_help(source):
+	if not _pointer_inside_window or is_pinned() or not _is_valid_help(source):
 		return
 	
 	# Display the help panel in preview mode.
@@ -518,6 +527,16 @@ func _stop_tween(tween: Tween) -> void:
 
 #region Preview Lifetime
 
+## Reacts to browser or native pointer boundary changes without moving the cursor.
+## [param inside] indicates whether the pointer is over the game surface.
+func _on_pointer_presence_changed(inside: bool) -> void:
+	_pointer_inside_window = inside
+	
+	# Pinned help survives pointer exit; only a transient preview should close.
+	if not inside and _mode == HelpMode.PREVIEW:
+		dismiss()
+
+
 ## Monitors pointer presence and schedules dismissal of temporary previews.
 func _process(_delta: float) -> void:
 	# Filter out processing if the help panel mode is currently set to hidden.
@@ -529,6 +548,11 @@ func _process(_delta: float) -> void:
 	
 	# Pinned content is controlled by activation rather than pointer position.
 	if _mode == HelpMode.PINNED:
+		return
+	
+	# A stale last-known coordinate must not keep an unpinned preview open.
+	if not _pointer_inside_window:
+		dismiss()
 		return
 	
 	# Get pointer position and check whether the help panel in preview mode should still be open.
@@ -574,7 +598,7 @@ func _schedule_preview_close() -> void:
 	# Hide help panel if it's still in the preview mode and the current help panel doesn't need to be displayed.
 	if _mode == HelpMode.PREVIEW:
 		var pointer_position: Vector2 = get_viewport().get_mouse_position()
-		if not _pointer_is_over_active_row_or_panel(pointer_position):
+		if not _pointer_inside_window or not _pointer_is_over_active_row_or_panel(pointer_position):
 			dismiss()
 
 

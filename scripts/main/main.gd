@@ -37,26 +37,20 @@ func _ready() -> void:
 
 #region Window Shortcut
 
-## Handles keyboard shortcuts for toggling fullscreen and returning to windowed mode.
+## Exits desktop fullscreen with Escape when no open modal owns cancellation.
+## [param event] is an otherwise unhandled keyboard input event.
 func _unhandled_key_input(event: InputEvent) -> void:
-	# Filter out repeated input and active confirmation dialogs.
+	# Leave cancellation to the confirmation or screenshot importer when either is open.
 	if event.is_echo() or _confirmation_pending or screenshot_import_controller.is_dialog_open():
 		return
 	
-	# Disable fullscreen keyboard shortcuts in web builds.
-	if OS.has_feature("web"):
+	# Desktop fullscreen Escape is separate from the Always-processing Alt+Enter handler.
+	if OS.has_feature("web") or not event.is_action_pressed("ui_cancel"):
 		return
 	
-	var window := get_window()
-	var is_fullscreen := window.mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]
-	
-	# Toggle fullscreen mode.
-	if event.is_action_pressed("toggle_fullscreen"):
-		window.mode = Window.MODE_WINDOWED if is_fullscreen else Window.MODE_FULLSCREEN
-		return
-	
-	# Exit fullscreen mode when the cancel shortcut is pressed.
-	if event.is_action_pressed("ui_cancel") and is_fullscreen:
+	# Exit fullscreen only; don't change the window mode when already windowed.
+	var window: Window = get_window()
+	if window.mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]:
 		window.mode = Window.MODE_WINDOWED
 		get_viewport().set_input_as_handled()
 

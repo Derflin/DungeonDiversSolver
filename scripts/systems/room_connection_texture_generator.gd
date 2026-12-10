@@ -79,6 +79,80 @@ static func generate_from_floor_image(floor_image: Image, corridor_type: RoomCor
 	return ImageTexture.create_from_image(result)
 
 
+## Creates separate floor and barricade-extension layers for a directional connection.
+## Extension pixels can be rendered above neighboring floor connections without
+## allowing the drawing order of room cells to hide barricade artwork.
+static func generate_layers_for_direction(floor_visual_data: ResolvedVisualData, corridor_type: RoomCorridorType, barricade_mask: int, direction: int) -> Dictionary:
+	var floor_image := get_image_from_visual_data(floor_visual_data)
+	return generate_layers_from_floor_image(floor_image, corridor_type, barricade_mask, direction)
+
+
+## Samples the same connection shape from the floor and the barricade-composed room.
+## Pixels that differ from the floor-only version are isolated in an upper layer.
+static func generate_layers_from_floor_image(floor_image: Image, corridor_type: RoomCorridorType, barricade_mask: int, direction: int) -> Dictionary:
+	if floor_image == null or corridor_type == null or corridor_type.connections_texture == null:
+		return {}
+	
+	if not SCAN_STEP_BY_DIRECTION.has(direction) or not corridor_type.CONNECTION_FRAME_BY_DIRECTION.has(direction):
+		return {}
+	
+	# Load the directional mask and the composite containing optional barricades.
+	var connection_frame: int = corridor_type.CONNECTION_FRAME_BY_DIRECTION[direction]
+	var connection_mask := _extract_frame_image(
+		corridor_type.connections_texture,
+		corridor_type.connections_texture_hframes,
+		corridor_type.connections_texture_vframes,
+		connection_frame,
+	)
+	if connection_mask == null:
+		return {}
+	
+	var composed_room := floor_image
+	if barricade_mask != 0:
+		composed_room = _compose_room_image(floor_image, corridor_type, barricade_mask)
+	
+	var floor_layer := Image.create_empty(CONNECTION_SIZE.x, CONNECTION_SIZE.y, false, Image.FORMAT_RGBA8)
+	floor_layer.fill(Color.TRANSPARENT)
+	var barricade_layer := Image.create_empty(CONNECTION_SIZE.x, CONNECTION_SIZE.y, false, Image.FORMAT_RGBA8)
+	barricade_layer.fill(Color.TRANSPARENT)
+	var has_barricade_extension := false
+	var scan_step: Vector2i = SCAN_STEP_BY_DIRECTION[direction]
+	
+	# Keep floor continuity and barricade continuation in separate pixel layers.
+	for y in range(CONNECTION_SIZE.y):
+		for x in range(CONNECTION_SIZE.x):
+			var mask_color := connection_mask.get_pixel(x, y)
+			if mask_color.a <= 0.0:
+				continue
+			
+			var source_pos := _connection_to_room_pos(Vector2i(x, y))
+			var floor_color := _sample_first_opaque_pixel(floor_image, source_pos, scan_step)
+			if floor_color.a > 0.0:
+				var blended_floor_color := floor_color
+				blended_floor_color.a *= mask_color.a
+				floor_layer.set_pixel(x, y, blended_floor_color)
+			
+			if barricade_mask == 0:
+				continue
+			
+			var composed_color := _sample_first_opaque_pixel(composed_room, source_pos, scan_step)
+			if composed_color.a <= 0.0 or composed_color == floor_color:
+				continue
+			
+			composed_color.a *= mask_color.a
+			barricade_layer.set_pixel(x, y, composed_color)
+			has_barricade_extension = true
+	
+	var extension_texture: Texture2D = null
+	if has_barricade_extension:
+		extension_texture = ImageTexture.create_from_image(barricade_layer)
+	
+	return {
+		"floor": ImageTexture.create_from_image(floor_layer),
+		"barricade_extension": extension_texture,
+	}
+
+
 static func get_image_from_visual_data(visual_data: ResolvedVisualData) -> Image:
 	if visual_data == null:
 		return null

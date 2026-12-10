@@ -2,8 +2,12 @@
 
 [ext_resource type="Script" uid="uid://c2rsioeuqhftd" path="res://scripts/resources/room_corridor_type.gd" id="1_dh3b2"]
 [ext_resource type="Texture2D" uid="uid://dwg4mifywdiad" path="res://assets/icons/barricades/DungeonSolvers-Base - Barricade-All.png" id="1_ekrv3"]
+[ext_resource type="Texture2D" uid="uid://l52todlwnfdr" path="res://assets/icons/barricades/frames/barricade_down.png" id="1_kttac"]
+[ext_resource type="Texture2D" uid="uid://cw6qjygpdjij" path="res://assets/icons/barricades/frames/barricade_left.png" id="2_6ah7m"]
 [ext_resource type="Texture2D" uid="uid://bxfbygos4nwyu" path="res://assets/icons/corridors/DungeonSolvers - Base - Connections.png" id="2_bx4w1"]
 [ext_resource type="Texture2D" uid="uid://d4ja2ui1y3cy1" path="res://assets/icons/corridors/DungeonSolvers-Base - Corridor-Variants-4row.png" id="2_ekrv3"]
+[ext_resource type="Texture2D" uid="uid://47r33i0nqmex" path="res://assets/icons/barricades/frames/barricade_right.png" id="3_ikxi0"]
+[ext_resource type="Texture2D" uid="uid://bwj2o0o332bkb" path="res://assets/icons/barricades/frames/barricade_up.png" id="5_xchbe"]
 
 [sub_resource type="AtlasTexture" id="AtlasTexture_bx4w1"]
 atlas = ExtResource("2_ekrv3")
@@ -411,5 +415,9 @@ kind = 10
 floor_variants = SubResource("SpriteFrames_drd4b")
 connections_texture = ExtResource("2_bx4w1")
 barricades_texture = ExtResource("1_ekrv3")
+barricades_up_texture = ExtResource("5_xchbe")
+barricades_right_texture = ExtResource("3_ikxi0")
+barricades_down_texture = ExtResource("1_kttac")
+barricades_left_texture = ExtResource("2_6ah7m")
 id = &"corridor_base"
 display_name = "Base"

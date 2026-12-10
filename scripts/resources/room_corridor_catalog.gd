@@ -50,7 +50,7 @@ func get_all() -> Array[RoomCorridorType]:
  
 
 func get_all_kinds() -> Array[RoomCorridorType.Kind]:
-	var result = []
+	var result: Array[RoomCorridorType.Kind] = []
 	for room_type in room_types:
 		if room_type == null:
 			continue

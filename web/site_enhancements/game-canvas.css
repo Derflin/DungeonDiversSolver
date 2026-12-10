@@ -1,0 +1,20 @@
+/* ============================================================
+ * Game Canvas — Focus Appearance
+ * ============================================================ */
+
+/* Hide the browser's additional focus outline without disabling keyboard input. */
+#canvas:focus,
+#canvas:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+}
+
+
+/* ============================================================
+ * Game Canvas — Rendering
+ * ============================================================ */
+
+/* Preserve sharp pixel-art rendering when the Godot canvas is scaled. */
+#canvas {
+    image-rendering: pixelated;
+}

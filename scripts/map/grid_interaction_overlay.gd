@@ -1,10 +1,9 @@
 extends Node2D
 
 
-enum MapCursorKind {
-	VALID = 0,
-	INVALID = 1,
-}
+@export_group("Cursor Textures", "cursor_")
+@export var cursor_valid_texture: Texture2D
+@export var cursor_invalid_texture: Texture2D
 
 
 var selected_room_cell: RoomCell = null 
@@ -12,20 +11,16 @@ var selected_room_cell: RoomCell = null
 
 @onready var map_cursor: Sprite2D = $MapCursor
 @onready var map_cursor_animation_player: AnimationPlayer = $MapCursor/CursorAnimation
-
-@onready var map_cursor_kinds_texture_frames: Dictionary = {
-	MapCursorKind.VALID: 0,
-	MapCursorKind.INVALID: 1,
-}
-
 @onready var room_selection_cursor: Sprite2D = $RoomSelectionCursor
-
 @onready var room_editor_container: Node2D = $RoomEditorContainer
 
 
 func _ready() -> void:
-	map_cursor.hframes = 2
+	# Each cursor state has a separate texture; no spritesheet frame selection is needed.
+	map_cursor.hframes = 1
 	map_cursor.vframes = 1
+	map_cursor.frame = 0
+	map_cursor.texture = cursor_valid_texture
 
 
 func hide_map_cursor() -> void:
@@ -36,7 +31,8 @@ func hide_map_cursor() -> void:
 
 func show_map_cursor(cursor_position: Vector2, valid_position: bool) -> void:
 	map_cursor.position = cursor_position
-	map_cursor.frame = map_cursor_kinds_texture_frames[MapCursorKind.VALID if valid_position else MapCursorKind.INVALID]
+	# Select a resource configured in the scene without changing the scale animation.
+	map_cursor.texture = cursor_valid_texture if valid_position else cursor_invalid_texture
 	map_cursor.visible = true
 	
 	if not map_cursor_animation_player.is_playing():

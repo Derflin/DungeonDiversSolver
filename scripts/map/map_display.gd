@@ -7,40 +7,40 @@ extends Node2D
 
 
 func _ready() -> void:
-	# Connect game settings map grid parameter changed signals to handle updating map display
+	# Connect game settings map grid parameter changed signals to handle updating map display.
 	GameSettings.map_grid_size_parameter_changed.connect(_on_game_settings_map_grid_size_parameter_changed)
 	GameSettings.map_grid_room_size_parameter_changed.connect(_on_game_settings_map_grid_room_size_parameter_changed)
 	
-	# Connect map state room signals to handle their visuals
+	# Connect map state room signals to handle their visuals.
 	GameState.map_state.room_created.connect(_on_game_state_map_state_room_created)
 	GameState.map_state.room_deleted.connect(_on_game_state_map_state_room_deleted)
 	GameState.map_state.room_updated.connect(_on_game_state_map_state_room_updated)
 	
-	# Connect game state map solver signal to handle it's visuals
+	# Connect game state map solver signal to handle it's visuals.
 	GameState.map_solver_state_changed.connect(_on_game_state_map_solver_state_changed)
 	
-	# Initialize map camera manager display
+	# Initialize map camera manager display.
 	update_map_camera_manager_display(true)
 
 
 ## Updates grid space display elements that would be affected by the game settings grid parameter changes.
 func update_grid_space_display(update_each_room_cell: bool = false) -> void:
-	# Update room cells instance positions
+	# Update room cells instance positions.
 	if update_each_room_cell:
 		grid_space.update_all_room_cells_positions()
 	
-	# Hide selected room cursor
+	# Hide selected room cursor.
 	grid_space.hide_selected_room_cursor()
 	
-	# Redraw grid lines visible in the background
+	# Redraw grid lines visible in the background.
 	grid_space.redraw_grid_lines()
 
 
 ## Updates map camera maanger display elements that would be affected by the game settings grid parameter changes.
 func update_map_camera_manager_display(instant_fit_map_to_view: bool = false) -> void:
-	# Update map camera manager handled grid rect based on the grid space map rect
+	# Update map camera manager handled grid rect based on the grid space map rect.
 	map_camera_manager.set_grid_rect(grid_space.get_map_rect())
-	# Update camera parameters/settings to fit map to view
+	# Update camera parameters/settings to fit map to view.
 	await get_tree().process_frame
 	map_camera_manager.fit_map_to_view(instant_fit_map_to_view)
 

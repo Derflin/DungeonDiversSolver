@@ -42,7 +42,7 @@ The Web version allows running the application directly in a browser without ins
 
 1. Open the [Dungeon Divers Solver website](https://Derflin.github.io/DungeonDiversSolver/).
 2. Wait for the application to load in the embedded game window.
-3. Click inside the application to interact with the map. Use the **Fullscreen** button in the top-right corner of the game area to expand it, and press **Esc** to exit fullscreen.
+3. Click inside the application to interact with the map. Use the **Fullscreen** button in the top-left corner of the game area (displayed as an icon on smaller screens), or press **Alt+Enter** while the application is focused to toggle fullscreen mode. Press **Esc** to exit fullscreen.
 
 **Note:** Browser saves are tied to the browser's local storage. Use the save manager's export and import options to transfer `.ddsave` files between browsers or desktop builds.
 
@@ -72,8 +72,10 @@ No Godot Engine installation is needed to run the exported desktop versions.
 | Center camera | Mouse Wheel Click |
 | Interact / Create room / Open room editor menu | Left Mouse Button |
 | Paste a screenshot (Screenshot Importer selection screen) | Ctrl+V |
-| Toggle fullscreen/windowed mode (Desktop) | Alt+Enter |
-| Exit fullscreen (Desktop) / Close Save Manager / Cancel dialogs | Esc |
+| Toggle fullscreen/windowed mode (Desktop / Web)) | Alt+Enter |
+| Exit fullscreen / Close Save Manager / Cancel dialogs | Esc |
+
+**Note:** In the Web version, the application must be focused for the **Alt+Enter** shortcut to work. Some browsers or operating systems may restrict fullscreen keyboard shortcuts.
 
 ### Map Editor
 

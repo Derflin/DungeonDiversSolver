@@ -9,22 +9,29 @@ const _room_cell_scene: PackedScene = preload("res://scenes/map/room_cell.tscn")
 
 
 var room_cells: Dictionary[Vector2i, RoomCell] = {}
+var _initializing_room_cells: bool = false
 
 
 @onready var grid_lines: Node2D = $GridBackground/GridLines
 @onready var rooms_container: Node2D = $Rooms
+@onready var room_static_renderer: RoomStaticRenderer = $RoomStaticRenderer
 @onready var grid_interaction_overlay: Node2D = $GridInteractionOverlay
 @onready var map_solver_results_container: Node2D = $MapSolverResultsContainer
 
 
 func _ready() -> void:
 	_initialize_room_cells()
+	room_static_renderer.set_compositing_enabled(true, room_cells)
 
 
 func _initialize_room_cells() -> void:
+	_initializing_room_cells = true
+	room_static_renderer.begin_batch()
 	var all_room_coords := GameState.map_state.get_all_room_coords()
 	for room_coords in all_room_coords:
 		create_room_cell(room_coords, GameState.map_state.get_room_instance(room_coords))
+	room_static_renderer.end_batch()
+	_initializing_room_cells = false
 
 
 func _notification(what: int) -> void:
@@ -38,9 +45,11 @@ func redraw_grid_lines() -> void:
 
 
 func update_all_room_cells_positions() -> void:
-	# Update each room cell display
+	# Keep room-local visuals and shared boundaries in the same grid coordinates.
 	for room_coords in room_cells:
 		update_room_position(room_cells[room_coords])
+	
+	_refresh_room_static_composites()
 
 
 func _input(event: InputEvent) -> void:
@@ -76,14 +85,14 @@ func _update_hovered_map_cursor() -> void:
 
 
 func handle_input_map_select() -> void:
-	# Prepare mouse position based details that will be used for handling the input
+	# Prepare mouse position based details that will be used for handling the input.
 	var mouse_position = get_local_mouse_position()
 	var position_on_grid_lines = is_local_position_on_grid_lines(mouse_position)
 	var coords = get_coords_at_local_position(mouse_position)
 	
-	# Create new rooms if the coords are valid and don't contain any existing rooms, otherwise update selected room cursor accordingly
+	# Create new rooms if the coords are valid and don't contain any existing rooms, otherwise update selected room cursor accordingly.
 	if not position_on_grid_lines and is_valid_coords(coords) and not GameState.map_state.has_room_coords(coords):
-		# Create a secret room if the map solver result exists for a given coordinates, otherwise create an empty default room
+		# Create a secret room if the map solver result exists for a given coordinates, otherwise create an empty default room.
 		if map_solver_results_container.has_result_cursor_coords(coords):
 			var secret_room_kind = GameState.get_map_solver_secret_kind()
 			GameState.map_state.create_and_save_secret_room(coords, secret_room_kind)
@@ -140,45 +149,51 @@ func get_map_rect() -> Rect2:
 
 ## Creates room cell instance for the provided [param room_instance_data] in the provided [param room_coords] coordinates.
 func create_room_cell(room_coords: Vector2i, room_instance_data: RoomInstanceData) -> void:
-	# Create room cell instance
+	# Create room cell instance.
 	var room_cell_instance = _room_cell_scene.instantiate()
 	
-	# Update room cell position
+	# Update room cell position.
 	room_cell_instance.room_coords = room_coords
 	update_room_position(room_cell_instance)
 	
 	# Update room cell instance name
 	room_cell_instance.name = "%s %.0v" % [room_cell_instance.get_script().get_global_name(), room_coords]
 	
-	# Initialize room cell instance with the room instance data
+	# Initialize room cell instance with the room instance data.
 	room_cell_instance.create(room_instance_data)
 	
-	# Save the room cell instance inside the room cells dictionary and append it to the room cell container
+	# Save the room cell instance inside the room cells dictionary and append it to the room cell container.
 	room_cells[room_coords] = room_cell_instance
 	append_room(room_cell_instance)
+	room_static_renderer.register_room_cell(room_cell_instance)
+	_refresh_room_static_composites(room_coords)
 
 
 ## Deletes room cell instance for the provided [param room_coords] coordinates.
 func delete_room_cell(room_coords: Vector2i) -> void:
-	# Filter out processing if the room_coords not found inside the instantiated room cells
+	# Filter out processing if the room_coords not found inside the instantiated room cells.
 	if not has_room_cell_coords(room_coords):
 		return
 	
-	# Delete room cell instance
+	# Delete room cell instance.
 	var room_cell = room_cells[room_coords]
+	room_static_renderer.unregister_room_cell(room_coords)
 	room_cells.erase(room_coords)
 	room_cell.queue_free()
+	_refresh_room_static_composites(room_coords)
 
 
 ## Updates room cell instance visuals for the provided [param room_coords] coordinates.
 func update_room_cell(room_coords: Vector2i) -> void:
-	# Filter out processing if the room_coords not found inside the instantiated room cells
+	# Filter out processing if the room_coords not found inside the instantiated room cells.
 	if not has_room_cell_coords(room_coords):
 		return
 	
-	# Refresh visuals for the room cell
+	# Refresh visuals for the room cell.
 	var room_cell := room_cells[room_coords]
 	room_cell.refresh_visuals()
+	room_static_renderer.notify_room_cell_updated(room_coords)
+	_refresh_room_static_composites(room_coords)
 
 
 ## Checks if the room cell exists for the provided [param room_coords] coordinates.
@@ -193,8 +208,16 @@ func update_room_position(room_cell_instance: RoomCell) -> void:
 
 func append_room(room: RoomCell) -> void:
 	rooms_container.add_child(room)
-	
-	
+
+
+## Rebuilds static visuals after room-state changes, or after grid repositioning.
+## [param changed_room_coords] may be omitted for a complete map refresh.
+func _refresh_room_static_composites(changed_room_coords: Variant = null) -> void:
+	if _initializing_room_cells:
+		return
+	room_static_renderer.sync_composites(room_cells, changed_room_coords)
+
+
 func get_room_center_from_coords(coords: Vector2i) -> Vector2:
 	return get_room_center(get_room_rect(coords))
 
@@ -246,7 +269,7 @@ func get_coords_at_local_position(local_position: Vector2) -> Vector2i:
 
 
 func _clear_map_cursor() -> void:
-	# Hide map cursor unless the map cursor is locked
+	# Hide map cursor unless the map cursor is locked.
 	var is_map_cursor_locked = grid_interaction_overlay.is_map_cursor_locked()
 	if not is_map_cursor_locked:
 		grid_interaction_overlay.hide_map_cursor()
@@ -254,17 +277,17 @@ func _clear_map_cursor() -> void:
 
 ## Prepare all the necessary data about map solver results coords, calculate result coords positions on map and call map solver results container to update the displayed results.
 func update_map_solver_results() -> void:
-	# Prepare variables for 
+	# Prepare variables for map solver results.
 	var map_solver_result := GameState.map_solver_result
 	var result_coords_to_position: Dictionary[Vector2i, Vector2] = {}
 	
-	# Calculate each result coords position on map
+	# Calculate each result coords position on map.
 	if map_solver_result != null:
 		var results_coords := map_solver_result.get_result_coords()
 		for result_coords in results_coords:
 			result_coords_to_position[result_coords] = get_room_center_from_coords(result_coords)
 	
-	# Call grid interaction overlay to update the map solver results
+	# Call grid interaction overlay to update the map solver results.
 	map_solver_results_container.update_map_solver_results(map_solver_result, result_coords_to_position)
 
 
@@ -282,7 +305,7 @@ func _on_room_editor_container_room_editor_action_delete_triggered() -> void:
 		return
 	
 	GameState.map_state.delete_room(selected_room_cell.room_coords)
-
+	
 	hide_selected_room_cursor()
 
 

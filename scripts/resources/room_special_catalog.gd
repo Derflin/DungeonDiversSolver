@@ -45,7 +45,7 @@ func get_all() -> Array[RoomSpecialType]:
  
 
 func get_all_kinds() -> Array[RoomSpecialType.Kind]:
-	var result = []
+	var result: Array[RoomSpecialType.Kind] = []
 	for room_type in room_types:
 		if room_type == null:
 			continue

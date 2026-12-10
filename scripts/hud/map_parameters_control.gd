@@ -43,6 +43,9 @@ var _layout_reserved_top_height: float = 0.0
 # Secret room entries connected to help signals and active row highlighting.
 var _help_entries: Array[MapParameterEntry] = []
 
+# Full-screen overlays block contextual help without pausing the HUD tree.
+var _help_blocked: bool = false
+
 
 @onready var drawer_root: Control = $DrawerAnchor/DrawerRoot
 @onready var drawer_panel: PanelContainer = $DrawerAnchor/DrawerRoot/DrawerPanel
@@ -87,6 +90,10 @@ func _ready() -> void:
 #region Drawer Input
 
 func _input(event: InputEvent) -> void:
+	# Do not process drawer-level pointer clicks through a full-screen blocker.
+	if _help_blocked:
+		return
+	
 	# Process only pointer press events that can activate or dismiss help panel.
 	var pointer_position: Variant = _pressed_pointer_position(event)
 	if pointer_position == null:
@@ -592,6 +599,23 @@ func has_pending_hud_transition() -> bool:
 
 #region Parameter Help
 
+## Suppresses or restores contextual help behind a full-screen blocker.
+## [param blocked] determines whether map-parameter entries can show hover or pinned help.
+func set_help_blocked(blocked: bool) -> void:
+	if _help_blocked == blocked:
+		return
+	
+	_help_blocked = blocked
+	
+	# Block per-entry hover and input before dismissing the shared panel.
+	for entry: MapParameterEntry in _help_entries:
+		if is_instance_valid(entry):
+			entry.set_help_interaction_blocked(blocked)
+	
+	if blocked and is_instance_valid(map_parameter_help_control):
+		map_parameter_help_control.hide_immediate()
+
+
 ## Returns the current scale used to render the drawer and its parameter entries.
 func get_drawer_ui_scale() -> float:
 	return float(_drawer_effective_ui_scale)
@@ -601,6 +625,7 @@ func get_drawer_ui_scale() -> float:
 func _register_help_entry(entry: MapParameterEntry) -> void:
 	# Track the entry and forward its preview and activation signals.
 	_help_entries.append(entry)
+	entry.set_help_interaction_blocked(_help_blocked)
 	entry.help_preview_requested.connect(_on_entry_help_preview_requested)
 	entry.help_activation_requested.connect(_on_entry_help_activation_requested)
 
@@ -624,7 +649,7 @@ func _get_entry_help_source(entry: MapParameterEntry) -> Resource:
 ## Opens temporary help for the hovered parameter entry.
 func _on_entry_help_preview_requested(entry: MapParameterEntry) -> void:
 	# Filter out processing when the shared help panel is unavailable.
-	if not is_instance_valid(map_parameter_help_control):
+	if _help_blocked or not is_instance_valid(map_parameter_help_control):
 		return
 	
 	# Retrieve the contextual help resource associated with the requested entry.
@@ -635,7 +660,7 @@ func _on_entry_help_preview_requested(entry: MapParameterEntry) -> void:
 ## Pins or switches contextual help for the activated parameter entry.
 func _on_entry_help_activation_requested(entry: MapParameterEntry, from_touch: bool) -> void:
 	# Filter out processing when the shared help panel is unavailable.
-	if not is_instance_valid(map_parameter_help_control):
+	if _help_blocked or not is_instance_valid(map_parameter_help_control):
 		return
 	
 	# Retrieve the contextual help resource and forward the originating input type.

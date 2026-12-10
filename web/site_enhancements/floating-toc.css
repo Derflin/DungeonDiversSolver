@@ -1,0 +1,121 @@
+
+/* Floating navigation is hidden until the original README TOC has been passed. */
+.dds-floating-toc {
+    position: fixed;
+    z-index: 1100;
+    top: clamp(72px, 12vh, 132px);
+    right: 12px;
+    max-width: calc(100vw - 24px);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateX(12px);
+    transition: opacity 160ms ease, transform 160ms ease, visibility 160ms;
+    font: 14px/1.45 system-ui, sans-serif;
+}
+
+.dds-floating-toc[data-visible="true"] {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateX(0);
+}
+
+.dds-toc-panel {
+    box-sizing: border-box;
+    width: min(278px, calc(100vw - 24px));
+    max-height: min(72vh, 590px);
+    overflow: auto;
+    padding: 12px;
+    border: 1px solid #444d5d;
+    border-radius: 9px;
+    background: #191d26;
+    color: #e8ebf3;
+    box-shadow: 0 10px 24px rgb(0 0 0 / 30%);
+}
+
+.dds-toc-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.dds-toc-header strong {
+    font-size: 13px;
+}
+
+.dds-toc-collapse,
+.dds-toc-open {
+    padding: 6px 9px;
+    border: 1px solid #667183;
+    border-radius: 6px;
+    background: #272e3b;
+    color: #f0f3f9;
+    font: inherit;
+    cursor: pointer;
+}
+
+.dds-toc-open {
+    box-shadow: 0 3px 12px rgb(0 0 0 / 20%);
+}
+
+.dds-toc-collapse:hover,
+.dds-toc-open:hover {
+    background: #354156;
+}
+
+.dds-toc-collapse:focus-visible,
+.dds-toc-open:focus-visible,
+.dds-toc-panel a:focus-visible {
+    outline: 2px solid #aebfe0;
+    outline-offset: 2px;
+}
+
+.dds-toc-panel ul,
+.dds-toc-panel ol {
+    margin: 0;
+    padding-left: 16px;
+    list-style: none;
+}
+
+.dds-toc-panel > ul,
+.dds-toc-panel > ol {
+    padding-left: 0;
+}
+
+.dds-toc-panel li {
+    margin: 4px 0;
+}
+
+.dds-toc-panel a {
+    display: block;
+    padding: 2px 4px;
+    border-radius: 4px;
+    color: #b7c8ec;
+    text-decoration: none;
+}
+
+.dds-toc-panel a:hover,
+.dds-toc-panel a[aria-current="location"] {
+    background: #2b3649;
+    color: #fff;
+}
+
+@media (max-width: 900px) {
+    .dds-floating-toc {
+        top: 72px;
+        right: 8px;
+    }
+
+    .dds-toc-panel {
+        width: min(260px, calc(100vw - 16px));
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dds-floating-toc {
+        transition: none;
+    }
+}

@@ -46,6 +46,8 @@ var parameter_help_data: MapParameterHelpData = null
 var _help_row_hovered: bool = false
 var _help_selected: bool = false
 var _help_pinned: bool = false
+# A modal prevents hover, touch and mouse activation of contextual help.
+var _help_interaction_blocked: bool = false
 
 # Prevents a touchscreen's emulated cursor from creating a hover-only preview.
 var _allow_mouse_hover: bool = true
@@ -81,9 +83,15 @@ func _ready() -> void:
 	entry_count_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	entry_description_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	
-	# Connect window mouse enter/exit signals to manage hover interactions.
+	# Keep native signals as a desktop fallback.
 	get_window().mouse_entered.connect(_on_window_mouse_entered)
 	get_window().mouse_exited.connect(_on_window_mouse_exited)
+	
+	# Also follow browser canvas boundaries using the shared controller.
+	var pointer_controller: Node = get_tree().get_first_node_in_group("pointer_presence_controller")
+	if pointer_controller is PointerPresenceController:
+		_mouse_inside_window = pointer_controller.is_pointer_inside()
+		pointer_controller.pointer_presence_changed.connect(_on_pointer_presence_changed)
 
 
 func initialize_map_grid_size(help_data: MapParameterHelpData = null) -> void:
@@ -131,6 +139,27 @@ func initialize_secret_type_count_max(_secret_type_kind: RoomSecretType.Kind) ->
 
 
 #region Help Interaction
+
+## Enables or disables contextual-help interaction behind full-screen blockers.
+## [param blocked] suppresses help input and clears transient entry highlights when true.
+func set_help_interaction_blocked(blocked: bool) -> void:
+	if _help_interaction_blocked == blocked:
+		return
+	
+	_help_interaction_blocked = blocked
+	if not blocked:
+		return
+	
+	# Discard hover and pressed states instead of resuming a stale tooltip.
+	_help_row_hovered = false
+	_help_selected = false
+	_help_pinned = false
+	_touch_index = -1
+	_emulated_pressed = false
+	_emulated_moved = false
+	_refresh_help_indicator(false)
+	queue_redraw()
+
 
 ## Returns whether the current entry has a valid contextual help description.
 func _has_help() -> bool:
@@ -188,7 +217,7 @@ func _get_help_region_rect() -> Rect2:
 ## Keeps the hover highlight and help preview synchronized with one input region.
 func _process(_delta: float) -> void:
 	# Non-secret entries and touch-only interaction don't create mouse previews.
-	if not _has_help() or not _allow_mouse_hover or not _mouse_inside_window:
+	if _help_interaction_blocked or not _has_help() or not _allow_mouse_hover or not _mouse_inside_window:
 		if _help_row_hovered:
 			_help_row_hovered = false
 			queue_redraw()
@@ -212,8 +241,8 @@ func _process(_delta: float) -> void:
 
 ## Tracks physical mouse input and native touchscreen gestures separately.
 func _input(event: InputEvent) -> void:
-	# Filter out processing if the entry doesn't contain any help.
-	if not _has_help():
+	# Ignore mouse and touch help gestures while a modal blocks the HUD.
+	if _help_interaction_blocked or not _has_help():
 		return
 	
 	# Handle native touchscreen press and release events.
@@ -255,8 +284,8 @@ func _input(event: InputEvent) -> void:
 
 ## Handles mouse selection and emulated touchscreen activation within the interactive help region.
 func _gui_input(event: InputEvent) -> void:
-	# Filter out processing if the entry doesn't contain any help.
-	if not _has_help():
+	# Ignore help activation behind modal input blockers.
+	if _help_interaction_blocked or not _has_help():
 		return
 	
 	# Track pointer movement during an emulated touchscreen press to distinguish tapping from dragging.
@@ -365,7 +394,7 @@ func contains_row_viewport_point(viewport_position: Vector2) -> bool:
 ## Checks whether the pointer is inside the visible, interactive help area.
 func contains_help_trigger_viewport_point(viewport_position: Vector2) -> bool:
 	# Filter out processing and return false if the current entry doesn't contain anything to be displayed in help or the scene isn't displayed.
-	if not _has_help() or not is_visible_in_tree():
+	if _help_interaction_blocked or not _has_help() or not is_visible_in_tree():
 		return false
 	
 	# Reject coordinates outside the portion visible within thee drawer scroll viewport.
@@ -375,6 +404,15 @@ func contains_help_trigger_viewport_point(viewport_position: Vector2) -> bool:
 	# Check whether viewport position lies inside the interactive help area.
 	var local_position: Vector2 = make_canvas_position_local(viewport_position)
 	return _get_help_region_rect().has_point(local_position)
+
+
+## Synchronizes this row's hover state with shared pointer presence.
+## [param inside] indicates whether the pointer is over the game surface.
+func _on_pointer_presence_changed(inside: bool) -> void:
+	if inside:
+		_on_window_mouse_entered()
+	else:
+		_on_window_mouse_exited()
 
 
 ## Restores mouse hover processing when the cursor enters the application window.

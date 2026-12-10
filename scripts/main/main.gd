@@ -10,38 +10,80 @@ var _confirmation_pending: bool = false
 
 @onready var confirmation_dialog: ModalConfirmationDialog = $HudLayer/HudRoot/ModalConfirmationDialog
 
+@onready var screenshot_import_dialog: ScreenshotImportDialog = $HudLayer/HudRoot/ScreenshotImportDialog
+@onready var map_parameters_control: MapParametersControl = $HudLayer/HudRoot/MapParametersControl
 
+@onready var screenshot_import_controller: ScreenshotImportController = $Systems/ScreenshotImportController
+
+
+#region Initialization
+
+## Connects map-management requests to their corresponding handlers.
 func _ready() -> void:
-	# Connect signal from map manager to handle reset map state requested signal.
+	# Connect the map reset and settings reset requests.al.
 	map_manager_control.map_manager_reset_map_state_requested.connect(_on_map_manager_control_reset_map_state_requested)
-	
-	# Connect signal from map manager to handle reset map settings requested signal.
 	map_manager_control.map_manager_reset_map_settings_requested.connect(_on_map_manager_control_reset_map_settings_requested)
+	
+	# Connect the request to open the screenshot import workflow.
+	map_manager_control.map_manager_import_screenshot_requested.connect(_on_map_manager_control_import_screenshot_requested)
+	
+	# Full-screen modal visibility controls the map-parameter help interaction.
+	confirmation_dialog.visibility_changed.connect(_refresh_map_parameter_help_blocking)
+	screenshot_import_dialog.visibility_changed.connect(_refresh_map_parameter_help_blocking)
+	_refresh_map_parameter_help_blocking()
+
+#endregion
 
 
-## Handles keyboard shortcuts for toggling fullscreen and returning to windowed mode.
+#region Window Shortcut
+
+## Exits desktop fullscreen with Escape when no open modal owns cancellation.
+## [param event] is an otherwise unhandled keyboard input event.
 func _unhandled_key_input(event: InputEvent) -> void:
-	# Filter out repeated input and active confirmation dialogs.
-	if event.is_echo() or _confirmation_pending:
+	# Leave cancellation to the confirmation or screenshot importer when either is open.
+	if event.is_echo() or _confirmation_pending or screenshot_import_controller.is_dialog_open():
 		return
 	
-	# Disable fullscreen keyboard shortcuts in web builds.
-	if OS.has_feature("web"):
+	# Desktop fullscreen Escape is separate from the Always-processing Alt+Enter handler.
+	if OS.has_feature("web") or not event.is_action_pressed("ui_cancel"):
 		return
 	
-	var window := get_window()
-	var is_fullscreen := window.mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]
-	
-	# Toggle fullscreen mode.
-	if event.is_action_pressed("toggle_fullscreen"):
-		window.mode = Window.MODE_WINDOWED if is_fullscreen else Window.MODE_FULLSCREEN
-		return
-	
-	# Exit fullscreen mode when the cancel shortcut is pressed.
-	if event.is_action_pressed("ui_cancel") and is_fullscreen:
+	# Exit fullscreen only; don't change the window mode when already windowed.
+	var window: Window = get_window()
+	if window.mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]:
 		window.mode = Window.MODE_WINDOWED
 		get_viewport().set_input_as_handled()
 
+#endregion
+
+
+#region Modal Help Blocking
+
+## Reconciles contextual-help blocking with the visible full-screen dialogs.
+## The final visible blocker owns suppression, including during fade-out.
+func _refresh_map_parameter_help_blocking() -> void:
+	map_parameters_control.set_help_blocked(
+		confirmation_dialog.visible or screenshot_import_dialog.visible
+	)
+
+#endregion
+
+
+#region Screenshot Import
+
+## Opens the screenshot import dialog when requested by the map manager.
+func _on_map_manager_control_import_screenshot_requested() -> void:
+	# Keep the confirmation and save-manager dialogs mutually exclusive with import.
+	if _confirmation_pending or map_manager_control.save_manager_control.visible:
+		return
+	
+	# Delegate screenshot input and preparation to the dedicated controller.
+	screenshot_import_controller.open_dialog()
+
+#endregion
+
+
+#region Map Reset
 
 ## Handles opening up the confirmation dialog for the map state reset and then if confirmed also handles map state reset process.
 ## After confirmation calls appropriate function from the GameState autoloaded scene to trigger the map state reset.
@@ -84,6 +126,8 @@ func _on_map_manager_control_reset_map_settings_requested() -> void:
 	
 	# Reset game map settings.
 	GameSettings.reset_map_settings_to_default()
+
+#endregion
 
 
 #region Confirmation

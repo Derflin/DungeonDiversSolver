@@ -1,0 +1,7 @@
+
+/* Prevent the embedded game canvas from displaying an additional focus outline. */
+canvas:focus,
+canvas:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+}

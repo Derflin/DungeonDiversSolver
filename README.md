@@ -5,6 +5,10 @@ The main purpose of this app is to use it as a helper app or map solver for the 
 
 This is a rather small app that I decided to make inside Godot 4.x, in order to learn how to use it and become more familiar with it.
 
+**Links:**
+- **Live Application:** [Test Dungeon Divers Solver](https://derflin.github.io/DungeonDiversSolver/)
+- **GitHub Repository:** [View Source Code](https://github.com/Derflin/DungeonDiversSolver/)
+
 ## Table of Contents
 
 - [Preview](#preview)

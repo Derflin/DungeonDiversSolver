@@ -8,6 +8,10 @@ extends RefCounted
 const MIN_RECOMMENDATION_ADVANTAGE: float = 0.020
 const MAX_WARM_CAPTURE_LOSS: float = 0.015
 const MIN_EXPANSION_CAPTURE_GAIN: float = 0.015
+# A centered two-edge offset is only a convenience. Require independently
+# measured red support before preferring a differently aligned square.
+const MIN_TWO_EDGE_RED_SUPPORT: float = 0.20
+const MIN_TWO_EDGE_RED_ADVANTAGE: float = 0.12
 
 
 #region Provisional Candidate Ranking
@@ -17,13 +21,11 @@ const MIN_EXPANSION_CAPTURE_GAIN: float = 0.015
 ## Only its preferred review-candidate flag and diagnostic ranking notes can change.
 ## This does not accept bounds, infer missing pixels, or override user calibration.
 static func rank_unconfirmed_candidates(result: ScreenshotGridResult) -> void:
-	if result == null or result.has_playable_bounds or result.square_fit_review_candidates.size() < 2:
+	if result == null or result.has_playable_bounds or result.square_fit_review_candidates.is_empty():
 		return
 	
-	# Dedicated two-/three-edge inference already has explicit UI precedence.
-	# Do not silently override that independent recovery route in this pass.
-	if bool(result.three_edge_inference.get("available", false)) \
-			or bool(result.two_edge_inference.get("available", false)):
+	# Three-edge reconstructions retain their established review precedence.
+	if bool(result.three_edge_inference.get("available", false)):
 		return
 	
 	var columns: int = result.evidence_vertical_lines_px.size()
@@ -33,6 +35,21 @@ static func rank_unconfirmed_candidates(result: ScreenshotGridResult) -> void:
 	
 	var weights: Dictionary = _index_segments(result, columns, rows)
 	if float(weights["total_warm"]) <= 0.0:
+		return
+	
+	# The observed opposite edges establish the two-edge size, but a centered
+	# perpendicular offset can be improved by an independently visible red edge.
+	if bool(result.two_edge_inference.get("available", false)):
+		_prefer_measured_two_edge_alignment(result, weights, columns, rows)
+		return
+	
+	# Preserve an independently selected transition square. A general warm-line
+	# density heuristic must not demote that stronger boundary-specific evidence.
+	if result.square_fit_boundary_selected \
+			and result.square_fit_boundary_candidate.has("candidate"):
+		return
+	
+	if result.square_fit_review_candidates.size() < 2:
 		return
 	
 	var current_index: int = -1
@@ -118,6 +135,125 @@ static func rank_unconfirmed_candidates(result: ScreenshotGridResult) -> void:
 			float(measurement["score"]), float(measurement["captured_warm"]),
 		])
 	result.square_fit_selection_note += " " + note + " Candidates: " + "; ".join(score_details)
+
+
+## Prefers a measured perpendicular edge over an unverified centered offset.
+## [param result] contains the two-edge inference and independently generated review
+## candidates. [param weights] holds the common line evidence indexed by
+## [param columns] and [param rows]. The inferred size is never changed.
+## Only a clearly supported same-size review option can replace the default.
+static func _prefer_measured_two_edge_alignment(
+	result: ScreenshotGridResult, weights: Dictionary, columns: int, rows: int
+) -> void:
+	var inference: Dictionary = result.two_edge_inference
+	var placement: String = str(inference.get("placement_source", ""))
+	if placement != "centered" and placement != "centered_conflicting_hints":
+		return
+	
+	var count: int = int(inference.get("cell_count", 0))
+	var inferred_left: int = int(inference.get("left", 0))
+	var inferred_top: int = int(inference.get("top", 0))
+	var inferred_geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(
+		result, inferred_left, inferred_top, count
+	)
+	if not bool(inferred_geometry.get("valid", false)):
+		return
+	var inferred_candidate: Dictionary = {
+		"left": inferred_left,
+		"top": inferred_top,
+		"cell_count": count,
+	}
+	var inferred_measure: Dictionary = _measure_candidate(
+		inferred_candidate, inferred_geometry, weights, columns, rows
+	)
+	var inferred_red: float = _missing_axis_red_support(
+		inferred_candidate, str(inference.get("orientation", "")), weights, columns, rows
+	)
+	var best_index: int = -1
+	var best_red: float = inferred_red
+	
+	# Keep the independently inferred square size. Only compare offsets for that
+	# exact size, and refuse alternatives that lose substantial warm evidence.
+	for index in range(result.square_fit_review_candidates.size()):
+		var candidate: Dictionary = result.square_fit_review_candidates[index]
+		if int(candidate["cell_count"]) != count:
+			continue
+		if int(candidate["left"]) == inferred_left and int(candidate["top"]) == inferred_top:
+			continue
+		var geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(
+			result, int(candidate["left"]), int(candidate["top"]), count
+		)
+		if not bool(geometry.get("valid", false)):
+			continue
+		var evidence: Dictionary = _measure_candidate(candidate, geometry, weights, columns, rows)
+		if float(evidence["captured_warm"]) < \
+				float(inferred_measure["captured_warm"]) - MAX_WARM_CAPTURE_LOSS:
+			continue
+		var measured_red: float = _missing_axis_red_support(
+			candidate, str(inference.get("orientation", "")), weights, columns, rows
+		)
+		if measured_red < MIN_TWO_EDGE_RED_SUPPORT:
+			continue
+		if measured_red - inferred_red < MIN_TWO_EDGE_RED_ADVANTAGE:
+			continue
+		if best_index < 0 or measured_red > best_red:
+			best_index = index
+			best_red = measured_red
+	
+	if best_index < 0:
+		result.square_fit_selection_note += (
+			" Centered two-edge placement retained: no same-size review option "
+			+ "has sufficiently stronger observed perpendicular red evidence."
+		)
+		return
+	
+	# Both the import preview and Review Bounds must honor this same decision.
+	# The inference remains an available, editable alternative.
+	for index in range(result.square_fit_review_candidates.size()):
+		var candidate: Dictionary = result.square_fit_review_candidates[index]
+		candidate["selected"] = index == best_index
+		result.square_fit_review_candidates[index] = candidate
+	inference["review_prefers_measured_offset"] = true
+	result.two_edge_inference = inference
+	var selected: Dictionary = result.square_fit_review_candidates[best_index]
+	result.square_fit_selection_note += (
+		" Measured perpendicular red evidence prefers same-size review geometry "
+		+ "%dx%d at (%d,%d), red %.3f versus centered %.3f; remains provisional."
+	) % [count, count, int(selected["left"]), int(selected["top"]), best_red, inferred_red]
+
+
+## Measures the strongest visible red boundary on the two-edge missing axis.
+## [param candidate] supplies the offset and size; [param orientation] indicates
+## which axis was determined from observed opposite edges. [param weights] holds
+## classified red segments; [param columns] and [param rows] bound measured lines.
+## Returns -1 if no perpendicular boundary line is visible.
+static func _missing_axis_red_support(
+	candidate: Dictionary, orientation: String, weights: Dictionary,
+	columns: int, rows: int
+) -> float:
+	var left: int = int(candidate["left"])
+	var top: int = int(candidate["top"])
+	var right: int = left + int(candidate["cell_count"])
+	var bottom: int = top + int(candidate["cell_count"])
+	if orientation == "left_right":
+		var horizontal_red: PackedFloat32Array = weights["horizontal_red"]
+		var top_red: float = _side_average(
+			horizontal_red, top, left, right, columns - 1, rows, columns - 1, false
+		)
+		var bottom_red: float = _side_average(
+			horizontal_red, bottom, left, right, columns - 1, rows, columns - 1, false
+		)
+		return maxf(top_red, bottom_red)
+	if orientation == "top_bottom":
+		var vertical_red: PackedFloat32Array = weights["vertical_red"]
+		var left_red: float = _side_average(
+			vertical_red, left, top, bottom, columns, columns, rows - 1, true
+		)
+		var right_red: float = _side_average(
+			vertical_red, right, top, bottom, columns, columns, rows - 1, true
+		)
+		return maxf(left_red, right_red)
+	return -1.0
 
 
 ## Builds confidence-weighted warm and red segment arrays from [param result].

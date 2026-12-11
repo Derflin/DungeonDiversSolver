@@ -138,7 +138,10 @@ func get_preferred_bounds_proposal() -> Dictionary:
 		if not inferred_three.is_empty():
 			return inferred_three
 	var two_edge: Dictionary = two_edge_inference
-	if bool(two_edge.get("available", false)):
+	# The observed opposite sides establish size, but a centered offset may be
+	# replaced by a separately supported review candidate without confirmation.
+	if bool(two_edge.get("available", false)) \
+			and not bool(two_edge.get("review_prefers_measured_offset", false)):
 		var inferred_two: Dictionary = _make_bounds_review_proposal(
 			two_edge, "two_edge_inference", true
 		)

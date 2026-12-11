@@ -184,7 +184,10 @@ func _add_inferred_review_candidates() -> void:
 	var two_edge: Dictionary = _result.two_edge_inference
 	if bool(two_edge.get("available", false)):
 		var two_edge_index: int = _append_inferred_candidate(two_edge, "two_edge_inference")
-		if _preferred_inferred_index < 0:
+		# Keep the inferred placement available, but don't give an unsupported
+		# centered offset precedence over a measured, same-size review option.
+		if _preferred_inferred_index < 0 \
+				and not bool(two_edge.get("review_prefers_measured_offset", false)):
 			_preferred_inferred_index = two_edge_index
 
 

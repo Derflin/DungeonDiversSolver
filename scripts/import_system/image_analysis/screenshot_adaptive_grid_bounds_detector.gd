@@ -54,10 +54,14 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 		result.adaptive_color_note = "Adaptive color sampling is unavailable."
 		return true
 	
-	# Preserve all primary proposals and their confirmation/review decisions.
-	if result.has_playable_bounds or not result.get_preferred_bounds_proposal().is_empty():
-		result.adaptive_color_note = "Primary bounds evidence already provides a usable proposal."
+	# Confirmed squares do not need independent recovery proposals.
+	if result.has_playable_bounds:
+		result.adaptive_color_note = "Primary playable bounds are already confirmed."
 		return true
+	
+	# Remember whether the primary analysis already offered a user-reviewable draft.
+	# An unconfirmed proposal must not suppress a second, independent comparison.
+	var has_primary_proposal: bool = not result.get_preferred_bounds_proposal().is_empty()
 	
 	var observations: Array[Dictionary] = await _collect_observations(sample, result)
 	if _cancel_requested:
@@ -92,11 +96,22 @@ func analyze(sample: Image, result: ScreenshotGridResult) -> bool:
 		var separation: float = 1.0
 		if candidates.size() > 1:
 			separation = float(best["score"]) - float(candidates[1]["score"])
+		# Add independently scored alternatives without changing the existing draft.
+		# Near ties are suitable for manual review, not automatic promotion.
+		if has_primary_proposal:
+			for alternative in result.adaptive_color_candidates:
+				_append_review_alternative(result, alternative)
+			result.adaptive_color_note = (
+				"Compared %d independently scored color squares with the unconfirmed primary proposal; "
+				+ "the primary selection is unchanged."
+			) % result.adaptive_color_candidates.size()
+			return true
+		
 		if separation < MIN_UNIQUE_SCORE_MARGIN:
 			result.adaptive_color_note = "Several similarly supported color squares require manual calibration."
 			return true
 		
-		# Create only a provisional proposal; never bypass the primary confirmation rules.
+		# Only the no-primary-proposal route may create the original adaptive draft.
 		_store_review_candidate(result, best)
 		result.adaptive_color_note = "Proposed %dx%d cells at grid (%d,%d) from %d color groups; review required." % [
 			int(best["cell_count"]), int(best["cell_count"]),
@@ -539,6 +554,41 @@ func _measure_boundary_pairs(
 		if int(inside["group"]) == interior_group and int(outside["group"]) != interior_group:
 			matches += 1
 	return {"pairs": pairs, "matches": matches}
+
+
+## Adds an independently scored color square to the existing manual-review choices.
+## The [param result] keeps the primary selection and its rejection reason unchanged.
+## The [param candidate] contains a grid-aligned square with four-sided color evidence.
+## Duplicate geometry contributes another source label rather than a second UI choice.
+func _append_review_alternative(result: ScreenshotGridResult, candidate: Dictionary) -> void:
+	var left: int = int(candidate["left"])
+	var top: int = int(candidate["top"])
+	var count: int = int(candidate["cell_count"])
+	var geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(result, left, top, count)
+	if not bool(geometry.get("valid", false)) or bool(geometry.get("provisional", false)):
+		return
+	
+	# Merge independent support with a prior choice without changing its selection.
+	for index in range(result.square_fit_review_candidates.size()):
+		var existing: Dictionary = result.square_fit_review_candidates[index]
+		if int(existing["left"]) != left or int(existing["top"]) != top \
+				or int(existing["cell_count"]) != count:
+			continue
+		var sources: PackedStringArray = existing.get("sources", PackedStringArray())
+		if not sources.has("adaptive_color"):
+			sources.append("adaptive_color")
+		existing["sources"] = sources
+		result.square_fit_review_candidates[index] = existing
+		return
+	
+	# New color evidence is reviewable but cannot confirm or replace primary bounds.
+	result.square_fit_review_candidates.append({
+		"left": left, "top": top, "cell_count": count,
+		"raw_score": float(candidate["score"]),
+		"sources": PackedStringArray(["adaptive_color"]),
+		"selected": false, "provisional": true,
+	})
+	result.square_fit_review_required = true
 
 
 ## Stores a reviewable square while preserving the original bounds-analysis outcome.

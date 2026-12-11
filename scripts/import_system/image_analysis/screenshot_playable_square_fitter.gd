@@ -49,6 +49,20 @@ const APPLY_WARM_COLOR_QUALITY: bool = true
 # independent transition support can change ranking but not these numeric gates.
 const MIN_SQUARE_SIZE_CELLS: int = 5
 const PROCESS_CANDIDATE_BATCH: int = 80
+
+# Offer a small set of evidence-scored nearby sizes only when confirmation fails.
+# These choices are never used to change the automatic square selection.
+const ENABLE_NEARBY_BOUNDS_REVIEW_CANDIDATES: bool = true
+const NEARBY_REVIEW_MAX_SIZE_DELTA: int = 2
+const NEARBY_REVIEW_MAX_ORIGIN_DELTA: int = 1
+const NEARBY_REVIEW_MAX_SCORE_DEFICIT: float = 0.30
+
+# Permit one additional logical cell beyond a measured grid limit, but only
+# as an explicitly provisional option in Review Bounds.
+const ENABLE_CLIPPED_BOUNDS_REVIEW_CANDIDATES: bool = true
+const CLIPPED_REVIEW_MAX_EXTENSION_CELLS: int = 1
+const CLIPPED_REVIEW_MIN_VISIBLE_FRACTION: float = 0.90
+
 const MIN_CANDIDATE_INTERIOR_WARM_COVERAGE: float = 0.12
 const MIN_CANDIDATE_CAPTURED_WARM_RATIO: float = 0.50
 const MIN_CANDIDATE_SCORE: float = 0.28
@@ -292,6 +306,16 @@ func analyze(result: ScreenshotGridResult) -> bool:
 	if not rejection_reason.is_empty():
 		result.square_fit_confirmation_note = rejection_reason
 		_set_unresolved(result, rejection_reason)
+		# Only after final rejection, score nearby sizes and offsets for manual review.
+		if ENABLE_NEARBY_BOUNDS_REVIEW_CANDIDATES:
+			_append_nearby_review_candidates(
+				result, evidence_grids, column_count, row_count, best
+			)
+		
+		# An offscreen final boundary cannot be sampled by the exhaustive fitter.
+		# Expose a narrowly extrapolated square for manual inspection instead.
+		if ENABLE_CLIPPED_BOUNDS_REVIEW_CANDIDATES:
+			_append_clipped_review_candidates(result, column_count, row_count)
 		return true
 	result.square_fit_confirmation_note = (
 		"Confirmed from matching image and transition evidence."
@@ -1066,6 +1090,133 @@ func _get_rejection_reason(
 
 
 #region Result Reporting
+
+## Scores small changes in size and origin around an unconfirmed primary square.
+## The [param result] receives review-only alternatives, never confirmed bounds.
+## The [param weights] dictionary holds the existing red/warm grid measurements.
+## [param column_count] and [param row_count] are the measured grid-line counts.
+## The [param selected] dictionary identifies the primary square being compared.
+## Returns no result; only valid, supported alternative squares are appended.
+func _append_nearby_review_candidates(
+	result: ScreenshotGridResult, weights: Dictionary,
+	column_count: int, row_count: int, selected: Dictionary
+) -> void:
+	var selected_left: int = int(selected["left"])
+	var selected_top: int = int(selected["top"])
+	var selected_count: int = int(selected["cell_count"])
+	var selected_score: float = float(selected["score"])
+	var maximum_count: int = mini(column_count - 1, row_count - 1)
+	
+	# Keep at most one highest-scoring candidate per adjacent map size.
+	for size_delta in [1, 2, -1, -2]:
+		if absi(size_delta) > NEARBY_REVIEW_MAX_SIZE_DELTA:
+			continue
+		var count: int = selected_count + size_delta
+		if count < MIN_SQUARE_SIZE_CELLS or count > maximum_count:
+			continue
+		var best_alternative: Dictionary = {}
+		for offset_y in range(-NEARBY_REVIEW_MAX_ORIGIN_DELTA, NEARBY_REVIEW_MAX_ORIGIN_DELTA + 1):
+			for offset_x in range(-NEARBY_REVIEW_MAX_ORIGIN_DELTA, NEARBY_REVIEW_MAX_ORIGIN_DELTA + 1):
+				var left: int = selected_left + offset_x
+				var top: int = selected_top + offset_y
+				if left < 0 or top < 0 \
+						or left + count >= column_count or top + count >= row_count:
+					continue
+				var alternative: Dictionary = _evaluate_candidate(
+					weights, column_count, row_count, left, top, count
+				)
+				if alternative.is_empty():
+					continue
+				var score: float = float(alternative["score"])
+				if score < MIN_CANDIDATE_SCORE \
+						or selected_score - score > NEARBY_REVIEW_MAX_SCORE_DEFICIT:
+					continue
+				if best_alternative.is_empty() or score > float(best_alternative["score"]):
+					best_alternative = alternative
+		if best_alternative.is_empty():
+			continue
+		var geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(
+			result, int(best_alternative["left"]), int(best_alternative["top"]), count
+		)
+		if not bool(geometry.get("valid", false)):
+			continue
+		best_alternative["provisional"] = true
+		_append_review_candidate(result, best_alternative, "nearby_square_evidence", false)
+
+
+## Adds provisional offscreen-square review options to [param result] from
+## strongly supported, maximally visible measured-grid candidates.
+## A candidate reaching the last measured horizontal line can also generate a
+## one-row-lower origin, so the extrapolated size does not dictate top alignment.
+## [param column_count] and [param row_count] describe measured grid-line counts.
+## Neither extrapolated size nor inferred origin is automatically confirmed.
+func _append_clipped_review_candidates(
+	result: ScreenshotGridResult, column_count: int, row_count: int
+) -> void:
+	var maximum_visible_count: int = mini(column_count - 1, row_count - 1)
+	if maximum_visible_count < MIN_SQUARE_SIZE_CELLS:
+		return
+	
+	# Inspect a snapshot so newly appended alternatives are never extended again.
+	var anchors: Array[Dictionary] = result.square_fit_review_candidates.duplicate(true)
+	for anchor in anchors:
+		var anchor_count: int = int(anchor.get("cell_count", 0))
+		if anchor_count != maximum_visible_count:
+			continue
+		if float(anchor.get("raw_score", 0.0)) < MIN_CANDIDATE_SCORE:
+			continue
+		
+		var left: int = int(anchor["left"])
+		var top: int = int(anchor["top"])
+		var reaches_trailing_limit: bool = (
+			left + anchor_count == column_count - 1
+			or top + anchor_count == row_count - 1
+		)
+		if not reaches_trailing_limit:
+			continue
+		
+		# The original square has been evaluated using measured grid evidence.
+		# Extended and shifted options must use grid geometry extrapolation only.
+		for extra_cells in range(1, CLIPPED_REVIEW_MAX_EXTENSION_CELLS + 1):
+			var count: int = anchor_count + extra_cells
+			var review_tops: Array[int] = [top]
+			
+			# A clipped lower boundary does not independently establish the map's
+			# upper alignment. Offer a one-cell-lower draft only in that case.
+			if top + anchor_count == row_count - 1:
+				review_tops.append(top + 1)
+			
+			for review_top in review_tops:
+				var geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(
+					result, left, review_top, count
+				)
+				if not bool(geometry.get("valid", false)):
+					continue
+				if not bool(geometry.get("extends_beyond_measured_grid", false)):
+					continue
+				
+				# Keep a substantial independently measured intersection even after
+				# adjusting the origin; do not infer a mostly invisible square.
+				var visible_cells: Rect2i = geometry["visible_grid_cells"]
+				var visible_count: int = visible_cells.size.x * visible_cells.size.y
+				var visible_fraction: float = float(visible_count) / float(count * count)
+				if visible_fraction < CLIPPED_REVIEW_MIN_VISIBLE_FRACTION:
+					continue
+				
+				# Reuse the anchor's score for ordering only, not as new evidence.
+				# Review Bounds still requires explicit user confirmation.
+				var review_source: String = (
+					"clipped_grid_extension" if review_top == top
+					else "clipped_grid_shifted_extension"
+				)
+				_append_review_candidate(result, {
+					"left": left,
+					"top": review_top,
+					"cell_count": count,
+					"score": float(anchor["raw_score"]),
+					"provisional": true,
+				}, review_source, false)
+
 
 ## Records viable square alternatives without changing the selected or confirmed bounds.
 func _update_review_metadata(result: ScreenshotGridResult) -> void:

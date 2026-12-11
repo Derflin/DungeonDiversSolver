@@ -261,9 +261,9 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	if not fitting_completed or _cancel_requested:
 		return null
 	
-	# Recover a reviewable square only when primary image evidence yields no proposal.
-	if ENABLE_ADAPTIVE_COLOR_BOUNDS and not result.has_playable_bounds \
-			and result.get_preferred_bounds_proposal().is_empty():
+	# Compare independent grid-color evidence whenever the primary bounds are unconfirmed.
+	# A tentative primary square remains selected; adaptive results are review-only.
+	if ENABLE_ADAPTIVE_COLOR_BOUNDS and not result.has_playable_bounds:
 		var adaptive_completed: bool = await _adaptive_bounds_detector.analyze(sample, result)
 		if not adaptive_completed or _cancel_requested:
 			return null

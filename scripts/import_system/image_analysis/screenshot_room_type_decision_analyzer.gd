@@ -46,6 +46,13 @@ const ENTRANCE_BARRICADE_MIN_MARGIN: float = 0.20
 const ENTRANCE_BARRICADE_MIN_SILHOUETTE: float = 0.84
 const ENTRANCE_BARRICADE_MIN_LUMINANCE: float = 0.92
 
+# A distinct runner-up gap can corroborate an Entrance when barricade interference
+# weakens its luminance-pattern score but leaves the icon silhouette recognizable.
+const ENTRANCE_BARRICADE_CORROBORATED_MIN_SCORE: float = 0.88
+const ENTRANCE_BARRICADE_CORROBORATED_MIN_MARGIN: float = 0.23
+const ENTRANCE_BARRICADE_CORROBORATED_MIN_SILHOUETTE: float = 0.88
+const ENTRANCE_BARRICADE_CORROBORATED_MIN_LUMINANCE: float = 0.89
+
 # Permit strong special-icon evidence when secret-glyph evidence is only ambiguous.
 const SPECIAL_GLYPH_OVERRIDE_MIN_SCORE: float = 0.85
 const SPECIAL_GLYPH_OVERRIDE_MIN_MARGIN: float = 0.25
@@ -250,12 +257,21 @@ static func classify_cell(
 		# Require an independently strong icon shape and luminance pattern before
 		# accepting an Entrance inside a barricaded room.
 		var has_barricade: bool = (restriction & ScreenshotRoomTypeGrid.SecretRestriction.BARRICADE) != 0
+		# Keep the existing high-confidence route unchanged for barricaded Entrance icons.
 		var supported_barricaded_entrance: bool = special_score >= ENTRANCE_BARRICADE_MIN_SCORE \
 				and special_margin >= ENTRANCE_BARRICADE_MIN_MARGIN \
 				and special_silhouette >= ENTRANCE_BARRICADE_MIN_SILHOUETTE \
 				and special_luminance >= ENTRANCE_BARRICADE_MIN_LUMINANCE
+
+		# Recover a distinct Entrance candidate only when both the icon shape and
+		# luminance pattern remain supported despite slightly weaker pixel matching.
+		var corroborated_barricaded_entrance: bool = special_score >= ENTRANCE_BARRICADE_CORROBORATED_MIN_SCORE \
+				and special_margin >= ENTRANCE_BARRICADE_CORROBORATED_MIN_MARGIN \
+				and special_silhouette >= ENTRANCE_BARRICADE_CORROBORATED_MIN_SILHOUETTE \
+				and special_luminance >= ENTRANCE_BARRICADE_CORROBORATED_MIN_LUMINANCE
 		if special_kind == RoomSpecialType.Kind.ENTRANCE and has_barricade \
-				and not supported_barricaded_entrance:
+				and not supported_barricaded_entrance \
+				and not corroborated_barricaded_entrance:
 			return _uncertain("A barricaded cell can imitate the Entrance icon pattern.", "BARRICADED_ENTRANCE_AMBIGUITY")
 		
 		# Explain when the icon match resolves an ambiguous shared-glyph observation.
@@ -265,8 +281,12 @@ static func classify_cell(
 			special_reason = "A clear special icon outweighs an ambiguous glyph without a secret background."
 			special_rule = "STRONG_SPECIAL_AMBIGUOUS_GLYPH"
 		elif special_kind == RoomSpecialType.Kind.ENTRANCE and has_barricade:
-			special_reason = "The Entrance reference has a clear silhouette and luminance pattern despite barricades."
-			special_rule = "BARRICADED_ENTRANCE_STRONG_ICON"
+			if supported_barricaded_entrance:
+				special_reason = "The Entrance reference has a clear silhouette and luminance pattern despite barricades."
+				special_rule = "BARRICADED_ENTRANCE_STRONG_ICON"
+			else:
+				special_reason = "A distinct Entrance candidate has corroborating silhouette and luminance evidence despite barricades."
+				special_rule = "BARRICADED_ENTRANCE_CORROBORATED_ICON"
 		elif not standard_special_match and luminance_supported_special:
 			special_reason = "A distinct icon luminance pattern supports the special-room identity."
 			special_rule = "LUMINANCE_SUPPORTED_SPECIAL"

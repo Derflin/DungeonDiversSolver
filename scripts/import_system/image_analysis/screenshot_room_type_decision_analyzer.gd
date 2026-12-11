@@ -68,6 +68,14 @@ const ERROR_MIN_FRAGMENT_FRAME_SCORE: float = 0.80
 const ERROR_MIN_ICON_SCORE: float = 0.80
 const ERROR_MIN_BACKGROUND_FRAME_SCORE: float = 0.75
 
+# Permit partial icon matches only when the independent Error background
+# palette and known-frame geometry strongly corroborate the same identity.
+const ERROR_CORROBORATED_MIN_BACKGROUND_COVERAGE: float = 0.75
+const ERROR_CORROBORATED_MIN_BACKGROUND_FRAME_SCORE: float = 0.80
+const ERROR_CORROBORATED_MIN_ICON_SCORE: float = 0.65
+const ERROR_CORROBORATED_MIN_ICON_WHITE_SCORE: float = 0.60
+const ERROR_CORROBORATED_MIN_ICON_DARK_SCORE: float = 0.70
+
 
 #region Classification
 
@@ -353,17 +361,34 @@ static func _classify_error_candidate(
 	var shared_glyph_supported: bool = glyph == "LIKELY" \
 			and float(evidence.get("secret_glyph_score", 0.0)) >= 0.70 \
 			and background_frame_score >= ERROR_MIN_BACKGROUND_FRAME_SCORE
-	if not animated_icon_supported and not shared_glyph_supported:
+	
+	# Recover plausible but unreferenced animated-icon appearances only when
+	# the Error-specific background independently supports the same identity.
+	# Require both bright and dark icon components to prevent a color-only match.
+	var corroborated_partial_icon_supported: bool = icon_state == "POSSIBLE" \
+			and background_state == "LIKELY_COLOR" \
+			and background_coverage >= ERROR_CORROBORATED_MIN_BACKGROUND_COVERAGE \
+			and background_frame_score >= ERROR_CORROBORATED_MIN_BACKGROUND_FRAME_SCORE \
+			and icon_score >= ERROR_CORROBORATED_MIN_ICON_SCORE \
+			and float(evidence.get("error_icon_white_score", 0.0)) >= ERROR_CORROBORATED_MIN_ICON_WHITE_SCORE \
+			and float(evidence.get("error_icon_dark_score", 0.0)) >= ERROR_CORROBORATED_MIN_ICON_DARK_SCORE
+	if not animated_icon_supported and not shared_glyph_supported \
+			and not corroborated_partial_icon_supported:
 		return {}
 	
-	# Distinguish the acceptance path in diagnostics without asserting a frame identity.
+	# Distinguish exact icon, corroborated glyph, and partial-icon acceptance
+	# without claiming that the current screenshot matches a known animation frame.
 	var score: float = minf(background_coverage, icon_score)
 	var reason: String = "The Error background palette and an independently matching animated icon support Error Room."
 	var rule: String = "ANIMATED_ERROR_ICON_MATCH"
-	if not animated_icon_supported:
+	if not animated_icon_supported and shared_glyph_supported:
 		score = minf(background_coverage, background_frame_score)
 		reason = "The Error background palette, known-frame shape and shared secret glyph support Error Room."
 		rule = "ERROR_BACKGROUND_GLYPH_MATCH"
+	elif not animated_icon_supported and corroborated_partial_icon_supported:
+		score = minf(icon_score, minf(background_coverage, background_frame_score))
+		reason = "Strong Error background color and frame shape corroborate a partial animated-icon foreground match."
+		rule = "CORROBORATED_ERROR_PARTIAL_ICON"
 	return _decision(
 		ScreenshotRoomTypeResult.State.SECRET,
 		RoomSpecialType.Kind.NONE, RoomSecretType.Kind.ERROR_ROOM, score,

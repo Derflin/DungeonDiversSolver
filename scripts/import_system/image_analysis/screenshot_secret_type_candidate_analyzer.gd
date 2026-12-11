@@ -139,6 +139,17 @@ static func rank_cell(
 	var best: float = float(candidates[0]["score"])
 	var runner_up: float = float(candidates[1]["score"]) if candidates.size() > 1 else 0.0
 	
+	# Record additional red-foreground evidence only for fully supported glyph artwork.
+	# This comparison never modifies the original resource ranking or its scores.
+	var red_pair_evidence: Dictionary = {}
+	if pattern_supported and glyph_supported:
+		var devil_reference: RoomSecretType = catalog.get_type(RoomSecretType.Kind.DEVIL_ROOM)
+		var red_reference: RoomSecretType = catalog.get_type(RoomSecretType.Kind.RED_ROOM)
+		if devil_reference != null and red_reference != null:
+			red_pair_evidence = ScreenshotSecretAccentAnalyzer.measure_red_pair_contrast(
+				source, cell.source_rect_px, devil_reference, red_reference
+			)
+	
 	# Distinguish reliable layered-artwork ranking from a glyph-only fallback.
 	var state: String = "GLYPH_ONLY" if glyph_only else "RANKED"
 	var reason: String = "Static reference ranking with targeted red-icon accent evidence; no room identity assigned."
@@ -153,6 +164,7 @@ static func rank_cell(
 		"secret_candidate_top": candidates.slice(0, mini(TOP_CANDIDATES, candidates.size())),
 		"secret_candidate_all": candidates.duplicate(true),
 		"secret_candidate_reason": reason,
+		"secret_red_pair_evidence": red_pair_evidence,
 	}
 
 

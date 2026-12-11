@@ -13,6 +13,17 @@ const SPECIAL_MIN_MARGIN: float = 0.07
 const DEVIL_RED_MIN_ACCENT_DELTA: float = 0.07
 const DEVIL_RED_MIN_OVERALL_MARGIN: float = 0.01
 
+# Strong layered artwork and a stable glyph can justify a narrow candidate margin.
+const SECRET_STRONG_MIN_SCORE: float = 0.87
+const SECRET_STRONG_MIN_MARGIN: float = 0.025
+const SECRET_STRONG_MIN_PATTERN_SCORE: float = 0.82
+const SECRET_STRONG_MIN_GLYPH_SCORE: float = 0.95
+
+# Independent red-foreground contrast may resolve a near-tied Devil/Red ranking.
+const DEVIL_RED_PAIR_MIN_SCORE: float = 0.72
+const DEVIL_RED_PAIR_MAX_SCORE_GAP: float = 0.02
+const DEVIL_RED_PAIR_MIN_CONTRAST_MARGIN: float = 0.04
+
 # Strong reference luminance can support a slightly weaker overall special score.
 const SPECIAL_PATTERN_MIN_SCORE: float = 0.74
 const SPECIAL_PATTERN_MIN_MARGIN: float = 0.09
@@ -106,24 +117,57 @@ static func classify_cell(
 						and devil_accent - red_accent >= DEVIL_RED_MIN_ACCENT_DELTA \
 						and secret_margin >= DEVIL_RED_MIN_OVERALL_MARGIN
 		
-		# Require the ordinary ranking margin or corroborating type-specific accents.
-		if secret_score >= SECRET_MIN_SCORE \
-				and (secret_margin >= SECRET_MIN_MARGIN or devil_accent_supported) \
+		# Keep the ordinary acceptance rule for sufficiently separated static matches.
+		var standard_secret_match: bool = secret_score >= SECRET_MIN_SCORE \
+				and (secret_margin >= SECRET_MIN_MARGIN or devil_accent_supported)
+		
+		# Independently convincing glyph and layered-artwork evidence can support
+		# a narrowly separated high-scoring candidate without weakening all margins.
+		var strong_secret_match: bool = pattern == "LIKELY" \
+				and secret_score >= SECRET_STRONG_MIN_SCORE \
+				and secret_margin >= SECRET_STRONG_MIN_MARGIN \
+				and float(evidence.get("secret_signature_score", 0.0)) >= SECRET_STRONG_MIN_PATTERN_SCORE \
+				and float(evidence.get("secret_glyph_score", 0.0)) >= SECRET_STRONG_MIN_GLYPH_SCORE
+		if (standard_secret_match or strong_secret_match) \
 				and RoomSecretType.Kind.values().has(secret_kind) \
 				and secret_kind != RoomSecretType.Kind.NONE:
-			# Distinguish accent-supported decisions from normal static matching.
 			var secret_reason: String = "A shared secret glyph and layered artwork support a distinct static type."
 			var secret_rule: String = "STATIC_SECRET_MATCH"
 			if devil_accent_supported and secret_margin < SECRET_MIN_MARGIN:
 				secret_reason = "The Devil icon's foreground accents distinguish it from the Red reference."
 				secret_rule = "DEVIL_RED_ACCENT_MATCH"
-			
-			# Store the accepted secret type without modifying structural observations.
+			elif strong_secret_match and not standard_secret_match:
+				secret_reason = "Strong independent glyph and layered artwork support the leading secret type."
+				secret_rule = "STRONG_SECRET_MATCH"
 			return _decision(
 				ScreenshotRoomTypeResult.State.SECRET,
 				RoomSpecialType.Kind.NONE, secret_kind, secret_score,
 				secret_reason, secret_rule
 			)
+		
+		# A close Red/Devil ranking may be resolved by independently observed
+		# bright icon detail, but must never override an already accepted Red match.
+		if secret_kind == RoomSecretType.Kind.RED_ROOM and secret_candidates.size() >= 2:
+			var devil_score: float = -1.0
+			for candidate in secret_candidates:
+				if int(candidate.get("kind", -1)) == RoomSecretType.Kind.DEVIL_ROOM \
+						and str(candidate.get("comparison_mode", "")) == "STATIC":
+					devil_score = float(candidate.get("score", 0.0))
+					break
+			var red_pair_evidence: Dictionary = evidence.get("secret_red_pair_evidence", {})
+			var contrast_margin: float = float(red_pair_evidence.get("contrast_margin", -1.0))
+			var devil_contrast_supported: bool = devil_score >= DEVIL_RED_PAIR_MIN_SCORE \
+					and secret_score - devil_score <= DEVIL_RED_PAIR_MAX_SCORE_GAP \
+					and contrast_margin >= DEVIL_RED_PAIR_MIN_CONTRAST_MARGIN \
+					and not red_pair_evidence.is_empty()
+			if devil_contrast_supported:
+				return _decision(
+					ScreenshotRoomTypeResult.State.SECRET,
+					RoomSpecialType.Kind.NONE, RoomSecretType.Kind.DEVIL_ROOM,
+					devil_score,
+					"Distinctive bright foreground detail supports Devil over a close Red reference.",
+					"DEVIL_RED_PAIR_CONTRAST_MATCH"
+				)
 		return _uncertain("Secret candidates do not separate sufficiently to identify a type.", "SECRET_CANDIDATES_AMBIGUOUS")
 	
 	# A distinct special icon can outweigh ambiguous glyph evidence only when the

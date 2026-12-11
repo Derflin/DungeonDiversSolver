@@ -271,6 +271,10 @@ func analyze(image: Image) -> ScreenshotGridResult:
 		if EXPORT_ADAPTIVE_COLOR_DIAGNOSTICS and OS.is_debug_build() and not OS.has_feature("web"):
 			ScreenshotAdaptiveBoundsDiagnosticExporter.export_report(result)
 	
+	# Rank provisional review choices after exhaustive, nearby, clipped, and adaptive
+	# candidates have all been collected. Ranking never confirms playable bounds.
+	ScreenshotBoundsReviewCandidateRanker.rank_unconfirmed_candidates(result)
+	
 	# Format the collected evidence without affecting detection or selection.
 	result.status_message += ScreenshotGridDiagnosticFormatter.format_final_diagnostics(
 		result,

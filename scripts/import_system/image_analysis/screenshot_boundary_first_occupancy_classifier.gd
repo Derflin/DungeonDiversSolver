@@ -54,6 +54,16 @@ const CHECKED_SURROUNDED_MIN_DISPERSION: float = 95.0
 const CHECKED_SURROUNDED_MIN_SPREAD: float = 95.0
 const CHECKED_SURROUNDED_MAX_BACKGROUND_MATCH: float = 0.75
 
+# A framed interior among several checked cells can retain visible texture
+# even when the checked artwork hides dividers and one edge is misleading.
+const CHECKED_FRAMED_MIN_NEIGHBORS: int = 3
+const CHECKED_FRAMED_MAX_EMPTY_EDGES: int = 1
+const CHECKED_FRAMED_MIN_BORDER_SCORE: float = 0.55
+const CHECKED_FRAMED_MIN_COLOR_DISTANCE: float = 8.0
+const CHECKED_FRAMED_MAX_BACKGROUND_MATCH: float = 0.60
+const CHECKED_FRAMED_MIN_TEXTURE_GRADIENT: float = 40.0
+const CHECKED_FRAMED_MIN_TEXTURE_DISPERSION: float = 25.0
+
 # A distinctive, framed interior can support occupancy when neighboring
 # shadows or textured floors leave the ordinary edge evidence incomplete.
 const DISTINCT_ROOM_MIN_BORDER_SCORE: float = 0.50
@@ -289,6 +299,17 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 				and dist >= DISTINCT_ROOM_TEXTURE_MIN_COLOR_DISTANCE \
 				and dispersion >= DISTINCT_ROOM_TEXTURE_MIN_DISPERSION \
 				and match_fraction <= DISTINCT_ROOM_TEXTURE_MAX_BACKGROUND_MATCH
+		# A highly distinctive interior and independent rim can outweigh one
+		# conflicting directional edge without weakening general edge rules.
+		var distinct_color_with_single_edge_conflict: bool = color_distinct \
+			and empty_edges == 1 \
+			and border_score >= DISTINCT_ROOM_COLOR_MIN_BORDER_SCORE \
+			and match_fraction <= DISTINCT_ROOM_COLOR_MAX_BACKGROUND_MATCH
+		if distinct_color_with_single_edge_conflict:
+			return _propose(
+				ScreenshotCellObservation.Occupancy.ROOM, 0.72,
+				"distinct_color_and_rim_with_single_edge_conflict"
+			)
 		if color_with_divider or textured_with_rim:
 			return _propose(
 				ScreenshotCellObservation.Occupancy.ROOM, 0.72,
@@ -330,6 +351,22 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 				ScreenshotCellObservation.Occupancy.ROOM, 0.72,
 				"textured_interior_and_divider_among_verified_checked_neighbors"
 			)
+	
+	# Checked neighbors can conceal dividers around a framed interior. Require
+	# independent border and texture evidence rather than checked adjacency alone.
+	if current == ScreenshotCellObservation.Occupancy.UNCERTAIN \
+			and reliable and suspect_stripe < 0.50 \
+			and checked_neighbors >= CHECKED_FRAMED_MIN_NEIGHBORS \
+			and empty_edges <= CHECKED_FRAMED_MAX_EMPTY_EDGES \
+			and border_score >= CHECKED_FRAMED_MIN_BORDER_SCORE \
+			and dist >= CHECKED_FRAMED_MIN_COLOR_DISTANCE \
+			and match_fraction <= CHECKED_FRAMED_MAX_BACKGROUND_MATCH \
+			and gradient >= CHECKED_FRAMED_MIN_TEXTURE_GRADIENT \
+			and dispersion >= CHECKED_FRAMED_MIN_TEXTURE_DISPERSION:
+		return _propose(
+			ScreenshotCellObservation.Occupancy.ROOM, 0.72,
+			"framed_textured_interior_among_checked_neighbors"
+		)
 	
 	if (strong_structural and supported_foreground) or geometry_with_moderate_interior:
 		if empty_edges >= 2 and room_edges == 0:

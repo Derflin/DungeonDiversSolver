@@ -34,6 +34,12 @@ const SPECIAL_STRONG_MIN_SCORE: float = 0.90
 const SPECIAL_STRONG_MIN_MARGIN: float = 0.06
 const SPECIAL_STRONG_MIN_SILHOUETTE: float = 0.90
 
+# Combined icon luminance and silhouette evidence can support a weaker overall match.
+const SPECIAL_CORROBORATED_MIN_SCORE: float = 0.70
+const SPECIAL_CORROBORATED_MIN_MARGIN: float = 0.06
+const SPECIAL_CORROBORATED_MIN_LUMINANCE: float = 0.89
+const SPECIAL_CORROBORATED_MIN_SILHOUETTE: float = 0.60
+
 # Barricaded Entrance images require multiple strong independent icon measurements.
 const ENTRANCE_BARRICADE_MIN_SCORE: float = 0.86
 const ENTRANCE_BARRICADE_MIN_MARGIN: float = 0.20
@@ -223,9 +229,22 @@ static func classify_cell(
 			and special_score >= SPECIAL_STRONG_MIN_SCORE \
 			and special_margin >= SPECIAL_STRONG_MIN_MARGIN \
 			and special_silhouette >= SPECIAL_STRONG_MIN_SILHOUETTE
+
+	# Accept additional special-room matches when independent icon measurements
+	# agree but the existing acceptance routes are not sufficiently supported.
+	var corroborated_special: bool = special_kind != RoomSpecialType.Kind.ENTRANCE \
+			and not standard_special_match \
+			and not luminance_supported_special \
+			and not strong_silhouette_special \
+			and special_score >= SPECIAL_CORROBORATED_MIN_SCORE \
+			and special_margin >= SPECIAL_CORROBORATED_MIN_MARGIN \
+			and special_luminance >= SPECIAL_CORROBORATED_MIN_LUMINANCE \
+			and special_silhouette >= SPECIAL_CORROBORATED_MIN_SILHOUETTE
 	
-	# A candidate must satisfy a visual route and identify a valid special catalog kind.
-	if (standard_special_match or luminance_supported_special or strong_silhouette_special) \
+	# A candidate must satisfy a visual acceptance route and identify a valid
+	# special-room catalog kind before its classification can be confirmed.
+	if (standard_special_match or luminance_supported_special \
+			or strong_silhouette_special or corroborated_special) \
 			and RoomSpecialType.Kind.values().has(special_kind) \
 			and special_kind != RoomSpecialType.Kind.NONE:
 		# Require an independently strong icon shape and luminance pattern before
@@ -254,6 +273,9 @@ static func classify_cell(
 		elif not standard_special_match and strong_silhouette_special:
 			special_reason = "Strong icon shape and overall similarity resolve a small candidate margin."
 			special_rule = "STRONG_SILHOUETTE_SPECIAL"
+		elif corroborated_special:
+			special_reason = "Combined icon luminance, silhouette, and candidate separation support the special-room identity."
+			special_rule = "CORROBORATED_SPECIAL_MATCH"
 		
 		# Store the accepted catalog kind with its diagnostic decision rule.
 		return _decision(

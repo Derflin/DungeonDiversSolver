@@ -166,7 +166,8 @@ func _measure_point(
 ) -> Dictionary:
 	var center_x: int = roundi(point.x)
 	var center_y: int = roundi(point.y)
-	if center_x <= flank_distance + 2 or center_y <= flank_distance + 2:
+	# Include the nearest border-safe line while preserving the full flank comparison.
+	if center_x < flank_distance + 2 or center_y < flank_distance + 2:
 		return {}
 	if center_x >= size.x - flank_distance - 3 or center_y >= size.y - flank_distance - 3:
 		return {}

@@ -382,7 +382,9 @@ func _classify_line_sample(
 ) -> Vector4:
 	var center_x: int = roundi(point.x)
 	var center_y: int = roundi(point.y)
-	if center_x <= neighbor_distance + 2 or center_y <= neighbor_distance + 2:
+	# Permit the outermost sample whose ±1 ridge offsets and both flank
+	# measurements remain inside the image, without reading beyond its edge.
+	if center_x < neighbor_distance + 2 or center_y < neighbor_distance + 2:
 		return Vector4.ZERO
 	if center_x >= image_size.x - neighbor_distance - 3 or center_y >= image_size.y - neighbor_distance - 3:
 		return Vector4.ZERO
@@ -491,7 +493,8 @@ func _classify_faint_red_line_sample(
 ) -> Vector2:
 	var center_x: int = roundi(point.x)
 	var center_y: int = roundi(point.y)
-	if center_x <= neighbor_distance + 2 or center_y <= neighbor_distance + 2:
+	# Apply the same border-safe sampling range used by the primary classifier.
+	if center_x < neighbor_distance + 2 or center_y < neighbor_distance + 2:
 		return Vector2.ZERO
 	if center_x >= image_size.x - neighbor_distance - 3 or center_y >= image_size.y - neighbor_distance - 3:
 		return Vector2.ZERO

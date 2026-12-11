@@ -20,8 +20,10 @@ const MIN_PRESENT_RUN: int = 4
 const MIN_PRESENT_CONTRAST: float = 30.0
 const MIN_POSSIBLE_STATIONS: int = 6
 const MIN_POSSIBLE_CONTRAST: float = 15.0
-# Exact source-art strips can remain readable when interior icons obscure floor samples.
+# Strict palette strips can remain readable when room artwork obscures floor samples.
+# Small color deviations require continuous strip evidence and brighter interior references.
 const MAX_EXACT_PALETTE_DISTANCE: float = 0.5
+const MAX_NEAR_PALETTE_DISTANCE: float = 4.0
 const MIN_EXACT_REFERENCE_CONTRAST: float = 40.0
 const MIN_EXACT_BRIGHT_REFERENCE_STATIONS: int = 3
 const STANDARD_RGB: Vector3 = Vector3(48.0, 40.0, 38.0)
@@ -126,8 +128,13 @@ func _abort(cancelled: bool = true) -> bool:
 
 #region Directional Evidence
 
-## Classifies one interior room edge using a coherent color strip and room-relative contrast.
+## Classifies a confirmed room edge from coherent strip colors and interior contrast.
 ## Directional evidence remains independent of neighboring room-property decisions.
+## @param source: Screenshot image containing the pixels being measured.
+## @param cell: Occupied room observation holding the source-image cell bounds.
+## @param direction: Cardinal room side to sample for barricade evidence.
+## @param capture_diagnostics: Whether individual sampling stations are preserved.
+## @return: Detached state, confidence, and supporting evidence dictionary.
 static func evaluate_side(
 	source: Image, cell: ScreenshotCellObservation, direction: int,
 	capture_diagnostics: bool = false
@@ -313,10 +320,16 @@ static func evaluate_side(
 	# pixel-exact strip when several independent interior stations are brighter.
 	# Ordinary palette matches still require the normal floor-contrast checks.
 	if floor_luma < MIN_READABLE_FLOOR_LUMA:
+		# Count exact and near-reference color matches independently.
+		# The latter allows small source-image variations without changing
+		# the ordinary barricade color or contrast requirements.
 		var exact_palette_stations: int = 0
+		var near_palette_stations: int = 0
 		for distance in selected_distances:
 			if distance <= MAX_EXACT_PALETTE_DISTANCE:
 				exact_palette_stations += 1
+			if distance <= MAX_NEAR_PALETTE_DISTANCE:
+				near_palette_stations += 1
 		
 		var brighter_reference_stations: int = 0
 		for station_index in range(EDGE_FRACTIONS.size()):
@@ -329,6 +342,7 @@ static func evaluate_side(
 					break
 		
 		evidence["exact_palette_stations"] = exact_palette_stations
+		evidence["near_palette_stations"] = near_palette_stations
 		evidence["brighter_reference_stations"] = brighter_reference_stations
 		if matched_stations == EDGE_FRACTIONS.size() \
 				and longest_run == EDGE_FRACTIONS.size() \
@@ -339,7 +353,18 @@ static func evaluate_side(
 			evidence["reason"] = "exact_palette_strip_with_obscured_reference"
 			return _result(ScreenshotRoomPropertyResult.State.PRESENT, 1.0, evidence)
 		
-		# When the exact-strip exception is not supported, retain uncertainty.
+		# A fully coherent near-reference strip can also be confirmed when
+		# independent interior samples establish brighter room foreground.
+		if matched_stations == EDGE_FRACTIONS.size() \
+				and longest_run == EDGE_FRACTIONS.size() \
+				and near_palette_stations == EDGE_FRACTIONS.size() \
+				and int(profile_counts.get("standard_game_or_solver", 0)) == EDGE_FRACTIONS.size() \
+				and brighter_reference_stations >= MIN_EXACT_BRIGHT_REFERENCE_STATIONS \
+				and strip_luma <= MAX_BARRICADE_LUMA:
+			evidence["reason"] = "near_palette_strip_with_obscured_reference"
+			return _result(ScreenshotRoomPropertyResult.State.PRESENT, 1.0, evidence)
+		
+		# Without either complete-strip exception, retain uncertainty.
 		evidence["reason"] = "unreadable_room_interior"
 		return _result(ScreenshotRoomPropertyResult.State.UNCERTAIN, 0.0, evidence)
 	

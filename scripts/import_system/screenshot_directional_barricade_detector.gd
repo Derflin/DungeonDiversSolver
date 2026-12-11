@@ -128,13 +128,14 @@ func _abort(cancelled: bool = true) -> bool:
 
 #region Directional Evidence
 
-## Classifies a confirmed room edge from coherent strip colors and interior contrast.
-## Directional evidence remains independent of neighboring room-property decisions.
-## @param source: Screenshot image containing the pixels being measured.
-## @param cell: Occupied room observation holding the source-image cell bounds.
-## @param direction: Cardinal room side to sample for barricade evidence.
-## @param capture_diagnostics: Whether individual sampling stations are preserved.
-## @return: Detached state, confidence, and supporting evidence dictionary.
+## Classifies a confirmed room edge by comparing coherent barricade-colored strips
+## against the surrounding room interior in the screenshot [param source].
+## The occupied [param cell] provides the sampling bounds, while [param direction]
+## identifies which cardinal side is evaluated.
+## When [param capture_diagnostics] is enabled, individual sampling measurements
+## are preserved for diagnostic inspection.
+## Returns a detached dictionary containing the detected state, confidence,
+## and supporting evidence without modifying the room or its properties.
 static func evaluate_side(
 	source: Image, cell: ScreenshotCellObservation, direction: int,
 	capture_diagnostics: bool = false

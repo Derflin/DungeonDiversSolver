@@ -24,6 +24,9 @@ const MIN_POSSIBLE_CONTRAST: float = 15.0
 # Small color deviations require continuous strip evidence and brighter interior references.
 const MAX_EXACT_PALETTE_DISTANCE: float = 0.5
 const MAX_NEAR_PALETTE_DISTANCE: float = 4.0
+# Entrance-colored barricades may differ slightly without losing strip coherence.
+# This tolerance is used only when all stations match the Entrance palette.
+const MAX_NEAR_ENTRANCE_PALETTE_DISTANCE: float = 5.0
 const MIN_EXACT_REFERENCE_CONTRAST: float = 40.0
 const MIN_EXACT_BRIGHT_REFERENCE_STATIONS: int = 3
 const STANDARD_RGB: Vector3 = Vector3(48.0, 40.0, 38.0)
@@ -324,13 +327,18 @@ static func evaluate_side(
 		# Count exact and near-reference color matches independently.
 		# The latter allows small source-image variations without changing
 		# the ordinary barricade color or contrast requirements.
+		# Retain the original exact and standard near-palette counts, and
+		# independently track the slightly wider Entrance-art allowance.
 		var exact_palette_stations: int = 0
 		var near_palette_stations: int = 0
+		var near_entrance_palette_stations: int = 0
 		for distance in selected_distances:
 			if distance <= MAX_EXACT_PALETTE_DISTANCE:
 				exact_palette_stations += 1
 			if distance <= MAX_NEAR_PALETTE_DISTANCE:
 				near_palette_stations += 1
+			if distance <= MAX_NEAR_ENTRANCE_PALETTE_DISTANCE:
+				near_entrance_palette_stations += 1
 		
 		var brighter_reference_stations: int = 0
 		for station_index in range(EDGE_FRACTIONS.size()):
@@ -344,6 +352,7 @@ static func evaluate_side(
 		
 		evidence["exact_palette_stations"] = exact_palette_stations
 		evidence["near_palette_stations"] = near_palette_stations
+		evidence["near_entrance_palette_stations"] = near_entrance_palette_stations
 		evidence["brighter_reference_stations"] = brighter_reference_stations
 		if matched_stations == EDGE_FRACTIONS.size() \
 				and longest_run == EDGE_FRACTIONS.size() \
@@ -365,7 +374,19 @@ static func evaluate_side(
 			evidence["reason"] = "near_palette_strip_with_obscured_reference"
 			return _result(ScreenshotRoomPropertyResult.State.PRESENT, 1.0, evidence)
 		
-		# Without either complete-strip exception, retain uncertainty.
+		# Recover an uninterrupted Entrance-art barricade when its median
+		# interior reference is obscured, but several independent samples
+		# still establish a brighter surrounding room foreground.
+		if matched_stations == EDGE_FRACTIONS.size() \
+				and longest_run == EDGE_FRACTIONS.size() \
+				and near_entrance_palette_stations == EDGE_FRACTIONS.size() \
+				and int(profile_counts.get("entrance_game", 0)) == EDGE_FRACTIONS.size() \
+				and brighter_reference_stations >= MIN_EXACT_BRIGHT_REFERENCE_STATIONS \
+				and strip_luma <= MAX_BARRICADE_LUMA:
+			evidence["reason"] = "entrance_palette_strip_with_obscured_reference"
+			return _result(ScreenshotRoomPropertyResult.State.PRESENT, 1.0, evidence)
+		
+		# Without any complete-strip exception, retain uncertainty.
 		evidence["reason"] = "unreadable_room_interior"
 		return _result(ScreenshotRoomPropertyResult.State.UNCERTAIN, 0.0, evidence)
 	

@@ -22,6 +22,7 @@ static func format_final_diagnostics(
 	if not result.square_fit_confirmation_note.is_empty():
 		report += "\nSquare confirmation: " + result.square_fit_confirmation_note
 	report += "\n" + _format_square_review_summary(result)
+	report += "\n" + _format_adaptive_color_summary(result)
 	
 	if include_dim_red:
 		report += "\nTentative dim-red grid lines (diagnostic only): %d raw; %d coherent." % [
@@ -55,6 +56,21 @@ static func format_final_diagnostics(
 
 
 #region Diagnostic Summaries
+
+## Summarizes adaptive line-color grouping without interpreting its scores as probabilities.
+## [param result] contains the measurements and any review-only square proposal.
+static func _format_adaptive_color_summary(result: ScreenshotGridResult) -> String:
+	if result.adaptive_color_note.is_empty():
+		return "Adaptive bounds: not evaluated."
+	var groups := PackedStringArray()
+	for group in result.adaptive_color_groups:
+		var center: Vector2 = group["center"]
+		groups.append("#%d %d segments (G/R %.3f, B/R %.3f)" % [
+			int(group["group"]), int(group["segments"]), center.x, center.y,
+		])
+	var details: String = "; ".join(groups) if not groups.is_empty() else "none"
+	return "Adaptive bounds: %s Color groups: %s." % [result.adaptive_color_note, details]
+
 
 ## Summarizes the strongest transition on each side using zero-based visible-grid indices.
 static func _format_transition_summary(result: ScreenshotGridResult) -> String:

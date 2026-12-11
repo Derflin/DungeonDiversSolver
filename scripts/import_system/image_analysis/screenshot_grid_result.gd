@@ -107,6 +107,13 @@ var square_fit_review_candidates: Array[Dictionary] = []
 var square_fit_review_required: bool = false
 var square_fit_review_reason: String = ""
 
+# Adaptive grid-color observations remain independent of primary warm/red evidence.
+# Group and candidate scores describe color consistency, not calibrated probabilities.
+var adaptive_color_groups: Array[Dictionary] = []
+var adaptive_color_segments: Array[Dictionary] = []
+var adaptive_color_candidates: Array[Dictionary] = []
+var adaptive_color_note: String = ""
+
 # Nonfatal analyzer warnings; a downstream stage must not infer unobserved
 # rooms or treat unseen cells as empty because this array is empty.
 var warnings: PackedStringArray = PackedStringArray()
@@ -143,8 +150,13 @@ func get_preferred_bounds_proposal() -> Dictionary:
 	for candidate in square_fit_review_candidates:
 		if not bool(candidate.get("selected", false)):
 			continue
+		# Preserve the origin of proposals produced by independent color grouping.
+		var sources: PackedStringArray = candidate.get("sources", PackedStringArray())
+		var adaptive: bool = sources.has("adaptive_color")
 		var selected: Dictionary = _make_bounds_review_proposal(
-			candidate, "selected_candidate", square_fit_boundary_selected
+			candidate,
+			"adaptive_color" if adaptive else "selected_candidate",
+			adaptive or square_fit_boundary_selected
 		)
 		if not selected.is_empty():
 			return selected

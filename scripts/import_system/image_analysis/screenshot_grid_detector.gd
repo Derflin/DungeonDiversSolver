@@ -12,6 +12,10 @@ const ENABLE_DIM_RED_DIAGNOSTICS: bool = true
 # Optional desktop diagnostics; leave disabled in normal operation and all release exports.
 const ENABLE_COLOR_PROFILING: bool = false
 
+# Adaptive color recovery runs only when primary bounds analysis has no usable proposal.
+const ENABLE_ADAPTIVE_COLOR_BOUNDS: bool = true
+const EXPORT_ADAPTIVE_COLOR_DIAGNOSTICS: bool = false
+
 const ANALYSIS_MAX_SIDE: int = 1280
 const PROFILE_SAMPLE_STEP: int = 3
 const PROFILE_PROBE_RADIUS: int = 2
@@ -30,6 +34,7 @@ var _cancel_requested: bool = false
 var _bounds_detector: ScreenshotPlayableBoundsDetector = null
 var _stripe_detector: ScreenshotStripedCellDetector = null
 var _square_fitter: ScreenshotPlayableSquareFitter = null
+var _adaptive_bounds_detector: ScreenshotAdaptiveGridBoundsDetector = null
 var _transition_detector: ScreenshotGridBoundaryTransitionDetector = null
 var _color_profiler: ScreenshotGridColorProfiler = null
 var _dim_red_detector: ScreenshotDimRedGridDetector = null
@@ -56,6 +61,12 @@ func _ready() -> void:
 	_square_fitter.name = "ScreenshotPlayableSquareFitter"
 	add_child(_square_fitter)
 	_square_fitter.progress_changed.connect(_on_square_progress_changed)
+	
+	# Keep independent line-color grouping separate from primary square fitting.
+	_adaptive_bounds_detector = ScreenshotAdaptiveGridBoundsDetector.new()
+	_adaptive_bounds_detector.name = "ScreenshotAdaptiveGridBoundsDetector"
+	add_child(_adaptive_bounds_detector)
+	_adaptive_bounds_detector.progress_changed.connect(_on_adaptive_bounds_progress_changed)
 	
 	# Record independent color-transition hypotheses before choosing a square.
 	_transition_detector = ScreenshotGridBoundaryTransitionDetector.new()
@@ -90,6 +101,14 @@ func _on_stripe_progress_changed(stage: String, completed: int, total: int) -> v
 
 ## Forwards square-fitting progress through the existing screenshot import workflow.
 func _on_square_progress_changed(stage: String, completed: int, total: int) -> void:
+	progress_changed.emit(stage, completed, total)
+
+
+## Forwards adaptive line-color analysis progress to the screenshot workflow.
+## [param stage] identifies the current analysis operation.
+## [param completed] is the number of processed segments or candidate squares.
+## [param total] is the corresponding operation's total work count.
+func _on_adaptive_bounds_progress_changed(stage: String, completed: int, total: int) -> void:
 	progress_changed.emit(stage, completed, total)
 
 
@@ -242,6 +261,16 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	if not fitting_completed or _cancel_requested:
 		return null
 	
+	# Recover a reviewable square only when primary image evidence yields no proposal.
+	if ENABLE_ADAPTIVE_COLOR_BOUNDS and not result.has_playable_bounds \
+			and result.get_preferred_bounds_proposal().is_empty():
+		var adaptive_completed: bool = await _adaptive_bounds_detector.analyze(sample, result)
+		if not adaptive_completed or _cancel_requested:
+			return null
+		# Keep debug-only CSV output outside the normal recognition pipeline.
+		if EXPORT_ADAPTIVE_COLOR_DIAGNOSTICS and OS.is_debug_build() and not OS.has_feature("web"):
+			ScreenshotAdaptiveBoundsDiagnosticExporter.export_report(result)
+	
 	# Format the collected evidence without affecting detection or selection.
 	result.status_message += ScreenshotGridDiagnosticFormatter.format_final_diagnostics(
 		result,
@@ -262,6 +291,8 @@ func request_cancel() -> void:
 		_stripe_detector.request_cancel()
 	if _square_fitter != null:
 		_square_fitter.request_cancel()
+	if _adaptive_bounds_detector != null:
+		_adaptive_bounds_detector.request_cancel()
 	if _transition_detector != null:
 		_transition_detector.request_cancel()
 	if _color_profiler != null:

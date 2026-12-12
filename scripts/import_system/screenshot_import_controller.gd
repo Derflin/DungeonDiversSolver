@@ -43,6 +43,9 @@ const EXPORT_HUD_KIND_DIAGNOSTICS: bool = false
 # Print detached candidate statistics after HUD completion or saved review.
 const LOG_IMPORT_STATE_PROPOSAL: bool = false
 
+# Temporarily capture input buffers and prepared source images for clipboard/file comparisons.
+const EXPORT_INPUT_PARITY_DIAGNOSTICS: bool = false
+
 #endregion
 
 
@@ -295,6 +298,14 @@ func _on_image_file_selected(buffer: PackedByteArray, file_name: String) -> void
 	
 	# Each newly selected image creates a new attempt, even at identical dimensions.
 	_session.begin_preparation(file_name)
+	
+	# Preserve the exact bytes supplied by either input path before preparation.
+	# The exporter is diagnostic-only and never modifies the input buffer.
+	if EXPORT_INPUT_PARITY_DIAGNOSTICS:
+		ScreenshotInputParityDiagnostic.export_encoded_input(
+			buffer, file_name, _session.session_id, _session.attempt_id
+		)
+	
 	_set_input_active(false)
 	screenshot_import_dialog.begin()
 	await screenshot_importer.prepare_screenshot(buffer, file_name)
@@ -351,6 +362,13 @@ func _on_preview_available(preview: Image) -> void:
 
 ## Displays the decoded screenshot preview after successful preparation.
 func _on_screenshot_prepared(image: Image, preview: Image, file_name: String) -> void:
+	# Export the prepared source pixels, never the resized UI preview.
+	# The input buffer was already recorded under the same session and attempt.
+	if EXPORT_INPUT_PARITY_DIAGNOSTICS and _session != null:
+		ScreenshotInputParityDiagnostic.export_prepared_image(
+			image, file_name, _session.session_id, _session.attempt_id
+		)
+	
 	if screenshot_import_dialog.visible:
 		screenshot_import_dialog.show_prepared(image, preview, file_name)
 

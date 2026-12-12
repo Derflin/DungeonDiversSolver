@@ -24,11 +24,15 @@ const MIN_POSSIBLE_CONTRAST: float = 15.0
 # Small color deviations require continuous strip evidence and brighter interior references.
 const MAX_EXACT_PALETTE_DISTANCE: float = 0.5
 const MAX_NEAR_PALETTE_DISTANCE: float = 4.0
+const MIN_EXACT_BRIGHT_REFERENCE_STATIONS: int = 3
+# Readable-but-low-contrast bright-warm strips require a tighter palette
+# match and stronger independent interior corroboration than dark-floor strips.
+const MAX_BRIGHT_WARM_NEAR_PALETTE_DISTANCE: float = 1.0
+const MIN_BRIGHT_WARM_BRIGHT_REFERENCE_STATIONS: int = 5
 # Entrance-colored barricades may differ slightly without losing strip coherence.
 # This tolerance is used only when all stations match the Entrance palette.
 const MAX_NEAR_ENTRANCE_PALETTE_DISTANCE: float = 5.0
 const MIN_EXACT_REFERENCE_CONTRAST: float = 40.0
-const MIN_EXACT_BRIGHT_REFERENCE_STATIONS: int = 3
 const STANDARD_RGB: Vector3 = Vector3(48.0, 40.0, 38.0)
 const SECONDARY_RGB: Vector3 = Vector3(35.0, 31.0, 30.0)
 const WARM_RGB: Vector3 = Vector3(52.0, 42.0, 30.0)
@@ -402,6 +406,38 @@ static func evaluate_side(
 		# Without any complete-strip exception, retain uncertainty.
 		evidence["reason"] = "unreadable_room_interior"
 		return _result(ScreenshotRoomPropertyResult.State.UNCERTAIN, 0.0, evidence)
+	
+	# Some bright-warm barricade art can be near-exact across the whole strip
+	# while icons and decorations make the median interior reference unreadable.
+	# Recover only a fully continuous, tightly matched strip with several
+	# independently brighter interior stations and a low readable floor median.
+	if matched_stations == EDGE_FRACTIONS.size() \
+			and longest_run == EDGE_FRACTIONS.size() \
+			and int(profile_counts.get("bright_warm_game", 0)) == EDGE_FRACTIONS.size() \
+			and floor_luma >= MIN_READABLE_FLOOR_LUMA \
+			and floor_luma <= MAX_BARRICADE_LUMA \
+			and strip_luma <= MAX_BARRICADE_LUMA \
+			and contrast < MIN_PRESENT_CONTRAST:
+		var near_bright_warm_stations: int = 0
+		for distance in selected_distances:
+			if distance <= MAX_BRIGHT_WARM_NEAR_PALETTE_DISTANCE:
+				near_bright_warm_stations += 1
+		
+		var brighter_reference_stations: int = 0
+		for station_index in range(EDGE_FRACTIONS.size()):
+			for reference_index in range(FLOOR_REFERENCE_RATIOS.size()):
+				var reference_luma: float = float(floor_lumas[reference_index][station_index])
+				if reference_luma - strip_luma >= MIN_EXACT_REFERENCE_CONTRAST:
+					brighter_reference_stations += 1
+					break
+		
+		# Retain the corroboration measurements for the existing exporter.
+		evidence["near_bright_warm_stations"] = near_bright_warm_stations
+		evidence["brighter_reference_stations"] = brighter_reference_stations
+		if near_bright_warm_stations == EDGE_FRACTIONS.size() \
+				and brighter_reference_stations >= MIN_BRIGHT_WARM_BRIGHT_REFERENCE_STATIONS:
+			evidence["reason"] = "bright_warm_palette_strip_with_obscured_reference"
+			return _result(ScreenshotRoomPropertyResult.State.PRESENT, 1.0, evidence)
 	
 	if matched_stations >= MIN_POSSIBLE_STATIONS and strip_luma <= MAX_BARRICADE_LUMA \
 			and contrast >= MIN_POSSIBLE_CONTRAST:

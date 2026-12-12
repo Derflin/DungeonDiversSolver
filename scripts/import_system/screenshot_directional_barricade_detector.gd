@@ -363,6 +363,19 @@ static func evaluate_side(
 			evidence["reason"] = "exact_palette_strip_with_obscured_reference"
 			return _result(ScreenshotRoomPropertyResult.State.PRESENT, 1.0, evidence)
 		
+		# Warm-source artwork can contain a complete, pixel-exact barricade strip
+		# even when an obscuring room interior defeats the median floor contrast.
+		# Require nine coherent matches from the same warm palette and several
+		# independently brighter interior stations before confirming this edge.
+		if matched_stations == EDGE_FRACTIONS.size() \
+				and longest_run == EDGE_FRACTIONS.size() \
+				and exact_palette_stations == EDGE_FRACTIONS.size() \
+				and int(profile_counts.get("warm_game", 0)) == EDGE_FRACTIONS.size() \
+				and brighter_reference_stations >= MIN_EXACT_BRIGHT_REFERENCE_STATIONS \
+				and strip_luma <= MAX_BARRICADE_LUMA:
+			evidence["reason"] = "exact_warm_palette_strip_with_obscured_reference"
+			return _result(ScreenshotRoomPropertyResult.State.PRESENT, 1.0, evidence)
+		
 		# A fully coherent near-reference strip can also be confirmed when
 		# independent interior samples establish brighter room foreground.
 		if matched_stations == EDGE_FRACTIONS.size() \

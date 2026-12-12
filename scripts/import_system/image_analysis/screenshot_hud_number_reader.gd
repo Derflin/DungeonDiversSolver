@@ -165,6 +165,32 @@ static func _read_side(image: Image, slash: Rect2i, left_side: bool) -> Dictiona
 			return _side_output("AMBIGUOUS", -1, 0.0, union_rect, samples)
 		var matched: Dictionary = _match_tile(sampled)
 		
+		# The slash locator may measure a glyph one source pixel too short.
+		# Only retry ambiguous Y glyphs with a slightly taller sampling window.
+		# Require the same leading digit identity and an exact complete-glyph match
+		# so this cannot broadly recover decorative or obstructed HUD artwork.
+		if not left_side and not bool(matched.get("accepted", false)) \
+				and int(matched.get("digit", -1)) >= 0 \
+				and int(matched.get("errors", 35)) <= MAX_TILE_MISMATCHES:
+			var extended_slot: Rect2i = Rect2i(
+				slot.position, slot.size + Vector2i(0, 1)
+			)
+			if source.encloses(extended_slot):
+				var extended_sample: Dictionary = _sample_tile(image, extended_slot)
+				var extended_match: Dictionary = _match_tile(extended_sample)
+				var same_identity: bool = int(extended_match.get("digit", -1)) == int(matched.get("digit", -2))
+				var exact_full_match: bool = int(extended_match.get("errors", 35)) == 0 \
+						and int(extended_match.get("margin", 0)) >= FULL_GLYPH_EXACT_MIN_MARGIN \
+						and str(extended_match.get("matching_basis", "")) == "FULL_5X7"
+				if same_identity and exact_full_match and bool(extended_match.get("accepted", false)):
+					sampled = extended_sample
+					matched = extended_match
+					# Make the recovery auditable in existing per-tile diagnostics.
+					sampled["matching_basis"] = "FULL_5X7_EXTENDED_HEIGHT_1PX"
+					sampled["original_slot_height"] = slot.size.y
+					sampled["sampled_slot_height"] = extended_slot.size.y
+					union_rect = union_rect.merge(extended_slot)
+		
 		# A blue foreground graphic may hide the upper rows of an otherwise
 		# distinctive Y glyph; never use this fallback for X or later digit slots.
 		if not bool(matched.get("accepted", false)) and not left_side and index == 0:

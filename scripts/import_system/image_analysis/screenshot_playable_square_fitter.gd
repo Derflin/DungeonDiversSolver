@@ -63,6 +63,13 @@ const ENABLE_CLIPPED_BOUNDS_REVIEW_CANDIDATES: bool = true
 const CLIPPED_REVIEW_MAX_EXTENSION_CELLS: int = 1
 const CLIPPED_REVIEW_MIN_VISIBLE_FRACTION: float = 0.90
 
+# Independently scored smaller anchors may touch the last measured grid row.
+# Add their clipped extensions only as review choices, after default ranking.
+const ENABLE_LOCAL_CLIPPED_BOUNDS_REVIEW_CANDIDATES: bool = true
+const LOCAL_CLIPPED_MAX_ANCHOR_SIZE_DELTA: int = 2
+const LOCAL_CLIPPED_MAX_EXTRA_CELLS: int = 2
+const LOCAL_CLIPPED_MIN_MEASURED_FRACTION: float = 0.85
+
 const MIN_CANDIDATE_INTERIOR_WARM_COVERAGE: float = 0.12
 const MIN_CANDIDATE_CAPTURED_WARM_RATIO: float = 0.50
 const MIN_CANDIDATE_SCORE: float = 0.28
@@ -1216,6 +1223,110 @@ func _append_clipped_review_candidates(
 					"score": float(anchor["raw_score"]),
 					"provisional": true,
 				}, review_source, false)
+
+
+## Adds extra provisional bottom-clipped review choices from measured anchors.
+## [param result] already contains the selected/ranked proposals and grid evidence.
+## The candidates are offered only after ranking, so no inferred extension can
+## become the new automatic default merely through an inherited anchor score.
+## Returns no result and never confirms, selects, or applies playable bounds.
+func append_local_clipped_review_candidates(result: ScreenshotGridResult) -> void:
+	if not ENABLE_LOCAL_CLIPPED_BOUNDS_REVIEW_CANDIDATES:
+		return
+	if result == null or result.has_playable_bounds or not result.has_grid_geometry:
+		return
+	
+	var column_count: int = result.evidence_vertical_lines_px.size()
+	var row_count: int = result.evidence_horizontal_lines_px.size()
+	var suggested_count: int = result.candidate_playable_grid_size.x
+	if column_count < 2 or row_count < 2 or suggested_count < MIN_SQUARE_SIZE_CELLS:
+		return
+	
+	# Analyze the pre-extension list only. Previously inferred clipped squares
+	# must never become anchors for another unobserved extension.
+	var anchors: Array[Dictionary] = result.square_fit_review_candidates.duplicate(true)
+	for anchor in anchors:
+		var anchor_count: int = int(anchor.get("cell_count", 0))
+		if anchor_count < MIN_SQUARE_SIZE_CELLS:
+			continue
+		if absi(anchor_count - suggested_count) > LOCAL_CLIPPED_MAX_ANCHOR_SIZE_DELTA:
+			continue
+		if float(anchor.get("raw_score", 0.0)) < MIN_CANDIDATE_SCORE:
+			continue
+		
+		# Only the primary, transition, or nearby-square scorer can establish
+		# an anchor. An already extrapolated candidate has no new edge evidence.
+		var sources: PackedStringArray = anchor.get("sources", PackedStringArray())
+		if not sources.has("exhaustive") and not sources.has("transition") \
+				and not sources.has("nearby_square_evidence"):
+			continue
+		
+		var left: int = int(anchor.get("left", -1))
+		var top: int = int(anchor.get("top", -1))
+		if left < 0 or top < 0:
+			continue
+		if top + anchor_count != row_count - 1:
+			continue
+		if left + anchor_count > column_count - 1:
+			continue
+		
+		var anchor_geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(
+			result, left, top, anchor_count
+		)
+		if not bool(anchor_geometry.get("valid", false)):
+			continue
+		if bool(anchor_geometry.get("extends_beyond_measured_grid", false)) \
+				or bool(anchor_geometry.get("extends_beyond_image", false)):
+			continue
+		
+		# A clipped lower boundary does not by itself establish the top row.
+		# Retain the anchor row and offer one downward shift for manual review.
+		for extra_cells in range(1, LOCAL_CLIPPED_MAX_EXTRA_CELLS + 1):
+			var count: int = anchor_count + extra_cells
+			if absi(count - suggested_count) > LOCAL_CLIPPED_MAX_ANCHOR_SIZE_DELTA:
+				continue
+			if left + count > column_count - 1:
+				continue
+			
+			var review_tops: Array[int] = [top, top + 1]
+			for review_top in review_tops:
+				var missing_rows: int = review_top + count - (row_count - 1)
+				if missing_rows < 1 or missing_rows > LOCAL_CLIPPED_MAX_EXTRA_CELLS:
+					continue
+				
+				var geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(
+					result, left, review_top, count
+				)
+				if not bool(geometry.get("valid", false)):
+					continue
+				if not bool(geometry.get("extends_beyond_measured_grid", false)):
+					continue
+				
+				var visible: Rect2i = geometry["visible_grid_cells"]
+				var measured_fraction: float = float(visible.size.x * visible.size.y) \
+						/ float(count * count)
+				if measured_fraction < LOCAL_CLIPPED_MIN_MEASURED_FRACTION:
+					continue
+				
+				# Do not change any already supplied alternative or add its source
+				# again: older one-row clipped choices retain their existing ranking.
+				var already_offered: bool = false
+				for existing in result.square_fit_review_candidates:
+					if int(existing["left"]) == left \
+							and int(existing["top"]) == review_top \
+							and int(existing["cell_count"]) == count:
+						already_offered = true
+						break
+				if already_offered:
+					continue
+				
+				_append_review_candidate(result, {
+					"left": left,
+					"top": review_top,
+					"cell_count": count,
+					"score": float(anchor["raw_score"]),
+					"provisional": true,
+				}, "local_clipped_review_only", false)
 
 
 ## Records viable square alternatives without changing the selected or confirmed bounds.

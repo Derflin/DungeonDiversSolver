@@ -34,6 +34,15 @@ const SPECIAL_STRONG_MIN_SCORE: float = 0.90
 const SPECIAL_STRONG_MIN_MARGIN: float = 0.06
 const SPECIAL_STRONG_MIN_SILHOUETTE: float = 0.90
 
+# A distinctive broad gold emblem can distinguish Treasure from a Shop-like
+# silhouette even when Treasure is not ranked first by the generic matcher.
+# These limits apply only to the guarded Treasure recovery below.
+const TREASURE_GOLD_MIN_CANDIDATE_SCORE: float = 0.70
+const TREASURE_GOLD_MIN_SHAPE_SCORE: float = 0.82
+const TREASURE_GOLD_MIN_ADVANTAGE_OVER_SHOP: float = 0.10
+const TREASURE_GOLD_MIN_OBSERVED_PIXELS: int = 30
+const TREASURE_GOLD_MAX_CANDIDATE_RANK: int = 3
+
 # A barricaded Boss icon can resemble a Treasure icon in overall ranking.
 # Require convincing Boss evidence and distinct relative luminance before
 # accepting this specific pair of candidates with a small total-score gap.
@@ -373,6 +382,37 @@ static func classify_cell(
 			RoomSpecialType.Kind.BOSS, RoomSecretType.Kind.NONE, special_score,
 			"Boss silhouette and relative luminance distinguish it from the closest Treasure candidate.",
 			"BOSS_TREASURE_LUMINANCE_DISAMBIGUATION"
+		)
+	
+	# Recover Treasure when its broad gold emblem matches the actual catalog
+	# shape better than Shop, even if the generic luminance ranking favors Shop.
+	# Do not use this fallback on secret-like, barricaded, or cropped rooms.
+	var treasure_candidate_score: float = -1.0
+	for index in range(mini(TREASURE_GOLD_MAX_CANDIDATE_RANK, special_candidates.size())):
+		var candidate: Dictionary = special_candidates[index]
+		if int(candidate.get("kind", -1)) == RoomSpecialType.Kind.TREASURE:
+			treasure_candidate_score = float(candidate.get("score", 0.0))
+			break
+	
+	var treasure_gold_score: float = float(evidence.get("special_treasure_gold_score", 0.0))
+	var shop_gold_score: float = float(evidence.get("special_shop_gold_score", 0.0))
+	var observed_gold_pixels: int = int(evidence.get("special_gold_observed_pixels", 0))
+	var corroborated_treasure_match: bool = \
+			restriction == ScreenshotRoomTypeGrid.SecretRestriction.NONE \
+			and glyph == "NOT_OBSERVED" and pattern == "NOT_OBSERVED" \
+			and str(evidence.get("special_gold_shape_state", "")) == "MEASURED" \
+			and treasure_candidate_score >= TREASURE_GOLD_MIN_CANDIDATE_SCORE \
+			and treasure_gold_score >= TREASURE_GOLD_MIN_SHAPE_SCORE \
+			and treasure_gold_score - shop_gold_score \
+			>= TREASURE_GOLD_MIN_ADVANTAGE_OVER_SHOP \
+			and observed_gold_pixels >= TREASURE_GOLD_MIN_OBSERVED_PIXELS
+	if corroborated_treasure_match:
+		return _decision(
+			ScreenshotRoomTypeResult.State.SPECIAL,
+			RoomSpecialType.Kind.TREASURE, RoomSecretType.Kind.NONE,
+			treasure_candidate_score,
+			"The broad gold-emblem shape matches Treasure more strongly than Shop's smaller coin.",
+			"TREASURE_GOLD_SHAPE_CORROBORATION"
 		)
 	
 	# Ordinary means the room exists AND several independent type checks are negative.

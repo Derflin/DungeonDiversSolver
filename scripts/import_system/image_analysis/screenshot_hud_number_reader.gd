@@ -3,8 +3,9 @@ extends RefCounted
 
 
 # Source HUD glyphs use five by seven pixel-art cells with varying integer scales.
-# These templates cover digits confirmed in the provided reference screenshots.
-# Unseen glyph forms remain ambiguous rather than being guessed as another digit.
+# Base shapes 0–5 were verified from game captures; shapes 6–9 were transcribed
+# from the app's matching pixel font and still require in-game HUD verification.
+# Unrecognized or obscured shapes remain ambiguous instead of being guessed.
 const DIGIT_PATTERNS: Dictionary = {
 	0: [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."],
 	1: ["..#..", ".##..", "..#..", "..#..", "..#..", "..#..", "#####"],
@@ -12,6 +13,10 @@ const DIGIT_PATTERNS: Dictionary = {
 	3: [".###.", "#...#", "....#", "..##.", "....#", "#...#", ".###."],
 	4: [".#..#", ".#..#", "#...#", "#####", "....#", "....#", "....#"],
 	5: ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
+	6: [".###.", "#....", "#....", "####.", "#...#", "#...#", ".###."],
+	7: ["#####", "....#", "....#", "...#.", "..#..", "..#..", "..#.."],
+	8: [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."],
+	9: [".###.", "#...#", "#...#", ".####", "....#", "#...#", ".###."],
 }
 
 # Additional verified shapes belong to the same digit identity as the base form.
@@ -25,6 +30,8 @@ const ADDITIONAL_DIGIT_PATTERNS: Dictionary = {
 # Favor refusal over a wrong digit; these are agreement heuristics, not probabilities.
 const MAX_TILE_MISMATCHES: int = 3
 const MIN_RUNNER_UP_MARGIN: int = 3
+const FULL_GLYPH_MAX_MISMATCHES: int = 2
+const FULL_GLYPH_EXACT_MIN_MARGIN: int = 2
 const MIN_GLYPH_INK_CELLS: int = 4
 const MAX_DIGITS_PER_SIDE: int = 3
 
@@ -98,7 +105,7 @@ static func read(
 		current_region.intersection(source), maximum_region.intersection(source), score,
 		{
 			"numeric_rule": "SOURCE_PIXEL_5X7_TEMPLATES",
-			"supported_digit_shapes": [0, 1, 2, 3, 4, 5],
+			"supported_digit_shapes": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
 			"current": current.duplicate(true),
 			"maximum": maximum.duplicate(true),
 			"geometry_rule": location.evidence.get("geometry_rule", ""),
@@ -168,6 +175,10 @@ static func _read_side(image: Image, slash: Rect2i, left_side: bool) -> Dictiona
 				sampled["matching_basis"] = "BLUE_OVERLAY_LOWER_ROWS"
 				sampled["visible_rows"] = [3, 4, 5, 6]
 				sampled["upper_blue_coverage"] = partial.get("upper_blue_coverage", 0.0)
+		# Preserve an existing blue-overlay reason; otherwise record whether the
+		# result came from complete-glyph evidence or the restricted legacy path.
+		if not sampled.has("matching_basis"):
+			sampled["matching_basis"] = matched.get("matching_basis", "FULL_5X7")
 		sampled["best_digit"] = matched.get("digit", -1)
 		sampled["best_errors"] = matched.get("errors", 35)
 		sampled["runner_up_margin"] = matched.get("margin", 0)
@@ -223,14 +234,43 @@ static func _best_pattern_errors_for_digit(observed: Array, digit: int, first_ro
 	var references: Array = [DIGIT_PATTERNS[digit]]
 	references.append_array(ADDITIONAL_DIGIT_PATTERNS.get(digit, []))
 	var best_errors: int = 36
-	for reference in references:
+	for cur_reference in references:
 		var errors: int = 0
 		for y in range(first_row, 7):
 			for x in range(5):
-				if str(observed[y])[x] != str(reference[y])[x]:
+				if str(observed[y])[x] != str(cur_reference[y])[x]:
 					errors += 1
 		best_errors = mini(best_errors, errors)
 	return best_errors
+
+
+## Ranks distinct digit identities using their best matching verified shape.
+## [param observed] contains the seven sampled rows of one glyph slot.
+## [param first_row] selects the first compared row, from zero through six.
+## [param legacy_digits_only] restricts the fallback to the original digits 0–5.
+## Returns the best digit identity, its mismatch count, and the runner-up margin.
+static func _rank_digit_patterns(
+	observed: Array, first_row: int, legacy_digits_only: bool = false
+) -> Dictionary:
+	var best_digit: int = -1
+	var best_errors: int = 36
+	var next_errors: int = 36
+	for candidate in DIGIT_PATTERNS:
+		var digit: int = int(candidate)
+		if legacy_digits_only and digit > 5:
+			continue
+		var errors: int = _best_pattern_errors_for_digit(observed, digit, first_row)
+		if errors < best_errors:
+			next_errors = best_errors
+			best_errors = errors
+			best_digit = digit
+		elif errors < next_errors:
+			next_errors = errors
+	return {
+		"digit": best_digit,
+		"errors": best_errors,
+		"margin": next_errors - best_errors,
+	}
 
 
 ## Recovers one Y digit only when blue artwork masks the complete top three rows.
@@ -292,30 +332,54 @@ static func _match_blue_overlay_lower_rows(
 	}
 
 
-## Compares a glyph against verified 5x7 pixel shapes and checks second-best margin.
-## [param sampled] contains exactly seven rows of five on/off cell observations.
+## Identifies a digit using complete glyph evidence before conservative fallback.
+## The [param sampled] observation contains seven rows of five on/off cells.
+## Exact seven-row matches require a distinct two-cell lead; imperfect matches
+## require a stronger three-cell lead. Older digits may use the lower-row fallback
+## only when the complete-glyph ranking agrees with that digit identity.
+## Returns the accepted identity, mismatch count, margin, and comparison basis.
 static func _match_tile(sampled: Dictionary) -> Dictionary:
 	var observed: Array = sampled.get("patterns", [])
-	var best_digit: int = -1
-	var best_errors: int = 36
-	var next_errors: int = 36
-	for digit in DIGIT_PATTERNS:
-		# Only the lower four rows contribute to ordinary digit identity scores.
-		# Alternate shapes of one digit cannot become its runner-up competitor.
-		var errors: int = _best_pattern_errors_for_digit(observed, int(digit), 3)
-		if errors < best_errors:
-			next_errors = best_errors
-			best_errors = errors
-			best_digit = int(digit)
-		elif errors < next_errors:
-			next_errors = errors
-	var margin: int = next_errors - best_errors
-	return {
-		"accepted": best_errors <= MAX_TILE_MISMATCHES and margin >= MIN_RUNNER_UP_MARGIN,
-		"digit": best_digit,
-		"errors": best_errors,
-		"margin": margin,
-	}
+	if observed.size() != 7:
+		return {
+			"accepted": false,
+			"digit": -1,
+			"errors": 35,
+			"margin": 0,
+			"matching_basis": "INVALID_GLYPH_TILE",
+		}
+	
+	# Full seven-row comparison avoids confusing the new 6–9 shapes with older
+	# digits that happen to share the same lower four rows.
+	var complete: Dictionary = _rank_digit_patterns(observed, 0)
+	var full_errors: int = int(complete.get("errors", 35))
+	var full_margin: int = int(complete.get("margin", 0))
+	var exact_match: bool = full_errors == 0 \
+			and full_margin >= FULL_GLYPH_EXACT_MIN_MARGIN
+	var distinct_imperfect_match: bool = full_errors <= FULL_GLYPH_MAX_MISMATCHES \
+			and full_margin >= MIN_RUNNER_UP_MARGIN
+	if exact_match or distinct_imperfect_match:
+		complete["accepted"] = true
+		complete["matching_basis"] = "FULL_5X7"
+		return complete
+	
+	# Retain a restricted legacy path for established digit shapes only.
+	# A partially matching new digit must not be reinterpreted as an old digit
+	# merely because their lower rows look similar.
+	var legacy: Dictionary = _rank_digit_patterns(observed, 3, true)
+	var same_digit: bool = int(legacy.get("digit", -1)) == int(complete.get("digit", -2))
+	var legacy_supported: bool = int(legacy.get("digit", -1)) >= 0 \
+			and int(legacy.get("digit", -1)) <= 5
+	var legacy_distinct: bool = int(legacy.get("errors", 35)) <= MAX_TILE_MISMATCHES \
+			and int(legacy.get("margin", 0)) >= MIN_RUNNER_UP_MARGIN
+	if same_digit and legacy_supported and legacy_distinct:
+		legacy["accepted"] = true
+		legacy["matching_basis"] = "LEGACY_LOWER_4_ROWS"
+		return legacy
+	
+	complete["accepted"] = false
+	complete["matching_basis"] = "FULL_5X7_UNRESOLVED"
+	return complete
 
 
 ## Packages the side's numeric evidence with a distinct not-read state.

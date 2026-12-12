@@ -9,6 +9,16 @@ const SECRET_MIN_MARGIN: float = 0.035
 const SPECIAL_MIN_SCORE: float = 0.78
 const SPECIAL_MIN_MARGIN: float = 0.07
 
+# A barricaded Library icon can narrowly miss the generic candidate margin.
+# Require a leading Library ranking plus page and blue-binding reference colors.
+const LIBRARY_BOOK_MIN_CANDIDATE_SCORE: float = 0.82
+const LIBRARY_BOOK_MIN_CANDIDATE_MARGIN: float = 0.05
+const LIBRARY_BOOK_MIN_SILHOUETTE_SCORE: float = 0.84
+const LIBRARY_BOOK_MIN_COLOR_SCORE: float = 0.92
+const LIBRARY_BOOK_MIN_REFERENCE_PIXELS: int = 38
+const LIBRARY_BOOK_MIN_BLUE_MATCHES: int = 5
+const LIBRARY_BOOK_MIN_PAGE_MATCHES: int = 16
+
 # Distinctive Devil coloring can resolve a narrowly separated Devil/Red ranking.
 const DEVIL_RED_MIN_ACCENT_DELTA: float = 0.07
 const DEVIL_RED_MIN_OVERALL_MARGIN: float = 0.01
@@ -447,6 +457,31 @@ static func classify_cell(
 			special_score,
 			"A coherent native Shop highlight/gold/shadow palette independently supports the icon.",
 			"SHOP_COLOR_PALETTE_CORROBORATION"
+		)
+	
+	# Recover a narrowly ranked Library only when the catalog book's paper and
+	# blue-binding colors match at one alignment. A confirmed barricade excludes
+	# secret-room eligibility but does not disqualify a special Library Room.
+	var library_color_score: float = float(evidence.get("special_library_color_score", 0.0))
+	var corroborated_library_match: bool = \
+			restriction == ScreenshotRoomTypeGrid.SecretRestriction.BARRICADE \
+			and glyph == "EXCLUDED" and pattern == "EXCLUDED" \
+			and special_kind == RoomSpecialType.Kind.LIBRARY \
+			and special_score >= LIBRARY_BOOK_MIN_CANDIDATE_SCORE \
+			and special_margin >= LIBRARY_BOOK_MIN_CANDIDATE_MARGIN \
+			and special_silhouette >= LIBRARY_BOOK_MIN_SILHOUETTE_SCORE \
+			and str(evidence.get("special_library_color_state", "")) == "MEASURED" \
+			and int(evidence.get("special_library_color_reference_count", 0)) >= LIBRARY_BOOK_MIN_REFERENCE_PIXELS \
+			and library_color_score >= LIBRARY_BOOK_MIN_COLOR_SCORE \
+			and int(evidence.get("special_library_blue_matches", 0)) >= LIBRARY_BOOK_MIN_BLUE_MATCHES \
+			and int(evidence.get("special_library_page_matches", 0)) >= LIBRARY_BOOK_MIN_PAGE_MATCHES
+	if corroborated_library_match:
+		return _decision(
+			ScreenshotRoomTypeResult.State.SPECIAL,
+			RoomSpecialType.Kind.LIBRARY, RoomSecretType.Kind.NONE,
+			special_score,
+			"The catalog Library book's pale pages and blue binding independently support its identity.",
+			"LIBRARY_BOOK_COLOR_CORROBORATION"
 		)
 	
 	# Ordinary means the room exists AND several independent type checks are negative.

@@ -29,6 +29,11 @@ const MIN_EXACT_BRIGHT_REFERENCE_STATIONS: int = 3
 # match and stronger independent interior corroboration than dark-floor strips.
 const MAX_BRIGHT_WARM_NEAR_PALETTE_DISTANCE: float = 1.0
 const MIN_BRIGHT_WARM_BRIGHT_REFERENCE_STATIONS: int = 5
+# An otherwise near-exact barricade strip may be interrupted locally by
+# nearly black foreground artwork. Do not relax ordinary station thresholds.
+const MIN_INTERRUPTED_BRIGHT_WARM_RUN: int = 6
+const MIN_INTERRUPTED_BRIGHT_WARM_CONTRAST: float = 80.0
+const MAX_INTERRUPTED_BLACK_LUMA: float = 4.0
 # Entrance-colored barricades may differ slightly without losing strip coherence.
 # This tolerance is used only when all stations match the Entrance palette.
 const MAX_NEAR_ENTRANCE_PALETTE_DISTANCE: float = 5.0
@@ -438,6 +443,42 @@ static func evaluate_side(
 				and brighter_reference_stations >= MIN_BRIGHT_WARM_BRIGHT_REFERENCE_STATIONS:
 			evidence["reason"] = "bright_warm_palette_strip_with_obscured_reference"
 			return _result(ScreenshotRoomPropertyResult.State.PRESENT, 1.0, evidence)
+	
+	# Some bright-warm room edges contain a continuous palette strip whose
+	# interior is briefly obscured by a black icon or foreground outline.
+	# Require seven near-exact palette stations, two adjacent black interruptions
+	# strictly between matching stations, strong contrast, and corroborating
+	# evidence from both near-edge inset depths. Other incomplete strips stay
+	# uncertain instead of being promoted by a lower global station threshold.
+	if matched_stations == EDGE_FRACTIONS.size() - 2 \
+			and longest_run >= MIN_INTERRUPTED_BRIGHT_WARM_RUN \
+			and int(profile_counts.get("bright_warm_game", 0)) == matched_stations \
+			and inset_match_counts[0] >= matched_stations \
+			and inset_match_counts[1] >= matched_stations \
+			and floor_luma >= MIN_READABLE_FLOOR_LUMA \
+			and strip_luma <= MAX_BARRICADE_LUMA \
+			and contrast >= MIN_INTERRUPTED_BRIGHT_WARM_CONTRAST:
+		var near_palette_matches: int = 0
+		var black_interruptions: Array[int] = []
+		for station_index in range(EDGE_FRACTIONS.size()):
+			if bool(selected_matches[station_index]):
+				if str(selected_profiles[station_index]) == "bright_warm_game" \
+						and selected_distances[station_index] <= MAX_BRIGHT_WARM_NEAR_PALETTE_DISTANCE:
+					near_palette_matches += 1
+			elif selected_lumas[station_index] <= MAX_INTERRUPTED_BLACK_LUMA:
+				black_interruptions.append(station_index)
+		
+		# Retain the explicit station evidence for diagnostic inspection.
+		evidence["interrupted_near_palette_matches"] = near_palette_matches
+		evidence["interrupted_black_station_indices"] = black_interruptions.duplicate()
+		if near_palette_matches == matched_stations \
+				and black_interruptions.size() == 2 \
+				and black_interruptions[0] >= 1 \
+				and black_interruptions[1] < EDGE_FRACTIONS.size() - 1 \
+				and black_interruptions[1] == black_interruptions[0] + 1:
+			evidence["reason"] = "bright_warm_strip_with_short_black_occlusion"
+			var recovered_confidence: float = float(matched_stations) / float(EDGE_FRACTIONS.size())
+			return _result(ScreenshotRoomPropertyResult.State.PRESENT, recovered_confidence, evidence)
 	
 	if matched_stations >= MIN_POSSIBLE_STATIONS and strip_luma <= MAX_BARRICADE_LUMA \
 			and contrast >= MIN_POSSIBLE_CONTRAST:

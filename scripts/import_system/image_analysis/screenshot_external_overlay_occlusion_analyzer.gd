@@ -14,6 +14,29 @@ const MIN_VALID_SAMPLES: int = 5
 const MIN_CONTINUOUS_SAMPLES: int = 4
 const MIN_EXTERIOR_FOREGROUND_SAMPLES: int = 2
 
+# Screen-space overlays may produce distinctive artwork without room framing.
+# Limit the supplementary check to strongly textured, poorly framed content
+# near the top of the original screenshot.
+const SCREEN_OVERLAY_TOP_BAND_FRACTION: float = 0.18
+const SCREEN_OVERLAY_MAX_BORDER_SCORE: float = 0.45
+const SCREEN_OVERLAY_MAX_COLOR_DISTANCE: float = 75.0
+const SCREEN_OVERLAY_MAX_BACKGROUND_MATCH_FRACTION: float = 0.70
+const SCREEN_OVERLAY_MIN_TEXTURE: float = 27.0
+const SCREEN_OVERLAY_MIN_DISPERSION: float = 75.0
+const SCREEN_OVERLAY_MAX_SINGLE_EDGE_SUPPORT: int = 1
+
+# A dark icon room on the upper logical map boundary can look like unframed
+# screen-space artwork. Preserve map-context evidence only when at least two
+# strongly verified cardinal checked neighbors accompany a pale-on-dark icon.
+const TOP_ROOM_CHECKED_MIN_CONFIDENCE: float = 0.95
+const TOP_ROOM_MIN_TEXTURE: float = 45.0
+const TOP_ROOM_MIN_DISPERSION: float = 110.0
+const TOP_ROOM_MIN_LUMA_SPREAD: float = 140.0
+const TOP_ROOM_MAX_BACKGROUND_MATCH: float = 0.65
+const TOP_ROOM_ICON_SAMPLE_SIDE: int = 11
+const TOP_ROOM_ICON_MIN_LIGHT: int = 10
+const TOP_ROOM_ICON_MIN_DARK: int = 30
+
 
 #region Grid Analysis
 
@@ -37,6 +60,34 @@ static func analyze(source: Image, grid: ScreenshotCellGrid) -> Dictionary:
 			cell.occupancy_evidence.erase(key)
 		if not _can_inspect(cell):
 			continue
+		
+		# A verified barricade neighborhood plus a pale-on-dark central icon
+		# provides independent map context. Do not treat this specific top-row
+		# cell as an external HUD overlay, even if its rim is ambiguous.
+		if _has_barricaded_top_room_context(source, grid, cell):
+			cell.occupancy_evidence["source_overlay_continuity_fraction"] = 0.0
+			cell.occupancy_evidence["source_overlay_boundary"] = "screen_top"
+			cell.occupancy_evidence["source_overlay_valid_samples"] = 0
+			cell.occupancy_evidence["source_overlay_continuous_samples"] = 0
+			cell.occupancy_evidence["source_overlay_occluded"] = false
+			cell.occupancy_evidence["source_overlay_reason"] = "barricaded_top_room_context_preserved"
+			inspected += 1
+			continue
+		
+		# Screen-space artwork can create one-sided shadow evidence without a
+		# room-sized border. Mark such cells as occluded before the ordinary
+		# perimeter-continuity pass skips positive room-edge candidates.
+		if _looks_like_unframed_screen_overlay(cell, grid, source.get_size()):
+			cell.occupancy_evidence["source_overlay_continuity_fraction"] = 0.0
+			cell.occupancy_evidence["source_overlay_boundary"] = "screen_top"
+			cell.occupancy_evidence["source_overlay_valid_samples"] = 0
+			cell.occupancy_evidence["source_overlay_continuous_samples"] = 0
+			cell.occupancy_evidence["source_overlay_occluded"] = true
+			cell.occupancy_evidence["source_overlay_reason"] = "unframed_screen_space_foreground"
+			inspected += 1
+			obscured += 1
+			continue
+		
 		if _has_positive_room_edge(grid, cell):
 			continue
 		var background: Vector3 = cell.occupancy_evidence["interior_background_rgb_median"]
@@ -76,6 +127,135 @@ static func _can_inspect(cell: ScreenshotCellObservation) -> bool:
 		return false
 	return float(evidence.get("interior_background_color_distance", 0.0)) >= MIN_INTERIOR_COLOR_DISTANCE \
 		or float(evidence.get("interior_texture_gradient", 0.0)) >= MIN_INTERIOR_TEXTURE
+
+
+## Preserves strongly supported map-room context before overlay checks.
+## The original [param source] supplies pale-on-dark central icon samples.
+## [param grid] supplies independently verified cardinal checked neighbors,
+## while [param cell] supplies its measured bounds and interior evidence.
+## Returns true only for fully visible top-row room candidates supported by
+## two perpendicular checked-neighbor directions and a distinct central icon.
+static func _has_barricaded_top_room_context(
+	source: Image, grid: ScreenshotCellGrid, cell: ScreenshotCellObservation
+) -> bool:
+	if cell.map_cell.y != 0:
+		return false
+	if cell.occupancy != ScreenshotCellObservation.Occupancy.ROOM \
+			and cell.occupancy != ScreenshotCellObservation.Occupancy.UNCERTAIN:
+		return false
+	if not cell.is_fully_visible() or not cell.source_rect_px.has_area():
+		return false
+	
+	var evidence: Dictionary = cell.occupancy_evidence
+	if float(evidence.get("verified_stripe_confidence", 0.0)) > 0.0 \
+			or float(evidence.get("suspected_stripe_confidence", 0.0)) >= 0.50:
+		return false
+	if not bool(evidence.get("interior_background_profile_reliable", false)):
+		return false
+	if float(evidence.get("interior_texture_gradient", 0.0)) < TOP_ROOM_MIN_TEXTURE \
+			or float(evidence.get("interior_color_dispersion", 0.0)) < TOP_ROOM_MIN_DISPERSION \
+			or float(evidence.get("interior_robust_luma_spread", 0.0)) < TOP_ROOM_MIN_LUMA_SPREAD \
+			or float(evidence.get("interior_background_match_fraction", 1.0)) > TOP_ROOM_MAX_BACKGROUND_MATCH:
+		return false
+	
+	# Require measured checked artwork in two cardinal directions, not just
+	# proximity to an unrelated striped graphic elsewhere in the screenshot.
+	var checked_horizontal: bool = false
+	var checked_vertical: bool = false
+	for offset in [Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, 1)]:
+		var neighbor: ScreenshotCellObservation = grid.get_cell(cell.map_cell + offset)
+		if neighbor == null:
+			continue
+		if float(neighbor.occupancy_evidence.get("verified_stripe_confidence", 0.0)) \
+				< TOP_ROOM_CHECKED_MIN_CONFIDENCE:
+			continue
+		if offset.y == 0:
+			checked_horizontal = true
+		else:
+			checked_vertical = true
+	if not checked_horizontal or not checked_vertical:
+		return false
+	
+	# Do not identify a room from checked neighbors alone. Look for an
+	# independently light, near-neutral symbol on a predominantly dark center.
+	# Interior sampling avoids adjacent red checked-cell pixels at the rim.
+	var bright_samples: int = 0
+	var dark_samples: int = 0
+	var rect: Rect2 = cell.source_rect_px
+	for iy in range(TOP_ROOM_ICON_SAMPLE_SIDE):
+		for ix in range(TOP_ROOM_ICON_SAMPLE_SIDE):
+			var fx: float = 0.20 + 0.60 * float(ix) / float(TOP_ROOM_ICON_SAMPLE_SIDE - 1)
+			var fy: float = 0.20 + 0.60 * float(iy) / float(TOP_ROOM_ICON_SAMPLE_SIDE - 1)
+			var point := Vector2i(
+				roundi(rect.position.x + rect.size.x * fx),
+				roundi(rect.position.y + rect.size.y * fy)
+			)
+			if not _in_source(point, source.get_size()):
+				return false
+			var sample: Color = source.get_pixelv(point)
+			var low: float = minf(sample.r, minf(sample.g, sample.b))
+			var high: float = maxf(sample.r, maxf(sample.g, sample.b))
+			if low >= 0.53 and high - low <= 0.17:
+				bright_samples += 1
+			elif high <= 0.26:
+				dark_samples += 1
+	return bright_samples >= TOP_ROOM_ICON_MIN_LIGHT \
+		and dark_samples >= TOP_ROOM_ICON_MIN_DARK
+
+
+## Detects possible screen-space overlays that lack independently framed rooms.
+## - cell: Observation containing provisional occupancy and interior measurements.
+## - grid: Completed shared-edge measurements for structural validation.
+## - source_size: Dimensions of the original screenshot for top-band placement.
+## Returns true only for top-band artwork with weak room framing and at most
+## one apparent one-sided room edge. A matching cell remains uncertain.
+static func _looks_like_unframed_screen_overlay(
+	cell: ScreenshotCellObservation, grid: ScreenshotCellGrid, source_size: Vector2i
+) -> bool:
+	# Inspect both confirmed provisional rooms and unresolved cells, since
+	# subsequent occupancy refinement may establish a room from either state.
+	if source_size.y <= 0:
+		return false
+	if cell.occupancy != ScreenshotCellObservation.Occupancy.ROOM \
+			and cell.occupancy != ScreenshotCellObservation.Occupancy.UNCERTAIN:
+		return false
+	if cell.source_rect_px.position.y < 0.0 \
+			or cell.source_rect_px.position.y > float(source_size.y) * SCREEN_OVERLAY_TOP_BAND_FRACTION:
+		return false
+	
+	var evidence: Dictionary = cell.occupancy_evidence
+	if float(evidence.get("suspected_stripe_confidence", 0.0)) >= 0.50:
+		return false
+	if float(evidence.get("border_score", 1.0)) >= SCREEN_OVERLAY_MAX_BORDER_SCORE:
+		return false
+	if float(evidence.get("interior_background_color_distance", 1000000.0)) > SCREEN_OVERLAY_MAX_COLOR_DISTANCE:
+		return false
+
+	# Preserve background-dominant cells that can be resolved as empty
+	# without relying on potentially obscuring foreground artwork.
+	if float(evidence.get("interior_background_match_fraction", 1.0)) > SCREEN_OVERLAY_MAX_BACKGROUND_MATCH_FRACTION:
+		return false
+
+	if float(evidence.get("interior_texture_gradient", 0.0)) < SCREEN_OVERLAY_MIN_TEXTURE:
+		return false
+	if float(evidence.get("interior_color_dispersion", 0.0)) < SCREEN_OVERLAY_MIN_DISPERSION:
+		return false
+	
+	# Full divider or bridge evidence indicates a measured room boundary.
+	# One-sided shadows alone can also arise from irregular HUD silhouettes.
+	var one_sided_room_edges: int = 0
+	for edge in grid.get_shared_edges_for_cell(cell.map_cell):
+		if edge.state == ScreenshotSharedEdgeObservation.EvidenceState.UNAVAILABLE:
+			continue
+		var geometry: int = edge.band_geometry
+		if geometry == ScreenshotSharedEdgeObservation.BandGeometry.NARROW_DIVIDER_CANDIDATE or geometry == ScreenshotSharedEdgeObservation.BandGeometry.FULL_EDGE_BRIDGE_CANDIDATE:
+			return false
+		if geometry == ScreenshotSharedEdgeObservation.BandGeometry.WIDE_SPILL_INTO_A and cell.map_cell == edge.cell_b:
+			one_sided_room_edges += 1
+		elif geometry == ScreenshotSharedEdgeObservation.BandGeometry.WIDE_SPILL_INTO_B and cell.map_cell == edge.cell_a:
+			one_sided_room_edges += 1
+	
+	return one_sided_room_edges <= SCREEN_OVERLAY_MAX_SINGLE_EDGE_SUPPORT
 
 
 ## Excludes cells supported by independently measured room-side boundaries.

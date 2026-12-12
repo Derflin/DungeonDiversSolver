@@ -136,8 +136,9 @@ static func _find_previous_edge(
 
 #region Pair Evaluation
 
-## Distinguishes a visible divider from continuous foreground across one grid line.
-## Partially visible rooms and contradictory profiles remain uncertain.
+## Classifies the shared boundary between [param first] and [param second] in [param source].
+## [param direction] identifies the cardinal direction from the first cell to the second.
+## Returns a connection state, confidence score, and sampling evidence; incomplete or contradictory observations remain uncertain.
 static func evaluate_pair(
 	source: Image, first: ScreenshotCellObservation,
 	second: ScreenshotCellObservation, direction: int
@@ -223,12 +224,12 @@ static func evaluate_pair(
 			and strongest_contrast >= MIN_DIVIDER_CONTEXT_DROP \
 			and minf(side_a_contrast, side_b_contrast) >= MIN_OPPOSITE_SIDE_CONTEXT
 		
-		# A bridge must have visible foreground at the central line itself.
-		# A modest brightness drop alone cannot turn a dark divider into a join.
+		# A bridge must preserve visible foreground across the shared boundary.
+		# Allow brighter center pixels while limiting drops toward a dark divider.
 		var bridge: bool = center >= MIN_FOREGROUND_LUMA \
 			and far_a >= MIN_FOREGROUND_LUMA and far_b >= MIN_FOREGROUND_LUMA \
-			and absf(center - far_a) <= MAX_BRIDGE_DROP \
-			and absf(center - far_b) <= MAX_BRIDGE_DROP \
+			and center >= far_a - MAX_BRIDGE_DROP \
+			and center >= far_b - MAX_BRIDGE_DROP \
 			and absf(far_a - far_b) <= MAX_BRIDGE_SIDE_DIFFERENCE \
 			and near_a >= far_a - MAX_BRIDGE_DROP \
 			and near_b >= far_b - MAX_BRIDGE_DROP

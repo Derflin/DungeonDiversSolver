@@ -23,6 +23,14 @@ const GOLD_SOURCE_MIN_GREEN: float = 0.38
 const GOLD_SOURCE_RED_BLUE_RATIO: float = 1.80
 const GOLD_SOURCE_GREEN_BLUE_RATIO: float = 1.50
 
+# Compare a Shop coin's pale highlight and golden/amber pixels with their
+# original catalog colors, separately from generic icon candidate scores.
+# Wider alignment offsets accommodate different pixel-art placement/scale.
+const SHOP_COLOR_REFERENCE_MIN_RED: float = 0.50
+const SHOP_COLOR_REFERENCE_MIN_GREEN: float = 0.40
+const SHOP_COLOR_MAX_CHANNEL_ERROR: float = 0.08
+const SHOP_COLOR_ALIGNMENT_OFFSETS: Array[float] = [-0.10, -0.05, 0.0, 0.05, 0.10]
+
 
 # Native reference masks are shared across cells in a single running application.
 static var _reference_masks: Dictionary = {}
@@ -114,6 +122,18 @@ static func rank_cell(source: Image, cell: ScreenshotCellObservation) -> Diction
 			_score_gold_icon_pair(source, cell.source_rect_px, gold_reference_masks),
 			true
 		)
+		
+		# Measure the Shop icon's native colors only when Shop ranks first.
+		# This never changes the candidate order or any generic score.
+		if int(candidates[0].get("kind", -1)) == RoomSpecialType.Kind.SHOP \
+				and gold_reference_masks.has(int(RoomSpecialType.Kind.SHOP)):
+			result.merge(
+				_score_shop_reference_colors(
+					source, cell.source_rect_px,
+					gold_reference_masks[int(RoomSpecialType.Kind.SHOP)]
+				),
+				true
+			)
 	return result
 
 
@@ -261,6 +281,64 @@ static func _score_alignment(
 		"score": combined,
 		"silhouette_score": silhouette_score,
 		"luminance_pattern_score": luminance_score,
+	}
+
+
+## Compares the Shop reference's pale highlight and gold colors with the screenshot.
+## [param source] contains original-resolution pixels before a room type is assigned.
+## [param bounds] is the fully visible cell rectangle in source-image coordinates.
+## [param reference_mask] is the cached native Shop icon foreground/colors mask.
+## Returns separate measured color-match evidence without changing candidate scores.
+static func _score_shop_reference_colors(
+	source: Image, bounds: Rect2, reference_mask: Dictionary
+) -> Dictionary:
+	var foreground: Array = reference_mask.get("foreground", [])
+	var reference_colors: Array = reference_mask.get("foreground_colors", [])
+	if foreground.is_empty() or foreground.size() != reference_colors.size():
+		return {}
+	
+	# Include the pale vertical highlight as well as solid gold/shadow pixels.
+	# Exclude the near-black icon outline and the ordinary tan room floor.
+	var color_positions: Array[Vector2i] = []
+	var color_values: Array[Color] = []
+	for index in range(foreground.size()):
+		var expected: Color = reference_colors[index]
+		if expected.r > SHOP_COLOR_REFERENCE_MIN_RED \
+				and expected.g > SHOP_COLOR_REFERENCE_MIN_GREEN:
+			color_positions.append(foreground[index])
+			color_values.append(expected)
+	if color_positions.size() < 20:
+		return {}
+	
+	# Use one common alignment for the entire Shop palette, not a separate
+	# alignment for each color. The compared pixels remain spatially coherent.
+	var best_match_count: int = 0
+	var best_shift_x: float = 0.0
+	var best_shift_y: float = 0.0
+	for shift_y: float in SHOP_COLOR_ALIGNMENT_OFFSETS:
+		for shift_x: float in SHOP_COLOR_ALIGNMENT_OFFSETS:
+			var match_count: int = 0
+			for index in range(color_positions.size()):
+				var observed: Color = _sample_source(
+					source, bounds, color_positions[index], shift_x, shift_y
+				)
+				var expected: Color = color_values[index]
+				if absf(observed.r - expected.r) <= SHOP_COLOR_MAX_CHANNEL_ERROR \
+						and absf(observed.g - expected.g) <= SHOP_COLOR_MAX_CHANNEL_ERROR \
+						and absf(observed.b - expected.b) <= SHOP_COLOR_MAX_CHANNEL_ERROR:
+					match_count += 1
+			if match_count > best_match_count:
+				best_match_count = match_count
+				best_shift_x = shift_x
+				best_shift_y = shift_y
+	
+	return {
+		"special_shop_color_state": "MEASURED",
+		"special_shop_color_score": float(best_match_count) / float(color_positions.size()),
+		"special_shop_color_match_count": best_match_count,
+		"special_shop_color_reference_count": color_positions.size(),
+		"special_shop_color_shift_x": best_shift_x,
+		"special_shop_color_shift_y": best_shift_y,
 	}
 
 

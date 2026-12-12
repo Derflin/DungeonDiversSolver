@@ -43,6 +43,15 @@ const TREASURE_GOLD_MIN_ADVANTAGE_OVER_SHOP: float = 0.10
 const TREASURE_GOLD_MIN_OBSERVED_PIXELS: int = 30
 const TREASURE_GOLD_MAX_CANDIDATE_RANK: int = 3
 
+# A Shop coin can have a weak generic luminance margin despite matching its
+# catalog highlight/gold/shadow palette exactly at a coherent alignment.
+# Require the Shop to rank first and independently corroborate its shape.
+const SHOP_COLOR_MIN_CANDIDATE_SCORE: float = 0.69
+const SHOP_COLOR_MIN_SILHOUETTE_SCORE: float = 0.82
+const SHOP_COLOR_MIN_REFERENCE_SCORE: float = 0.88
+const SHOP_COLOR_MIN_SHAPE_SCORE: float = 0.67
+const SHOP_COLOR_MIN_SHAPE_ADVANTAGE: float = 0.025
+
 # A barricaded Boss icon can resemble a Treasure icon in overall ranking.
 # Require convincing Boss evidence and distinct relative luminance before
 # accepting this specific pair of candidates with a small total-score gap.
@@ -413,6 +422,31 @@ static func classify_cell(
 			treasure_candidate_score,
 			"The broad gold-emblem shape matches Treasure more strongly than Shop's smaller coin.",
 			"TREASURE_GOLD_SHAPE_CORROBORATION"
+		)
+	
+	# Recover a clearly colored Shop coin only when Shop is already the leading
+	# special candidate and its native reference colors match independently.
+	# Do not convert secret-like, barricaded, or partially visible rooms.
+	var shop_color_score: float = float(evidence.get("special_shop_color_score", 0.0))
+	var corroborated_shop_match: bool = \
+			restriction == ScreenshotRoomTypeGrid.SecretRestriction.NONE \
+			and glyph == "NOT_OBSERVED" and pattern == "NOT_OBSERVED" \
+			and special_kind == RoomSpecialType.Kind.SHOP \
+			and special_score >= SHOP_COLOR_MIN_CANDIDATE_SCORE \
+			and special_silhouette >= SHOP_COLOR_MIN_SILHOUETTE_SCORE \
+			and str(evidence.get("special_gold_shape_state", "")) == "MEASURED" \
+			and shop_gold_score >= SHOP_COLOR_MIN_SHAPE_SCORE \
+			and shop_gold_score - treasure_gold_score >= SHOP_COLOR_MIN_SHAPE_ADVANTAGE \
+			and str(evidence.get("special_shop_color_state", "")) == "MEASURED" \
+			and int(evidence.get("special_shop_color_reference_count", 0)) >= 20 \
+			and shop_color_score >= SHOP_COLOR_MIN_REFERENCE_SCORE
+	if corroborated_shop_match:
+		return _decision(
+			ScreenshotRoomTypeResult.State.SPECIAL,
+			RoomSpecialType.Kind.SHOP, RoomSecretType.Kind.NONE,
+			special_score,
+			"A coherent native Shop highlight/gold/shadow palette independently supports the icon.",
+			"SHOP_COLOR_PALETTE_CORROBORATION"
 		)
 	
 	# Ordinary means the room exists AND several independent type checks are negative.

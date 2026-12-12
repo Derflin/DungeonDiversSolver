@@ -275,9 +275,13 @@ func analyze(image: Image) -> ScreenshotGridResult:
 	# candidates have all been collected. Ranking never confirms playable bounds.
 	ScreenshotBoundsReviewCandidateRanker.rank_unconfirmed_candidates(result)
 	
-	# Additional bottom-clipped alternatives are review-only. Append them after
-	# candidate ranking so their inherited anchor score cannot become a default.
+	# Keep the existing local clipped candidate-generation pass after the original
+	# ranking. This creates review options without using inherited anchor scores.
 	_square_fitter.append_local_clipped_review_candidates(result)
+	
+	# Reconsider only strongly corroborated local clipped alternatives now that
+	# generation is complete. Never confirm or accept a proposed square here.
+	ScreenshotBoundsReviewCandidateRanker.prefer_local_clipped_candidate(result)
 	
 	# Format the collected evidence without affecting detection or selection.
 	result.status_message += ScreenshotGridDiagnosticFormatter.format_final_diagnostics(

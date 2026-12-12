@@ -13,6 +13,18 @@ const MIN_EXPANSION_CAPTURE_GAIN: float = 0.015
 const MIN_TWO_EDGE_RED_SUPPORT: float = 0.20
 const MIN_TWO_EDGE_RED_ADVANTAGE: float = 0.12
 
+# Local clipped alternatives are review-only unless independent line evidence
+# clearly improves on the already selected provisional square.
+const LOCAL_CLIPPED_RANK_MAX_SIZE_GAIN: int = 2
+const LOCAL_CLIPPED_RANK_MAX_ORIGIN_SHIFT: int = 1
+const LOCAL_CLIPPED_RANK_MAX_MISSING_ROWS: int = 2
+const LOCAL_CLIPPED_RANK_MIN_VISIBLE_FRACTION: float = 0.85
+const LOCAL_CLIPPED_RANK_MIN_SCORE_GAIN: float = 0.050
+const LOCAL_CLIPPED_RANK_MIN_WARM_GAIN: float = 0.050
+const LOCAL_CLIPPED_RANK_MIN_RED_SUPPORT: float = 0.30
+const LOCAL_CLIPPED_RANK_MIN_RED_ADVANTAGE: float = 0.10
+const LOCAL_CLIPPED_RANK_MIN_WINNER_MARGIN: float = 0.025
+
 
 #region Provisional Candidate Ranking
 
@@ -254,6 +266,161 @@ static func _missing_axis_red_support(
 		)
 		return maxf(left_red, right_red)
 	return -1.0
+
+
+## Reconsiders only newly appended local bottom-clipped review alternatives.
+## [param result] contains the existing provisional selection and all measured
+## grid segments. A candidate is preferred only when its own measured warm,
+## red-boundary, and composite evidence improve on the original proposal.
+## Returns no value; inferred/confirmed bounds and manual selections are unchanged.
+static func prefer_local_clipped_candidate(result: ScreenshotGridResult) -> void:
+	if result == null or result.has_playable_bounds:
+		return
+	if result.square_fit_review_candidates.size() < 2:
+		return
+	
+	# Preserve independent edge inference and transition-based precedence.
+	if bool(result.three_edge_inference.get("available", false)) \
+			or bool(result.two_edge_inference.get("available", false)) \
+			or result.square_fit_boundary_selected:
+		return
+	
+	var columns: int = result.evidence_vertical_lines_px.size()
+	var rows: int = result.evidence_horizontal_lines_px.size()
+	if columns < 2 or rows < 2:
+		return
+	
+	var selected_index: int = -1
+	for index in range(result.square_fit_review_candidates.size()):
+		if bool(result.square_fit_review_candidates[index].get("selected", false)):
+			selected_index = index
+			break
+	if selected_index < 0:
+		return
+	
+	var selected: Dictionary = result.square_fit_review_candidates[selected_index]
+	var selected_size: int = int(selected["cell_count"])
+	var selected_left: int = int(selected["left"])
+	var selected_top: int = int(selected["top"])
+	var selected_geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(
+		result, selected_left, selected_top, selected_size
+	)
+	if not bool(selected_geometry.get("valid", false)):
+		return
+	
+	var weights: Dictionary = _index_segments(result, columns, rows)
+	if float(weights["total_warm"]) <= 0.0:
+		return
+	var baseline: Dictionary = _measure_candidate(
+		selected, selected_geometry, weights, columns, rows
+	)
+	if baseline.is_empty():
+		return
+	
+	var best_index: int = -1
+	var best_score: float = -1.0
+	var runner_up_score: float = -1.0
+	var details := PackedStringArray()
+	
+	for index in range(result.square_fit_review_candidates.size()):
+		if index == selected_index:
+			continue
+		var candidate: Dictionary = result.square_fit_review_candidates[index]
+		var sources: PackedStringArray = candidate.get("sources", PackedStringArray())
+		if not sources.has("local_clipped_review_only"):
+			continue
+		
+		var count: int = int(candidate["cell_count"])
+		var left: int = int(candidate["left"])
+		var top: int = int(candidate["top"])
+		var size_gain: int = count - selected_size
+		if size_gain < 1 or size_gain > LOCAL_CLIPPED_RANK_MAX_SIZE_GAIN:
+			continue
+		if absi(left - selected_left) > LOCAL_CLIPPED_RANK_MAX_ORIGIN_SHIFT \
+				or absi(top - selected_top) > LOCAL_CLIPPED_RANK_MAX_ORIGIN_SHIFT:
+			continue
+		if left < 0 or top < 0 or left + count > columns - 1:
+			continue
+		
+		var missing_rows: int = top + count - (rows - 1)
+		if missing_rows < 1 or missing_rows > LOCAL_CLIPPED_RANK_MAX_MISSING_ROWS:
+			continue
+		var geometry: Dictionary = ScreenshotGridBoundsGeometry.validate(
+			result, left, top, count
+		)
+		if not bool(geometry.get("valid", false)) \
+				or not bool(geometry.get("extends_beyond_measured_grid", false)):
+			continue
+		var visible_fraction: float = float(geometry["visible_cell_count"]) \
+				/ float(count * count)
+		if visible_fraction < LOCAL_CLIPPED_RANK_MIN_VISIBLE_FRACTION:
+			continue
+		
+		# Score the proposed geometry from its own actual measured segments.
+		# Never rank this candidate using its inherited anchor raw_score.
+		var measured: Dictionary = _measure_candidate(
+			candidate, geometry, weights, columns, rows
+		)
+		if measured.is_empty():
+			continue
+		candidate["review_rank_score"] = float(measured["score"])
+		result.square_fit_review_candidates[index] = candidate
+		
+		var score_gain: float = float(measured["score"]) - float(baseline["score"])
+		var warm_gain: float = float(measured["captured_warm"]) \
+				- float(baseline["captured_warm"])
+		var red_gain: float = float(measured["boundary_red"]) \
+				- float(baseline["boundary_red"])
+		var eligible: bool = score_gain >= LOCAL_CLIPPED_RANK_MIN_SCORE_GAIN \
+				and warm_gain >= LOCAL_CLIPPED_RANK_MIN_WARM_GAIN \
+				and float(measured["boundary_red"]) >= LOCAL_CLIPPED_RANK_MIN_RED_SUPPORT \
+				and red_gain >= LOCAL_CLIPPED_RANK_MIN_RED_ADVANTAGE
+		
+		# Keep each decision visible in Show analysis diagnostics.
+		details.append("%dx%d (%d,%d): rank %.3f (+%.3f), warm %.3f (+%.3f), red %.3f (+%.3f), %s" % [
+			count, count, left, top, float(measured["score"]), score_gain,
+			float(measured["captured_warm"]), warm_gain,
+			float(measured["boundary_red"]), red_gain,
+			"eligible" if eligible else "rejected",
+		])
+		if not eligible:
+			continue
+		
+		var proposed_score: float = float(measured["score"])
+		if proposed_score > best_score:
+			runner_up_score = best_score
+			best_score = proposed_score
+			best_index = index
+		elif proposed_score > runner_up_score:
+			runner_up_score = proposed_score
+	
+	if details.is_empty():
+		return
+	
+	var summary: String = " Local clipped ranking compared with %dx%d at (%d,%d), rank %.3f, warm %.3f, red %.3f: " % [
+		selected_size, selected_size, selected_left, selected_top,
+		float(baseline["score"]), float(baseline["captured_warm"]),
+		float(baseline["boundary_red"]),
+	]
+	if best_index < 0:
+		result.square_fit_selection_note += summary + "original selection retained. " \
+				+ "; ".join(details)
+		return
+	if runner_up_score >= 0.0 \
+			and best_score - runner_up_score < LOCAL_CLIPPED_RANK_MIN_WINNER_MARGIN:
+		result.square_fit_selection_note += summary + "competing alternatives too close; original selection retained. " \
+				+ "; ".join(details)
+		return
+	
+	for index in range(result.square_fit_review_candidates.size()):
+		var candidate: Dictionary = result.square_fit_review_candidates[index]
+		candidate["selected"] = index == best_index
+		result.square_fit_review_candidates[index] = candidate
+	var preferred: Dictionary = result.square_fit_review_candidates[best_index]
+	result.square_fit_selection_note += summary + "prefers provisional %dx%d at (%d,%d). " % [
+		int(preferred["cell_count"]), int(preferred["cell_count"]),
+		int(preferred["left"]), int(preferred["top"]),
+	] + "; ".join(details)
 
 
 ## Builds confidence-weighted warm and red segment arrays from [param result].

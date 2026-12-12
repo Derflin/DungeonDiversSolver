@@ -14,6 +14,14 @@ const DIGIT_PATTERNS: Dictionary = {
 	5: ["#####", "#....", "####.", "....#", "....#", "#...#", ".###."],
 }
 
+# Additional verified shapes belong to the same digit identity as the base form.
+# A second shape of 3 must not count as another digit in runner-up comparisons.
+const ADDITIONAL_DIGIT_PATTERNS: Dictionary = {
+	3: [
+		[".###.", "#...#", "....#", "..###", "....#", "#...#", ".####"],
+	],
+}
+
 # Favor refusal over a wrong digit; these are agreement heuristics, not probabilities.
 const MAX_TILE_MISMATCHES: int = 3
 const MIN_RUNNER_UP_MARGIN: int = 3
@@ -206,6 +214,25 @@ static func _sample_tile(image: Image, rect: Rect2i) -> Dictionary:
 	return {"patterns": lines, "ink_cells": ink_cells}
 
 
+## Finds the lowest mismatch count among verified shapes of one digit identity.
+## The [param observed] tile contains seven rows of sampled text cells;
+## [param digit] identifies the number being evaluated, and [param first_row]
+## selects whether to compare all rows or only the lower four rows.
+## Returns the best error count without counting alternate shapes as rival digits.
+static func _best_pattern_errors_for_digit(observed: Array, digit: int, first_row: int) -> int:
+	var references: Array = [DIGIT_PATTERNS[digit]]
+	references.append_array(ADDITIONAL_DIGIT_PATTERNS.get(digit, []))
+	var best_errors: int = 36
+	for reference in references:
+		var errors: int = 0
+		for y in range(first_row, 7):
+			for x in range(5):
+				if str(observed[y])[x] != str(reference[y])[x]:
+					errors += 1
+		best_errors = mini(best_errors, errors)
+	return best_errors
+
+
 ## Recovers one Y digit only when blue artwork masks the complete top three rows.
 ## [param image] supplies original source pixels, including the foreground obstruction.
 ## [param slot] fixes one complete digit cell beside its detected slash.
@@ -240,18 +267,13 @@ static func _match_blue_overlay_lower_rows(
 	if blue_coverage < 0.65:
 		return {}
 	
-	# Compare only the four observed rows to every supported digit; neither
-	# hidden rows nor the left-hand X value may supply a missing stroke.
+	# Preserve the strict full-tile check used by this partial-overlay fallback,
+	# but compare all verified shapes within each digit identity first.
 	var best_digit: int = -1
 	var best_errors: int = 36
 	var next_errors: int = 36
 	for digit in DIGIT_PATTERNS:
-		var reference_pattern: Array = DIGIT_PATTERNS[digit]
-		var errors: int = 0
-		for y in range(7):
-			for x in range(5):
-				if str(observed[y])[x] != str(reference_pattern[y])[x]:
-					errors += 1
+		var errors: int = _best_pattern_errors_for_digit(observed, int(digit), 0)
 		if errors < best_errors:
 			next_errors = best_errors
 			best_errors = errors
@@ -278,12 +300,9 @@ static func _match_tile(sampled: Dictionary) -> Dictionary:
 	var best_errors: int = 36
 	var next_errors: int = 36
 	for digit in DIGIT_PATTERNS:
-		var reference_pattern: Array = DIGIT_PATTERNS[digit]
-		var errors: int = 0
-		for y in range(3, 7):
-			for x in range(5):
-				if str(observed[y])[x] != str(reference_pattern[y])[x]:
-					errors += 1
+		# Only the lower four rows contribute to ordinary digit identity scores.
+		# Alternate shapes of one digit cannot become its runner-up competitor.
+		var errors: int = _best_pattern_errors_for_digit(observed, int(digit), 3)
 		if errors < best_errors:
 			next_errors = best_errors
 			best_errors = errors

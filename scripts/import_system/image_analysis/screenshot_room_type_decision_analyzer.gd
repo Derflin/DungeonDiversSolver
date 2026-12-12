@@ -34,6 +34,14 @@ const SPECIAL_STRONG_MIN_SCORE: float = 0.90
 const SPECIAL_STRONG_MIN_MARGIN: float = 0.06
 const SPECIAL_STRONG_MIN_SILHOUETTE: float = 0.90
 
+# A distinct Arena icon can be recovered when its silhouette and separation
+# from other special types are strong, despite modest luminance similarity.
+# These thresholds apply only to the separate, guarded Arena fallback.
+const ARENA_CORROBORATED_MIN_SCORE: float = 0.73
+const ARENA_CORROBORATED_MIN_MARGIN: float = 0.12
+const ARENA_CORROBORATED_MIN_SILHOUETTE: float = 0.82
+const ARENA_CORROBORATED_MIN_LUMINANCE: float = 0.50
+
 # Combined icon luminance and silhouette evidence can support a weaker overall match.
 const SPECIAL_CORROBORATED_MIN_SCORE: float = 0.70
 const SPECIAL_CORROBORATED_MIN_MARGIN: float = 0.06
@@ -310,6 +318,25 @@ static func classify_cell(
 			ScreenshotRoomTypeResult.State.SPECIAL,
 			special_kind, RoomSecretType.Kind.NONE, special_score,
 			special_reason, special_rule
+		)
+	
+	# Recover an Arena only when it is already the best candidate by a clear gap.
+	# Preserve the existing generic, luminance, silhouette and newer special-icon
+	# acceptance paths above; this fallback runs only if none of them accepted.
+	# Reject obscured, barricaded and secret-pattern cells from this relaxed route.
+	var corroborated_arena_match: bool = special_kind == RoomSpecialType.Kind.ARENA \
+			and restriction == ScreenshotRoomTypeGrid.SecretRestriction.NONE \
+			and glyph == "NOT_OBSERVED" and pattern == "NOT_OBSERVED" \
+			and special_score >= ARENA_CORROBORATED_MIN_SCORE \
+			and special_margin >= ARENA_CORROBORATED_MIN_MARGIN \
+			and special_silhouette >= ARENA_CORROBORATED_MIN_SILHOUETTE \
+			and special_luminance >= ARENA_CORROBORATED_MIN_LUMINANCE
+	if corroborated_arena_match:
+		return _decision(
+			ScreenshotRoomTypeResult.State.SPECIAL,
+			RoomSpecialType.Kind.ARENA, RoomSecretType.Kind.NONE, special_score,
+			"A distinct Arena silhouette and clear runner-up separation corroborate the special-room identity.",
+			"CORROBORATED_ARENA_MATCH"
 		)
 	
 	# Ordinary means the room exists AND several independent type checks are negative.

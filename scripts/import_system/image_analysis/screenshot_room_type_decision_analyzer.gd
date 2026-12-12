@@ -34,6 +34,14 @@ const SPECIAL_STRONG_MIN_SCORE: float = 0.90
 const SPECIAL_STRONG_MIN_MARGIN: float = 0.06
 const SPECIAL_STRONG_MIN_SILHOUETTE: float = 0.90
 
+# A barricaded Boss icon can resemble a Treasure icon in overall ranking.
+# Require convincing Boss evidence and distinct relative luminance before
+# accepting this specific pair of candidates with a small total-score gap.
+const BOSS_TREASURE_MIN_SCORE: float = 0.80
+const BOSS_TREASURE_MIN_SILHOUETTE: float = 0.90
+const BOSS_TREASURE_MIN_LUMINANCE: float = 0.45
+const BOSS_TREASURE_MIN_LUMINANCE_ADVANTAGE: float = 0.06
+
 # A distinct Arena icon can be recovered when its silhouette and separation
 # from other special types are strong, despite modest luminance similarity.
 # These thresholds apply only to the separate, guarded Arena fallback.
@@ -337,6 +345,34 @@ static func classify_cell(
 			RoomSpecialType.Kind.ARENA, RoomSecretType.Kind.NONE, special_score,
 			"A distinct Arena silhouette and clear runner-up separation corroborate the special-room identity.",
 			"CORROBORATED_ARENA_MATCH"
+		)
+	
+	# Recover a barricaded Boss only when its strongest competing candidate is
+	# Treasure and the Boss artwork has distinctly stronger relative luminance.
+	# The overall ranking margin alone is not reliable for these similar icons.
+	var corroborated_boss_treasure_match: bool = false
+	if special_candidates.size() >= 2 \
+			and special_kind == RoomSpecialType.Kind.BOSS \
+			and restriction == ScreenshotRoomTypeGrid.SecretRestriction.BARRICADE \
+			and glyph == "EXCLUDED" and pattern == "EXCLUDED" \
+			and special_score >= BOSS_TREASURE_MIN_SCORE \
+			and special_silhouette >= BOSS_TREASURE_MIN_SILHOUETTE \
+			and special_luminance >= BOSS_TREASURE_MIN_LUMINANCE:
+		var runner_up_special: Dictionary = special_candidates[1]
+		var runner_up_luminance: float = float(
+			runner_up_special.get("luminance_pattern_score", -1.0)
+		)
+		corroborated_boss_treasure_match = \
+				int(runner_up_special.get("kind", -1)) == RoomSpecialType.Kind.TREASURE \
+				and runner_up_luminance >= 0.0 \
+				and special_luminance - runner_up_luminance \
+				>= BOSS_TREASURE_MIN_LUMINANCE_ADVANTAGE
+	if corroborated_boss_treasure_match:
+		return _decision(
+			ScreenshotRoomTypeResult.State.SPECIAL,
+			RoomSpecialType.Kind.BOSS, RoomSecretType.Kind.NONE, special_score,
+			"Boss silhouette and relative luminance distinguish it from the closest Treasure candidate.",
+			"BOSS_TREASURE_LUMINANCE_DISAMBIGUATION"
 		)
 	
 	# Ordinary means the room exists AND several independent type checks are negative.

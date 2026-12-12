@@ -54,6 +54,49 @@ const CHECKED_SURROUNDED_MIN_DISPERSION: float = 95.0
 const CHECKED_SURROUNDED_MIN_SPREAD: float = 95.0
 const CHECKED_SURROUNDED_MAX_BACKGROUND_MATCH: float = 0.75
 
+# A framed interior among several checked cells can retain visible texture
+# even when the checked artwork hides dividers and one edge is misleading.
+const CHECKED_FRAMED_MIN_NEIGHBORS: int = 3
+const CHECKED_FRAMED_MAX_EMPTY_EDGES: int = 1
+const CHECKED_FRAMED_MIN_BORDER_SCORE: float = 0.55
+const CHECKED_FRAMED_MIN_COLOR_DISTANCE: float = 8.0
+const CHECKED_FRAMED_MAX_BACKGROUND_MATCH: float = 0.60
+const CHECKED_FRAMED_MIN_TEXTURE_GRADIENT: float = 40.0
+const CHECKED_FRAMED_MIN_TEXTURE_DISPERSION: float = 25.0
+
+# A fully visible, strongly dark-red interior between verified checked cells
+# can remain distinct even when its other two edges suggest empty space.
+# This narrow recovery does not generalize contradictory edges to all rooms.
+const CHECKED_DARK_RED_MIN_NEIGHBORS: int = 2
+const CHECKED_DARK_RED_REQUIRED_EMPTY_EDGES: int = 2
+const CHECKED_DARK_RED_MIN_RED: float = 28.0
+const CHECKED_DARK_RED_MAX_RED: float = 64.0
+const CHECKED_DARK_RED_MAX_OTHER_CHANNEL: float = 12.0
+const CHECKED_DARK_RED_MIN_RED_DOMINANCE: float = 24.0
+const CHECKED_DARK_RED_MAX_BACKGROUND_MATCH: float = 0.10
+const CHECKED_DARK_RED_MAX_BACKGROUND_LUMA_DELTA: float = -18.0
+
+# A dark-gold interior can be close to the screenshot's empty-floor color,
+# even when it has a measured rim and two visible dividers. Require both
+# independently verified checked neighbors and screenshot-relative gold color.
+# This is an occupancy check, not a Black Market identity assignment.
+const CHECKED_DARK_GOLD_MIN_NEIGHBORS: int = 2
+const CHECKED_DARK_GOLD_MIN_NARROW_EDGES: int = 2
+const CHECKED_DARK_GOLD_MIN_BORDER: float = 0.58
+const CHECKED_DARK_GOLD_MIN_COLOR_DISTANCE: float = 7.50
+const CHECKED_DARK_GOLD_MAX_BACKGROUND_MATCH: float = 0.65
+const CHECKED_DARK_GOLD_MIN_TEXTURE: float = 16.0
+const CHECKED_DARK_GOLD_MIN_DISPERSION: float = 30.0
+const CHECKED_DARK_GOLD_MIN_SPREAD: float = 34.0
+const CHECKED_DARK_GOLD_MIN_RED: float = 48.0
+const CHECKED_DARK_GOLD_MAX_RED: float = 75.0
+const CHECKED_DARK_GOLD_MIN_GREEN: float = 38.0
+const CHECKED_DARK_GOLD_MAX_BLUE: float = 32.0
+const CHECKED_DARK_GOLD_MIN_RED_BLUE_GAP: float = 24.0
+const CHECKED_DARK_GOLD_MIN_GREEN_BLUE_GAP: float = 15.0
+const CHECKED_DARK_GOLD_MIN_RED_BACKGROUND_GAP: float = 7.0
+const CHECKED_DARK_GOLD_MIN_BACKGROUND_BLUE_GAP: float = 8.0
+
 # A distinctive, framed interior can support occupancy when neighboring
 # shadows or textured floors leave the ordinary edge evidence incomplete.
 const DISTINCT_ROOM_MIN_BORDER_SCORE: float = 0.50
@@ -262,6 +305,15 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 	if empty_edges >= 2 and room_edges == 0 and not (texture_distinct or color_distinct):
 		return _propose(ScreenshotCellObservation.Occupancy.UNCERTAIN, 0.0, "opposed_by_multiple_one_sided_edges")
 	
+	# The opposite sides of a dark chromatic room may be obscured by checked
+	# neighbors while the remaining two directional edges falsely suggest empty.
+	# Require independent screenshot-relative color evidence before recovery.
+	if _has_checked_enclosed_dark_red_interior(cell, edges, color_distinct, suspect_stripe):
+		return _propose(
+			ScreenshotCellObservation.Occupancy.ROOM, 0.70,
+			"dark_red_interior_between_checked_neighbors"
+		)
+	
 	var strong_structural: bool = room_edges >= 1 or bridge_edges >= 1 \
 		or narrow_edges >= 2
 	var moderate_structural: bool = narrow_edges >= 1 or room_edges >= 1 \
@@ -289,13 +341,24 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 				and dist >= DISTINCT_ROOM_TEXTURE_MIN_COLOR_DISTANCE \
 				and dispersion >= DISTINCT_ROOM_TEXTURE_MIN_DISPERSION \
 				and match_fraction <= DISTINCT_ROOM_TEXTURE_MAX_BACKGROUND_MATCH
+		# A highly distinctive interior and independent rim can outweigh one
+		# conflicting directional edge without weakening general edge rules.
+		var distinct_color_with_single_edge_conflict: bool = color_distinct \
+			and empty_edges == 1 \
+			and border_score >= DISTINCT_ROOM_COLOR_MIN_BORDER_SCORE \
+			and match_fraction <= DISTINCT_ROOM_COLOR_MAX_BACKGROUND_MATCH
+		if distinct_color_with_single_edge_conflict:
+			return _propose(
+				ScreenshotCellObservation.Occupancy.ROOM, 0.72,
+				"distinct_color_and_rim_with_single_edge_conflict"
+			)
 		if color_with_divider or textured_with_rim:
 			return _propose(
 				ScreenshotCellObservation.Occupancy.ROOM, 0.72,
 				"distinct_interior_supported_by_room_rim"
 			)
 	
-	# Require multiple independent structural observations before usingg
+	# Require multiple independent structural observations before using
 	# moderate interior variation to resolve an otherwise ambiguous cell.
 	if current == ScreenshotCellObservation.Occupancy.UNCERTAIN \
 			and suspect_stripe < 0.50 and room_edges == 0 and empty_edges == 0:
@@ -331,6 +394,33 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 				"textured_interior_and_divider_among_verified_checked_neighbors"
 			)
 	
+	# Checked neighbors can conceal dividers around a framed interior. Require
+	# independent border and texture evidence rather than checked adjacency alone.
+	if current == ScreenshotCellObservation.Occupancy.UNCERTAIN \
+			and reliable and suspect_stripe < 0.50 \
+			and checked_neighbors >= CHECKED_FRAMED_MIN_NEIGHBORS \
+			and empty_edges <= CHECKED_FRAMED_MAX_EMPTY_EDGES \
+			and border_score >= CHECKED_FRAMED_MIN_BORDER_SCORE \
+			and dist >= CHECKED_FRAMED_MIN_COLOR_DISTANCE \
+			and match_fraction <= CHECKED_FRAMED_MAX_BACKGROUND_MATCH \
+			and gradient >= CHECKED_FRAMED_MIN_TEXTURE_GRADIENT \
+			and dispersion >= CHECKED_FRAMED_MIN_TEXTURE_DISPERSION:
+		return _propose(
+			ScreenshotCellObservation.Occupancy.ROOM, 0.72,
+			"framed_textured_interior_among_checked_neighbors"
+		)
+	
+	# Some dark-gold icon cells share most of their luminance with empty floor,
+	# but have measured dividers and verified checked neighbors. Recover only
+	# the jointly corroborated room; let the later type stage assign identity.
+	if _has_checked_framed_dark_gold_interior(
+			cell, edges, reliable, border_score, suspect_stripe
+	):
+		return _propose(
+			ScreenshotCellObservation.Occupancy.ROOM, 0.69,
+			"framed_dark_gold_interior_among_checked_neighbors"
+		)
+	
 	if (strong_structural and supported_foreground) or geometry_with_moderate_interior:
 		if empty_edges >= 2 and room_edges == 0:
 			return _propose(ScreenshotCellObservation.Occupancy.UNCERTAIN, 0.0, "structural_evidence_conflicts")
@@ -357,6 +447,96 @@ static func _decide_cell(cell: ScreenshotCellObservation, edges: Dictionary) -> 
 	if current == ScreenshotCellObservation.Occupancy.ROOM and empty_edges >= 2 and not foreground:
 		return _propose(ScreenshotCellObservation.Occupancy.UNCERTAIN, 0.0, "existing_room_conflicts_with_edge_spill")
 	return keep
+
+
+## Checks for a strongly dark-red interior enclosed on two sides by verified
+## checked cells, when the other two shared edges misleadingly suggest empty.
+## The fully visible [param cell] supplies its independent interior measurements;
+## [param edges] supplies the precomputed directional evidence.
+## [param color_distinct] confirms screenshot-relative color separation, while
+## [param suspect_stripe] prevents ambiguous checked-marker recovery.
+## Returns whether the narrow recovery conditions are satisfied without
+## assigning a secret type or changing the observation.
+static func _has_checked_enclosed_dark_red_interior(
+		cell: ScreenshotCellObservation, edges: Dictionary,
+		color_distinct: bool, suspect_stripe: float
+) -> bool:
+	if cell == null or cell.occupancy != ScreenshotCellObservation.Occupancy.UNCERTAIN:
+		return false
+	if not cell.is_fully_visible() or not color_distinct or suspect_stripe >= 0.50:
+		return false
+	if int(edges.get("checked_neighbors", 0)) < CHECKED_DARK_RED_MIN_NEIGHBORS \
+			or int(edges.get("empty", 0)) != CHECKED_DARK_RED_REQUIRED_EMPTY_EDGES \
+			or int(edges.get("room", 0)) != 0 \
+			or int(edges.get("narrow", 0)) != 0 \
+			or int(edges.get("bridge", 0)) != 0:
+		return false
+	
+	var evidence: Dictionary = cell.occupancy_evidence
+	if not (evidence.get("interior_rgb_median", null) is Vector3):
+		return false
+	if float(evidence.get("interior_background_match_fraction", 1.0)) > CHECKED_DARK_RED_MAX_BACKGROUND_MATCH:
+		return false
+	if float(evidence.get("interior_background_luma_delta", 0.0)) > CHECKED_DARK_RED_MAX_BACKGROUND_LUMA_DELTA:
+		return false
+	
+	# The median foreground must be deeply red, rather than a dark neutral
+	# shadow or a generic high-contrast artifact outside the room artwork.
+	var rgb: Vector3 = evidence["interior_rgb_median"]
+	var other_channel: float = maxf(rgb.y, rgb.z)
+	return rgb.x >= CHECKED_DARK_RED_MIN_RED \
+		and rgb.x <= CHECKED_DARK_RED_MAX_RED \
+		and other_channel <= CHECKED_DARK_RED_MAX_OTHER_CHANNEL \
+		and rgb.x - other_channel >= CHECKED_DARK_RED_MIN_RED_DOMINANCE
+
+
+## Checks for a framed, dark-gold interior partly surrounded by verified
+## checked cells, without using or assigning a particular secret-room type.
+## [param cell] supplies the provisional cell and its interior measurements.
+## [param edges] supplies independent shared-edge and checked-neighbor evidence.
+## [param reliable] indicates a usable screenshot-local background profile.
+## [param border_score] is the separately measured outer-room rim score.
+## [param suspect_stripe] prevents a questionable checked cell from recovery.
+## Returns true only for the narrow structural and chromatic combination.
+static func _has_checked_framed_dark_gold_interior(
+		cell: ScreenshotCellObservation, edges: Dictionary,
+		reliable: bool, border_score: float, suspect_stripe: float
+) -> bool:
+	if cell == null or cell.occupancy != ScreenshotCellObservation.Occupancy.UNCERTAIN:
+		return false
+	if not cell.is_fully_visible() or not reliable or suspect_stripe >= 0.50:
+		return false
+	if border_score < CHECKED_DARK_GOLD_MIN_BORDER:
+		return false
+	if int(edges.get("checked_neighbors", 0)) < CHECKED_DARK_GOLD_MIN_NEIGHBORS \
+			or int(edges.get("narrow", 0)) < CHECKED_DARK_GOLD_MIN_NARROW_EDGES \
+			or int(edges.get("room", 0)) != 0 \
+			or int(edges.get("empty", 0)) != 0 \
+			or int(edges.get("bridge", 0)) != 0:
+		return false
+	
+	var evidence: Dictionary = cell.occupancy_evidence
+	if float(evidence.get("interior_background_color_distance", 0.0)) < CHECKED_DARK_GOLD_MIN_COLOR_DISTANCE \
+			or float(evidence.get("interior_background_match_fraction", 1.0)) > CHECKED_DARK_GOLD_MAX_BACKGROUND_MATCH \
+			or float(evidence.get("interior_texture_gradient", 0.0)) < CHECKED_DARK_GOLD_MIN_TEXTURE \
+			or float(evidence.get("interior_color_dispersion", 0.0)) < CHECKED_DARK_GOLD_MIN_DISPERSION \
+			or float(evidence.get("interior_robust_luma_spread", 0.0)) < CHECKED_DARK_GOLD_MIN_SPREAD:
+		return false
+	
+	var interior_value: Variant = evidence.get("interior_rgb_median", null)
+	var background_value: Variant = evidence.get("interior_background_rgb_median", null)
+	if not (interior_value is Vector3) or not (background_value is Vector3):
+		return false
+	var rgb: Vector3 = interior_value
+	var background_rgb: Vector3 = background_value
+	return rgb.x >= CHECKED_DARK_GOLD_MIN_RED \
+		and rgb.x <= CHECKED_DARK_GOLD_MAX_RED \
+		and rgb.y >= CHECKED_DARK_GOLD_MIN_GREEN \
+		and rgb.z <= CHECKED_DARK_GOLD_MAX_BLUE \
+		and rgb.x - rgb.z >= CHECKED_DARK_GOLD_MIN_RED_BLUE_GAP \
+		and rgb.y - rgb.z >= CHECKED_DARK_GOLD_MIN_GREEN_BLUE_GAP \
+		and rgb.x - background_rgb.x >= CHECKED_DARK_GOLD_MIN_RED_BACKGROUND_GAP \
+		and background_rgb.z - rgb.z >= CHECKED_DARK_GOLD_MIN_BACKGROUND_BLUE_GAP
 
 
 ## Creates a classification proposal without mutating the source observation.

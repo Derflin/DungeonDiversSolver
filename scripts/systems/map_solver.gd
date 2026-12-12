@@ -62,6 +62,9 @@ func _init() -> void:
 	text_color_code_gradient.set_colors(PackedColorArray([Color.RED, Color.YELLOW, Color.LIME_GREEN]))
 
 
+## Finds valid placements for the requested [param secret_room_kind] using the current map state.
+## When [param only_hint_placement] is enabled, returns valid candidates without calculating weights.
+## When [param only_hint_placement_weights] is enabled, calculates weights without predicting solutions.
 func find_secret_room_locations(
 	secret_room_kind: RoomSecretType.Kind,
 	only_hint_placement: bool = false,
@@ -102,8 +105,8 @@ func find_secret_room_locations(
 		result.append_status_message("Found %d valid placements" % [result.get_result_coords().size()])
 		return result
 	
-	# Calculate weights for valid placements and return them if the only_hint_placement_weights flag is true
-	_calculate_weights(result, secret_room_placement_config, only_hint_placement_weights)
+	# Calculate candidate weights using the selected secret room type and its configuration.
+	_calculate_weights(result, secret_room_type, secret_room_placement_config, only_hint_placement_weights)
 	if only_hint_placement_weights:
 		# Color code the weight results and save text colors for each valid placement
 		result.assign_color_code(text_color_code_gradient, secret_room_placement_config.weight_count_type, true, false)
@@ -755,10 +758,15 @@ func _assign_neighbour_group_room_connection(coords_to_group_id: Dictionary[Vect
 
 #region Weight Calculation and Aggregation
 
-## Calculates per candidate weights using configured provided [param placement_config].
-## Provided [param result] is used to both access the already existing valid candidates and to store the calculated weights for them.
-## When [param capture_explanations] flag is enabled, supported weight calculators record visual evidence without modifying their numerical aggregation.
-func _calculate_weights(result: MapSolverResult, placement_config: SecretPlacementConfig, capture_explanations: bool = false) -> void:
+## Calculates candidate weights for [param secret_room_type] using [param placement_config].
+## Uses [param result] to access valid candidates and to store the aggregated weights.
+## When [param capture_explanations] is enabled, supported calculators record visual evidence without changing numerical weights.
+func _calculate_weights(
+	result: MapSolverResult,
+	secret_room_type: RoomSecretType,
+	placement_config: SecretPlacementConfig,
+	capture_explanations: bool = false,
+) -> void:
 	# Initialize stage state.
 	result.stage = MapSolverResult.SolveStage.CALCULATED_WEIGHTS
 	
@@ -778,8 +786,14 @@ func _calculate_weights(result: MapSolverResult, placement_config: SecretPlaceme
 		if not placement_type.contributes_to_weight():
 			continue
 		
-		# Calculate the weight for the placement type.
-		var type_weights: Dictionary[Vector2i, float] = _calculate_weight_placement_type(result, placement_type, placement_type_index, capture_explanations)
+		# Calculate the weight for this placement type using the selected room type.
+		var type_weights: Dictionary[Vector2i, float] = _calculate_weight_placement_type(
+			result,
+			secret_room_type,
+			placement_type,
+			placement_type_index,
+			capture_explanations,
+		)
 		
 		# Aggregate each calculated weight inside the combined weights dictionary.
 		for coords: Vector2i in type_weights:
@@ -808,9 +822,17 @@ func _calculate_weights(result: MapSolverResult, placement_config: SecretPlaceme
 	result.assign_weights_to_result_coords(combined_weights)
 
 
-## Calculates candidate weights for candidates saved in the provided [param result] contributed by one configured provided [param placement_type].
-## When provided [param capture_explanations] flag is set, stores evidence on each placement candidate weight calculation results, preserving the placement type's provided [param placement_type_index].
-func _calculate_weight_placement_type(result: MapSolverResult, placement_type: SecretPlacementType, placement_type_index: int, capture_explanations: bool = false) -> Dictionary[Vector2i, float]:
+## Calculates weights for [param result] candidates contributed by [param placement_type].
+## Uses [param secret_room_type] to resolve optional current-type relationships in placement rules.
+## [param placement_type_index] identifies the placement rule in any recorded explanation.
+## When [param capture_explanations] is enabled, records visual evidence for each calculated candidate weight.
+func _calculate_weight_placement_type(
+	result: MapSolverResult,
+	secret_room_type: RoomSecretType,
+	placement_type: SecretPlacementType,
+	placement_type_index: int,
+	capture_explanations: bool = false,
+) -> Dictionary[Vector2i, float]:
 	var type_weights: Dictionary[Vector2i, float] = {}
 	
 	# Check if placement type should calculate weights, and if yes then prepare initial data needed for calculations.
@@ -820,15 +842,24 @@ func _calculate_weight_placement_type(result: MapSolverResult, placement_type: S
 		pass
 		
 	elif placement_type is SecretPlacementTypeDistance:
-		# Find all the related room types
+		# Collect unique coordinates of existing rooms with configured related types.
 		var related_room_types_coords: Array[Vector2i] = []
-		for room_type in placement_type.related_room_types:
-			var room_type_coords := _find_room_types_coords(room_type)
-			for cur_coords in room_type_coords:
+		for room_type: RoomType in placement_type.related_room_types:
+			if room_type == null:
+				continue
+			var room_type_coords: Array[Vector2i] = _find_room_types_coords(room_type)
+			for cur_coords: Vector2i in room_type_coords:
 				if cur_coords not in related_room_types_coords:
 					related_room_types_coords.append(cur_coords)
 		
-		# Save the data inside the outputted data.
+		# Include existing rooms of the selected type when enabled by the distance rule.
+		if placement_type.include_current_room_type:
+			var current_type_coords: Array[Vector2i] = _find_room_types_coords(secret_room_type)
+			for cur_coords: Vector2i in current_type_coords:
+				if cur_coords not in related_room_types_coords:
+					related_room_types_coords.append(cur_coords)
+		
+		# Provide the collected coordinates to the distance weight calculator.
 		prepared_placement_type_data = {
 			"related_room_types_coords": related_room_types_coords,
 		}

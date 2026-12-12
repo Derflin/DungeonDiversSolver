@@ -72,7 +72,7 @@ No Godot Engine installation is needed to run the exported desktop versions.
 | Center camera | Mouse Wheel Click |
 | Interact / Create room / Open room editor menu | Left Mouse Button |
 | Paste a screenshot (Screenshot Importer selection screen) | Ctrl+V |
-| Toggle fullscreen/windowed mode (Desktop / Web)) | Alt+Enter |
+| Toggle fullscreen/windowed mode (Desktop / Web) | Alt+Enter |
 | Exit fullscreen / Close Save Manager / Cancel dialogs | Esc |
 
 **Note:** In the Web version, the application must be focused for the **Alt+Enter** shortcut to work. Some browsers or operating systems may restrict fullscreen keyboard shortcuts.
@@ -213,9 +213,9 @@ To be more precise, there are some cases when even after going in the specified 
 
 ### Outsider Room Weight Calculation and Showing Solutions
 
-There might be some issues with map solver set in the show solutions mode for the outsider secret room type when searching for more than one secret room. By default it should be taking into account distances from other secret rooms (excluding error rooms) for its weight calculation, but it isn't clear if it also takes into account other instances of outsider rooms.
+Outsider Room placement weights take into account distances from other secret rooms (excluding Error Rooms). The map solver also includes **Outsider Rooms that have already been placed** when calculating the weights of other possible Outsider Room placements. This means that placing one Outsider Room can influence the suggested weights for the remaining Outsider Room candidates.
 
-I wasn't able to verify it through in-game examples, so it might be possible that it might not correctly show solutions for them if there are multiple outsider rooms to be placed. In these cases it's recommended to place them based on the calculated weights and proposed priority of the solution (both of which are included in the additional details displayed upon hovering over the proposed placement on the map in the map solver show solutions mode).
+When looking for multiple Outsider Rooms in Show Solution mode, pay attention to the suggested placement priority displayed in the hover details for each proposed placement. It can help you decide which locations to consider first. Because placing one Outsider Room can affect the weights of the remaining candidates, check the updated solver results after each placement.
 
 ### Portal Secret Room Placement Discrepancy
 
@@ -237,7 +237,7 @@ Screenshot recognition depends on what is visible in the image and how clearly t
 
 The importer takes a conservative approach: **uncertain room occupancy and uncertain barricades are omitted**, while confirmed rooms whose special or secret type could not be established are imported as ordinary rooms. If a visible HUD counter cannot be fully recognized, it can be corrected through **Review Secret Counts**; otherwise, secret-room types without an accepted maximum are set to zero when importing.
 
-The recognition has been checked against a set of reference screenshots, but not every possible resolution, crop, animation frame or multi-digit HUD value has been verified. Users should inspect the proposed bounds and final map preview before confirming the import, and manually adjust any missing details afterward.
+The recognition has been checked against a set of reference screenshots, but not every possible resolution, crop or animation frame has been verified. Users should inspect the proposed bounds and final map preview before confirming the import, and manually adjust any missing details afterward.
 
 ---
 
